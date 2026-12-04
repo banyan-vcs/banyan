@@ -585,46 +585,6 @@ func (c *client) sync(repo, sub, branch string) (*syncResponse, error) {
 	return &out, nil
 }
 
-type refEntry struct {
-	Name string `json:"name"`
-	Head string `json:"head"`
-}
-
-func (c *client) listRefs(repo, sub string) ([]refEntry, error) {
-	q := url.Values{"repo": {repo}}
-	if sub != "" {
-		q.Set("sub", sub)
-	}
-	var out struct {
-		Refs []refEntry `json:"refs"`
-	}
-	if err := c.getJSON("/api/v1/refs?"+q.Encode(), &out); err != nil {
-		return nil, err
-	}
-	return out.Refs, nil
-}
-
-type logRespEntry struct {
-	OID     string `json:"oid"`
-	Subject string `json:"subject"`
-	Author  string `json:"author"`
-	When    int64  `json:"when"`
-}
-
-func (c *client) log(repo, path string, limit int) ([]logRespEntry, error) {
-	q := url.Values{"repo": {repo}, "limit": {fmt.Sprint(limit)}}
-	if path != "" {
-		q.Set("path", path)
-	}
-	var out struct {
-		Entries []logRespEntry `json:"entries"`
-	}
-	if err := c.getJSON("/api/v1/log?"+q.Encode(), &out); err != nil {
-		return nil, err
-	}
-	return out.Entries, nil
-}
-
 func (c *client) getObject(repo, oid string) ([]byte, error) {
 	return c.getBytes("/api/v1/objects?repo=" + url.QueryEscape(repo) + "&oid=" + url.QueryEscape(oid))
 }

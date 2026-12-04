@@ -91,6 +91,12 @@ func TestCLIThinWorkspace(t *testing.T) {
 	assert.Equal(t, "readme-v2\n", out)
 	out, _, _ = runCLI(t, "-C", ws, "cat", "README.md")
 	assert.Equal(t, "readme-v2\n", out, "无 rev 前缀应等价 HEAD")
+	// A revision named is the revision read: the workspace's branch is the
+	// default, never a substitute for it.
+	support.Git(t, seed, "push", "-q", s.RepoURL("ws"), "main:refs/heads/old")
+	out, errOut, code = runCLI(t, "-C", ws, "cat", "README.md", "--rev", "old")
+	require.Equal(t, 0, code, "cat --rev 失败\nstdout:%q\nstderr:%q", out, errOut)
+	assert.Equal(t, "readme-v1\n", out, "--rev 在工作区里也要生效")
 
 	// ⑦ pull: a git peer pushes; the CLI downloads only the difference.
 	support.Write(t, filepath.Join(seed, "lib", "nested", "SHARED.txt"), "shared-v2\n")

@@ -115,6 +115,16 @@ func (r *remote) branch() string {
 	return r.ws.cfg.Branch
 }
 
+// at is the revision a read uses when the caller named none: the
+// workspace's branch. Empty outside a workspace, where the server reads
+// the default branch.
+func (r *remote) at(rev string) string {
+	if rev == "" {
+		return r.branch()
+	}
+	return rev
+}
+
 // call is client.call with the machine output handled: under --json or
 // --jq the server's answer is printed here and done is true, so a command
 // body ends with `if err != nil || done { return err }` and goes on to its
@@ -171,24 +181,13 @@ func (r *remote) query(extra url.Values) string {
 	return "?" + q.Encode()
 }
 
-// body is a request body that carries the subtree view when there is one.
-// The contract's request types have no sub field on the operations that
-// take it as a query parameter; the ones that read it from the body get
-// it added here.
-func (r *remote) body(v any) any {
+// subtree is the repository's subtree view as the request types take it:
+// nil for the whole repository.
+func (r *remote) subtree() *string {
 	if r.sub == "" {
-		return v
+		return nil
 	}
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return v
-	}
-	var m map[string]any
-	if json.Unmarshal(raw, &m) != nil {
-		return v
-	}
-	m["sub"] = r.sub
-	return m
+	return &r.sub
 }
 
 // emitJSON prints a value the command assembled itself — a narrowed or
@@ -224,6 +223,14 @@ func headOf(refs []apitypes.Ref, name string) string {
 // isOID reports whether s is spelled like an object id of either width.
 func isOID(s string) bool {
 	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	return allHex(s)
+}
+
+// allHex reports whether s is non-empty hexadecimal.
+func allHex(s string) bool {
+	if s == "" {
 		return false
 	}
 	for i := 0; i < len(s); i++ {
@@ -267,10 +274,13 @@ func (r *remote) author(nameFlag, emailFlag string) (name, email string) {
 }
 
 // algorithm is the repository's hash algorithm. The CLI hashes what it
-// uploads itself — tag objects, blobs — with it.
+// uploads itself — tag objects, blobs — with it. Asked once: the registry
+// answers it on the way (summary), and it is kept for the invocation.
 func (r *remote) algorithm() (model.HashAlgo, error) {
-	if _, err := r.summary(); err != nil {
-		return model.SHA1, err
+	if r.algo == nil {
+		if _, err := r.summary(); err != nil {
+			return model.SHA1, err
+		}
 	}
 	return *r.algo, nil
 }
@@ -314,14 +324,14 @@ func (o output) machine() bool { return o.raw || o.query != nil }
 // answer prints the server's answer: through --jq when given (one result
 // per line, a string raw, anything else compact JSON), else indented.
 // json.Indent copies every token and only adds whitespace, so a 64-bit id
-// or a float keeps the digits the server chose.
+// or a float keeps the digits the server chose. Text and binary answers
+// are bytes, not documents: they pass through, as one string under --jq.
 func (o output) answer(body []byte) error {
+	if !json.Valid(body) {
+		return o.bytesOut(body)
+	}
 	if o.query != nil {
 		return o.filtered(body)
-	}
-	if !json.Valid(body) { // text and binary answers pass through untouched
-		_, err := o.stdout.Write(body)
-		return err
 	}
 	var indented bytes.Buffer
 	if err := json.Indent(&indented, body, "", "  "); err != nil {
@@ -340,7 +350,21 @@ func (o output) filtered(body []byte) error {
 	if err := dec.Decode(&in); err != nil {
 		return fmt.Errorf("--jq wants a JSON answer: %w", err)
 	}
-	iter := o.query.Run(in)
+	return o.emit(o.query.Run(in))
+}
+
+// bytesOut writes an answer that is not JSON — a diff, a file's bytes —
+// as it is. A --jq program still runs, over the bytes as one string.
+func (o output) bytesOut(body []byte) error {
+	if o.query == nil {
+		_, err := o.stdout.Write(body)
+		return err
+	}
+	return o.emit(o.query.Run(string(body)))
+}
+
+// emit prints a --jq iteration: a string raw, each result on its own line.
+func (o output) emit(iter gojq.Iter) error {
 	enc := json.NewEncoder(o.stdout)
 	for {
 		v, ok := iter.Next()
@@ -407,8 +431,7 @@ func printResponse(out output, res *response, include bool) error {
 		return nil
 	}
 	if !json.Valid(res.body) {
-		_, err := w.Write(res.body)
-		return err
+		return out.bytesOut(res.body)
 	}
 	return out.answer(res.body)
 }

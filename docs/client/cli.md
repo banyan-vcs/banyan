@@ -62,12 +62,14 @@ pack 协商留给 git 协议面（含 have 减除，docs/storage/indexing-packin
 
 | git | banyan | 服务端 |
 |---|---|---|
-| `git log [<path>]` | `banyan log [path] [-n N]` | `/api/v1/log`（**已有**） |
-| `git diff` | `banyan diff [rev] [--base <rev>] [path]` | `/api/v1/diff`（M2） |
-| `git show` | `banyan show <rev>[:<path>]` | 复用 diff + commit 元数据 |
-| `git blame` | `banyan blame <path> [-r rev]` | `/api/v1/blame`（M3） |
-| `git log --follow` | `banyan file-history <path>` | `/api/v1/file-history`（M2） |
-| `git show <rev>:<file>` | `banyan cat <rev>:<path>` | 单对象定位+取（objects RPC） |
+| `git log [<path>]` | `banyan log [path] [-n N] [--rev <branch>]` | `/api/v1/log`；path 是文件时答改过它的提交（T138） |
+| `git diff` | `banyan diff <from>..<to>` / `<from> <to>` / `[<rev>] [--path <p>]` | `/api/v1/diff`，字节即 `git diff` 的输出；单个 revision 对它的第一父 |
+| `git show` | `banyan show [<rev>]` | commit 对象（objects）+ 对第一父的 diff；`--json` 是拼装的结构 |
+| `git blame` | `banyan blame <path> [--rev <branch>] [--raw]` | `/api/v1/blame`（`--line-porcelain`，CLI 排版，`--json` 逐行成数组） |
+| `git log --follow` | ——（未建） | `log <path>` 只认路径本身，不跟改名；`/api/v1/file-history` 仍待建 |
+| `git show <rev>:<file>` | `banyan cat [rev:]<path>` | 工作区内 HEAD 走本地缓存；其余走 `/api/v1/repos/<repo>/raw/<path>` |
+
+这一节的命令带 `-R` 时不要求工作区（§5b）；在工作区里不带 `-R` 照旧读工作区的仓库与分支。
 
 ### 3.4 refs 与仓库
 
@@ -330,6 +332,32 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
 - `banyan group`（裸=ls）| `ls` | `create` | `delete` | `members` | `member add|remove`：组的成员表
   被打了该组标签的仓库继承（`repo members` 里标 `via group`）。`delete` 不问
   确认——非交互是本 CLI 的约定。
+- `banyan file ls [path] [--rev <branch>]` | `cat <path> [--rev <branch>]` |
+  `put <path>=<local>... -m <message>` | `rm <path>... -m <message>` |
+  `mv <from>=<to>... -m <message>` | `commit -m <message> [--put <path>=<local>]
+  [--rm <path>] [--mv <from>=<to>]`：没有工作树的读写。写是一笔提交：blob 先经
+  `objects/content` 上传（本地按仓库的哈希算法算 id），再一笔 changeset，`base`
+  取分支刚广告的头——期间头动了是 409 `CONFLICT_BASE_MOVED`（退出码 1，stderr
+  提示重读再试），不会盖掉别人的提交。`-b` 指向还不存在的分支时先在默认分支的
+  头上把它建出来（stderr 一行 `note:`）；仓库还没有提交时 `-b` 让位给默认分支
+  （第一笔提交只能是它的），也不去建分支。`-m` 必填，没有任何变更同样是用法
+  错误。`mv` 是 blob 在新路径再放一份加旧路径删除，所以只能搬文件——目录是树
+  对象，提交操作只收 blob。`put --mode 100755` 标可执行。作者由 `--name`/`--email`
+  逐项盖写；不带时取凭证所属的账号（`<账号>@banyan.local`）——经 API 落的提交
+  就是那个账号的提交，而不是键盘前那个人的，服务器说不出账号时才退到 `$USER`。
+  注释标签的 tagger 同理。`cat` 的字节原样输出；`ls` 一行一项：mode、类型、
+  对象 id、大小（目录是 `-`）、名字。带 `--subtree` 时路径都从那个目录算起。
+- `banyan log [path] [-n N] [--rev <branch>]`、`banyan show [<rev>]`、
+  `banyan diff <from>..<to> | <from> <to> | <rev> [--path <p>]`、
+  `banyan blame <path> [--rev <branch>] [--raw]`、`banyan cat [rev:]<path>`：
+  历史读命令走同一条通道，带 `-R` 就不需要工作区。revision 可以是分支名、
+  对象 id，或至少 4 位的缩写 id（要在默认分支日志最新的 1000 条里唯一）。
+  `show` 的文本像 `git show`，`--json` 是 commit 对象的字段加对第一父的 diff。
+  `diff --path` 是变更自己的路径：文件写 `lib/a.txt`，目录靠结尾斜杠
+  （`lib/`），行首斜杠忽略。`diff`、`cat` 与 `blame --raw` 是字节透传，
+  `--json` 不改它们；`--jq` 把整段字节当一个字符串处理。
+  `log <path>` 现在文件、目录都答得对：服务端原先把文件路径当目录走，答
+  出来正好取反（T138）。
 
 带 `[repo]` 的子命令把仓库名放位置参数；不带时取 `-R` 或所在工作区。
 `--json` 在命令恰好对应一次调用时打印服务端应答原样；做了筛选或拼接的
