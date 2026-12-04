@@ -90,14 +90,17 @@ func Translate(err error) (code string, data any) {
 		errors.Is(err, meta.ErrMemberInvalid),
 		errors.Is(err, meta.ErrMemberRank),
 		errors.Is(err, meta.ErrSSHKeyInvalid),
-		errors.Is(err, meta.ErrSSHKeyExists):
+		errors.Is(err, meta.ErrSSHKeyExists),
+		errors.Is(err, meta.ErrCommentUnknown):
 		// A refused hierarchy link or a failed merge request/rule/group/member/key
 		// validation is a client-input problem, not a server fault — the
 		// parent the caller picked loops or nests too deep
 		// (docs/design/data-model.md §14), or the merge request / branch
 		// rule / group / member grant / ssh key failed its store validation
 		// (the inheritance guard included: a direct grant wants strictly
-		// above; one key, one account).
+		// above; one key, one account). A comment that is not there, or a
+		// reply named where a thread head is wanted, is the same kind of
+		// mistake — it answered INTERNAL until the CLI drove the route.
 		return "INVALID_ARG", nil
 	default:
 		var conflict *ErrSyncConflict
