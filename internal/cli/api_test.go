@@ -218,19 +218,23 @@ func TestAPICommand(t *testing.T) {
 	assert.Empty(t, f.last().header.Get("Authorization"), "no credential at hand: the call is anonymous")
 
 	// Fields make it a POST with a JSON body; -F types its values, and
-	// the last spelling of a key wins.
+	// the last spelling of a key wins. The method is said on stderr: one
+	// path can answer GET and POST with two different operations.
 	_, errb, code = run(t, "api", "refs", "-f", "repo=demo", "-F", "old=0", "-F", "old=1", "-F", "note=true")
 	require.Equal(t, 0, code, errb)
 	last := f.last()
 	assert.Equal(t, "POST", last.method)
 	assert.JSONEq(t, `{"repo":"demo","old":1,"note":true}`, string(last.body))
 	assert.Equal(t, "application/json", last.header.Get("Content-Type"))
+	assert.Equal(t, "api: sent as POST, because fields or --input were given; -X GET sends them as the query string\n", errb)
 
-	// On an explicit GET the fields ride the query string instead.
+	// On an explicit GET the fields ride the query string instead, and
+	// nothing is said about a method the caller chose.
 	_, errb, code = run(t, "api", "-X", "GET", "refs", "-f", "repo=demo", "-F", "all=true")
 	require.Equal(t, 0, code, errb)
 	assert.Equal(t, "GET", f.last().method)
 	assert.Equal(t, "all=true&repo=demo", f.last().query)
+	assert.Empty(t, errb)
 
 	// -F reads a file as text; --input sends a body's bytes verbatim,
 	// with a header of its own.

@@ -5,8 +5,9 @@
 #              credentials in the URL: http://alice:demo@localhost:8100/r/<repo>.git
 #   git ssh    ssh://alice@localhost:8102/r/<repo>.git
 #              demo keys in demo/ssh/ (GIT_SSH_COMMAND="ssh -i demo/ssh/alice ...")
-#   thin CLI   needs an auth-off server until CLI token login lands (M5,
-#              docs/client/cli.md) — the README "from source" -dev flow
+#   thin CLI   `banyan login` (SSH key or the web console, docs/client/cli.md
+#              §4.5) or BANYAN_TOKEN; the auth-off "from source" -dev flow
+#              needs neither
 #
 # Authorization is ON in this demo (demo/auth-demo.yaml): main is
 # admin-push-only, /secret is admin-read-only, and refs/heads/<user>/*

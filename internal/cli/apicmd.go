@@ -100,6 +100,12 @@ func runAPI(endpoint string, r *remote, out output, opt apiOptions) error {
 		method = http.MethodGet
 		if len(params) > 0 || opt.input != "" {
 			method = http.MethodPost
+			// Said, not assumed: one path can answer GET and POST with two
+			// operations (objects does), and the wrong one's answer looks
+			// like a right one.
+			if out.stderr != nil {
+				fmt.Fprintln(out.stderr, "api: sent as POST, because fields or --input were given; -X GET sends them as the query string")
+			}
 		}
 	}
 	var body io.Reader

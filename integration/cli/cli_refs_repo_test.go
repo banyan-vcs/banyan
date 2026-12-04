@@ -71,6 +71,13 @@ func TestCLIRefsReposGroups(t *testing.T) {
 	out, errb, code = onDemo("branch", "create", "by-oid", "--from", head)
 	require.Zero(t, code, errb)
 	assert.Equal(t, head, lsRemote()["refs/heads/by-oid"])
+	// An abbreviated object id names the one commit it spells.
+	out, errb, code = onDemo("tag", "create", "v-short", "--at", head[:8])
+	require.Zero(t, code, errb)
+	assert.Equal(t, "created refs/tags/v-short at "+head[:8]+" (from "+head[:8]+")\n", out)
+	assert.Equal(t, head, lsRemote()["refs/tags/v-short"])
+	_, errb, code = onDemo("tag", "delete", "v-short")
+	require.Zero(t, code, errb)
 
 	// The CAS: an existing name is a conflict (exit 1), not a move.
 	out, errb, code = onDemo("branch", "create", "feat", "--from", "main")

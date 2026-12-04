@@ -172,6 +172,10 @@ func createRefFamily(r *remote, out output, f refFamily, name, from, message str
 	target, origin := headOf(refs.Refs, "HEAD"), "HEAD"
 	if from != "" {
 		target, origin = resolveAdvertised(refs.Refs, from), from
+		if target == "" && len(from) >= 4 && allHex(from) {
+			// An abbreviated object id: the one commit it names.
+			target, _ = r.resolveCommit(from)
+		}
 	}
 	if target == "" {
 		if from == "" {

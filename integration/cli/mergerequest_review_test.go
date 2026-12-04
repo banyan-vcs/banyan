@@ -271,6 +271,14 @@ func TestCLIMergeRequestReview(t *testing.T) {
 	require.Zero(t, code, errb)
 	assert.Regexp(t, `^#1 alice \d{4}-\d{2}-\d{2} \d{2}:\d{2}\n    a long body,\n    and another line\n$`, out)
 
+	// --- the link sits on the web console the server advertises, and on
+	// the server talked to when it advertises none (as every open above) ---
+	srv.WebURL = "http://console.example:3000/" // configured with a slash; the link joins with one
+	out, errb, code = mr("open", "feat", "main", "linked")
+	require.Zero(t, code, errb)
+	assert.Equal(t, "!3 http://console.example:3000/r/demo/-/merge_requests/3\n", out)
+	srv.WebURL = ""
+
 	// --- the rule is the admin's to remove ---
 	as("alice", "write")
 	_, errb, code = on("branch", "rule", "delete", "main")

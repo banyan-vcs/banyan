@@ -9,6 +9,12 @@ meta: sqlite
 ssh:
   listen: "0.0.0.0:8022" # git-over-SSH transport; host key persists under root
 
+# The web console as a browser reaches it (docker-compose.yml maps it to
+# 8101). The gateway advertises it on /api/v1/proto: `banyan merge-request
+# open` prints its links there, and `banyan login` can fall back to the
+# console's approval page.
+web_url: "http://localhost:8101"
+
 auth:
   users:
     alice: "demo"

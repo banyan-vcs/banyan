@@ -123,10 +123,19 @@ func mrPath(iid int64, suffix string) string {
 }
 
 // mrURL is the shareable web address of a merge request
-// (docs/design/merge-requests.md §4). The server owns no web origin, so
-// it is derived from the server talked to.
-func mrURL(server, repo string, iid int64) string {
-	return strings.TrimSuffix(server, "/") + "/r/" + url.PathEscape(repo) + "/-/merge_requests/" + strconv.FormatInt(iid, 10)
+// (docs/design/merge-requests.md §4). A server that advertises its web
+// console (web_url, on /api/v1/proto) gets the link there; one that does
+// not is read as a single-origin deployment, and the link sits on the
+// server talked to. The lookup never fails: by then the request is open.
+func (r *remote) mrURL(repo string, iid int64) string {
+	base := r.server
+	var proto apitypes.ProtoResponse
+	if _, err := r.client.call(http.MethodGet, "/api/v1/proto", nil, &proto); err == nil && proto.Web != nil {
+		if web := strings.TrimSpace(*proto.Web); web != "" {
+			base = web
+		}
+	}
+	return strings.TrimSuffix(base, "/") + "/r/" + url.PathEscape(repo) + "/-/merge_requests/" + strconv.FormatInt(iid, 10)
 }
 
 // parseIID reads a merge request's number.
@@ -244,7 +253,7 @@ func newMROpenCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 			if err := res.decode(&m); err != nil {
 				return err
 			}
-			fmt.Fprintf(out.stdout, "!%d %s\n", m.Iid, mrURL(r.server, r.repo, m.Iid))
+			fmt.Fprintf(out.stdout, "!%d %s\n", m.Iid, r.mrURL(r.repo, m.Iid))
 			return nil
 		}),
 	}

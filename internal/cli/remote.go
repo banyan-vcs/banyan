@@ -318,9 +318,11 @@ func normalizeSub(sub string) string {
 }
 
 // output is how an API-backed command prints: text for a person by
-// default, the server's answer under --json or --jq.
+// default, the server's answer under --json or --jq. Notes go to stderr
+// and are never part of an answer.
 type output struct {
 	stdout io.Writer
+	stderr io.Writer
 	query  *gojq.Query // the compiled --jq program, or nil
 	raw    bool        // --json
 }
@@ -399,7 +401,7 @@ func (o output) emit(iter gojq.Iter) error {
 // positionals cobra validated.
 func apiRun(wsRoot *string, needRepo bool, stdout, stderr io.Writer, body func(*remote, output, []string) error) func(*cobra.Command, []string) error {
 	return func(_ *cobra.Command, args []string) error {
-		out := output{stdout: stdout, raw: flags.json}
+		out := output{stdout: stdout, stderr: stderr, raw: flags.json}
 		if flags.jq != "" {
 			query, err := gojq.Parse(flags.jq)
 			if err != nil {
@@ -438,8 +440,5 @@ func printResponse(out output, res *response, include bool) error {
 	if len(res.body) == 0 {
 		return nil
 	}
-	if !json.Valid(res.body) {
-		return out.bytesOut(res.body)
-	}
-	return out.answer(res.body)
+	return out.answer(res.body) // bytes that are not JSON pass through in answer
 }

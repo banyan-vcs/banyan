@@ -64,12 +64,12 @@ pack 协商留给 git 协议面（含 have 减除，docs/storage/indexing-packin
 |---|---|---|
 | `git log [<path>]` | `banyan log [path] [-n N] [--rev <branch>]` | `/api/v1/log`；path 是文件时答改过它的提交（T138） |
 | `git diff` | `banyan diff <from>..<to>` / `<from> <to>` / `[<rev>] [--path <p>]` | `/api/v1/diff`，字节即 `git diff` 的输出；单个 revision 对它的第一父 |
-| `git show` | `banyan show [<rev>]` | commit 对象（objects）+ 对第一父的 diff；`--json` 是拼装的结构 |
+| `git show` | `banyan show [<rev>]` | commit 对象（objects）+ 对第一父的 diff；`--json` 是拼装的结构。rev 是注释标签时先打标签（tagger、时间、说明），再打它指向的提交 |
 | `git blame` | `banyan blame <path> [--rev <branch>] [--raw]` | `/api/v1/blame`（`--line-porcelain`，CLI 排版，`--json` 逐行成数组） |
 | `git log --follow` | ——（未建） | `log <path>` 只认路径本身，不跟改名；`/api/v1/file-history` 仍待建 |
 | `git show <rev>:<file>` | `banyan cat [rev:]<path>` | 工作区内 HEAD 走本地缓存；其余走 `/api/v1/repos/<repo>/raw/<path>` |
 
-这一节的命令带 `-R` 时不要求工作区（§5b）；在工作区里不带 `-R` 照旧读工作区的仓库与分支。
+这一节的命令带 `-R` 时不要求工作区（§5b）；在工作区里不带 `-R` 照旧读工作区的仓库与分支。`--rev` 与各处 revision 收分支名、标签名或提交 id：读某个发布标签或历史提交时的文件、目录与日志，服务端原先只认分支，答出来是“仓库是空的”（T142）。
 
 ### 3.4 refs 与仓库
 
@@ -309,9 +309,11 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
 
 - `banyan api <endpoint> [-X <method>] [-f k=v] [-F k=v] [--input <file>|-]
   [-H 'Name: value'] [-i]`：裸 REST，类 `gh api`。endpoint 不带前导斜杠时
-  相对 `/api/v1`；默认 GET，带 fields 或 `--input` 时 POST；`-f` 是字符串、
-  `-F` 类型化（JSON 值或 `@file`）；GET/HEAD 上 fields 走查询串，其余走
-  JSON 体；`-i` 先打状态行与头（CRLF 原样）；文本与二进制应答原样透传。
+  相对 `/api/v1`；默认 GET，带 fields 或 `--input` 时 POST，并在 stderr 上说一声
+  ——同一条路径上 GET 与 POST 常是两个操作（`objects` 就是），方法选错了应答也
+  像模像样；`-f` 是字符串、`-F` 类型化（JSON 值或 `@file`）；GET/HEAD 上 fields
+  走查询串，其余走 JSON 体；`-i` 先打状态行与头（CRLF 原样）；文本与二进制应答
+  原样透传。
 - `banyan whoami`：当前凭证的账号；`--json` 原样应答。
 - `banyan version` / `banyan --version`：客户端构建（模块版本，或 go build
   盖进来的 commit 与时间）；能解析到服务器时附带 `/api/v1/proto` 的协议
@@ -319,7 +321,7 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
 - `banyan branch`（裸=ls）| `ls` | `create <name> [--from <branch>]` |
   `delete <name> [--force]` | `rename <old> <new>`：读走引用列表，写走引用
   CAS——`old` 取刚列出的广告头，期间头动了是 409（退出码 1），不是静默覆盖。
-  `--from` 也接受 tag 名或对象 id；名字单段无斜杠（时间线模型）。`rename` 是
+  `--from` 也接受 tag 名、对象 id 或至少 4 位的缩写 id；名字单段无斜杠（时间线模型）。`rename` 是
   两笔写（先建新再删旧，第二笔失败时第一笔留着并在消息里说明）。默认分支的
   删除要 `--force`：无鉴权服务的服务器并不拒绝这件事，这道闸在 CLI。
   `rule ls` | `rule set <branch> --level protected|merge-request-only
@@ -357,8 +359,10 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   `banyan diff <from>..<to> | <from> <to> | <rev> [--path <p>]`、
   `banyan blame <path> [--rev <branch>] [--raw]`、`banyan cat [rev:]<path>`：
   历史读命令走同一条通道，带 `-R` 就不需要工作区。revision 可以是分支名、
-  对象 id，或至少 4 位的缩写 id（要在默认分支日志最新的 1000 条里唯一）。
-  `show` 的文本像 `git show`，`--json` 是 commit 对象的字段加对第一父的 diff。
+  标签名、对象 id，或至少 4 位的缩写 id（要在默认分支日志最新的 1000 条里唯一）。
+  `--rev` 直接送服务端，标签名与提交 id 都认（T142）。
+  `show` 的文本像 `git show`，`--json` 是 commit 对象的字段加对第一父的 diff；
+  rev 是注释标签时先打标签（`--json` 多一个 `tag` 对象），轻量标签就是提交本身。
   `diff --path` 是变更自己的路径：文件写 `lib/a.txt`，目录靠结尾斜杠
   （`lib/`），行首斜杠忽略。`diff`、`cat` 与 `blame --raw` 是字节透传，
   `--json` 不改它们；`--jq` 把整段字节当一个字符串处理。
@@ -509,6 +513,8 @@ base-moved、子树 push 的投影守卫、root push 的织入尖守卫）——
 `close|reopen <iid>` / `comments <iid>` / `comment <iid> <body...>` /
 `review <iid> <approve|request-changes|comment> [body...]` / `resolve|unresolve <iid> <id>` /
 `diff <iid> [--path <p>]`——仓库取 `-R` 的或所在工作区的，不需要工作区（§5b）。
+`open` 打印 `!<iid> <url>`：链接落在服务端广播的 web 控制台地址上（配置
+`web_url`，经 `/api/v1/proto`），没广播时落在所连服务器的源上。
 合并完全在服务端：三方合并 raw 时间线头、审批门计数（作者不可自批）、保护档执法
 （merge-request-only 分支直推任何人都被拒）。merge 默认消息服务端生成；
 409 = 冲突/目标移动/审批不足/评审人请求变更，`merge-request show` 看冲突路径、
