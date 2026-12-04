@@ -2,14 +2,17 @@
 
 The protobuf IDL under `proto/banyan/v1` is the public HTTP contract of a
 banyan server. `gen/openapi.json` is generated from it, and the gateway
-serves it anonymously at `/api/v1/openapi.json`. The IDL is the contract;
-nothing under `gen/` is written by hand.
+serves it anonymously at `/api/v1/openapi.json`. The CLI's Go types in
+`internal/apitypes` are generated from the JSON in the same run. The IDL
+is the contract; nothing under `gen/` and nothing named `*.gen.go` is
+written by hand.
 
 ## Change the contract
 
 1. Edit the IDL under `proto/banyan/v1`.
 2. From the repository root, run `go generate ./api`.
-3. Commit the IDL together with `gen/`.
+3. Commit the IDL together with `gen/` and
+   `internal/apitypes/types.gen.go`.
 
 CI does the same and fails on any diff, so a generated file that was edited
 by hand or not regenerated is caught before a merge. `buf breaking` compares
@@ -18,15 +21,16 @@ field, an operation or an enum value, or changing a path, fails the job. A
 change that has to break clients opens `banyan.v2` next to `banyan.v1`.
 
 No protoc and no plugin on the PATH: every step is `go run module@version`,
-pinned in `generate.go` (buf) and `buf.gen.yaml` (protoc-gen-openapiv3). The
-modules are fetched through the Go module proxy and verified against the
-checksum database like any dependency. The first run downloads them; after
-that a regeneration takes about half a minute.
+pinned in `generate.go` (buf, oapi-codegen) and `buf.gen.yaml`
+(protoc-gen-openapiv3). The modules are fetched through the Go module proxy
+and verified against the checksum database like any dependency. The first
+run downloads them; after that a regeneration takes about half a minute.
 
 ## The chain
 
     buf generate        proto → gen/raw/<package>/<file>.openapi.json
     tools/openapinorm   per-file documents → gen/openapi.json
+    oapi-codegen        gen/openapi.json → internal/apitypes/types.gen.go
 
 protoc-gen-openapiv3 (grpc-gateway v2.34.0, labelled alpha by its authors)
 emits OpenAPI 3.1: one document per proto file that has HTTP bindings, in
@@ -34,6 +38,16 @@ the shape protojson would put on the wire. The server answers with Go's
 `encoding/json` from hand-written structs and has a history of its own: field
 names mix snake_case and lowerCamelCase, 64-bit integers are numbers, enum
 values are lowercase words. The normalizer reconciles the two.
+
+oapi-codegen (v2.9.0) reads the normalized document last and writes one Go
+struct per component schema, the wire names as JSON tags, into package
+`apitypes`. The CLI's API-backed commands build their requests from these
+types (docs/client/cli.md §5b), so a field the contract renames stops
+compiling instead of going out empty. Only the types are generated: the
+server keeps its hand-written structs. The config is
+`internal/apitypes/oapi-codegen.yaml`; `skip-prune` is on because the CLI
+picks types by hand and there are no generated operations for the pruner to
+follow.
 
 The normalizer has no judgement of its own. Each rule is deterministic and
 unit-tested, and where the IDL leaves a choice the normalizer fails rather
@@ -112,7 +126,9 @@ without a document-level security requirement.
   what the handler writes. The server keeps its hand-written structs: pb
   types with protojson would change the wire. So the contract describes the
   handlers instead of generating them, and tests rather than shared types
-  hold the two together (docs/operations/testing.md).
+  hold the two together (docs/operations/testing.md). The CLI is the other
+  way round: it owns no structs of its own for the API-backed families and
+  compiles against the generated ones.
 - Field names are snake_case in proto. Where the server's wire name differs
   (`mustChange`, `addedAt`), declare it with `json_name`. Describe what the
   server answers; do not normalize it.
@@ -157,6 +173,8 @@ without a document-level security requirement.
 | `import.proto` | the gateway's synchronous import |
 | `admin.proto` | placement, hooks, subtree access rules, repack, inventories, backup |
 | `web.proto` | the web tier: session, import jobs, the CLI login's browser side |
+| `tools/openapinorm` | the normalizer between the generator and the committed document |
+| `../internal/apitypes` | the Go types the CLI compiles against: `types.gen.go` and its oapi-codegen config |
 
 Two tiers share the one document. Gateway paths are served by `banyan serve`
 under `/api/v1`; web paths by `banyan web`, relative to its base path. Each

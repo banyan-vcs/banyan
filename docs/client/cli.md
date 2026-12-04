@@ -197,6 +197,9 @@ CLI 是 banyan 自己的客户端，走**专用 API 车道**（`internal/cliprot
 URL 的 userinfo（`http://alice:demo@host/…`）现在直接作为 Basic 凭证生效
 （原先被丢弃）。
 
+本节说的是登录与配置存储。agent / CI 的非交互通道另有一途——`BANYAN_TOKEN`
+经环境变量携带个人访问令牌，优先于已存会话，永不写进配置（§5b）。
+
 ### 4.5a. 多主机与默认主机（gh 式，2026-11-15 落地）
 
 私有化部署没有公网统一登录——每台 banyan 服务器是一座孤岛，凭证按**主机**
@@ -262,6 +265,53 @@ ssh_host_keys:               # SSH TOFU 主机指纹钉扎（变更即拒）
 历史拼法）与双横线等价解析；全局 `-C` / `--config` 现在可出现在
 子命令之后（旧解析器只认前置）。`merge-request` 是规范拼写，
 `mergeRequest` 作为别名保留（初版分发词）。
+
+### 5b. API 通道：无工作区直连契约（2026-12-04 落地）
+
+契约在 `/api/v1/openapi.json`（api/README.md），CLI 的类型化客户端由它
+生成：`internal/apitypes` 是 `go generate ./api` 的末步产物（oapi-codegen），
+每个组件 schema 一个 Go 结构体，JSON tag 即线上字段名——契约里改了字段，
+CLI 这里是编译错误，不是悄悄发出空字段。传输层是
+`client.call(method, path, in, out)`：任意方法任意路径，应答原样保留——
+`--json` 打印的就是服务端写的字节（`json.Indent` 只加空白，64 位 id 与
+浮点数字位不动）；非 2xx 一律是带 envelope code 的 `*apiError`，于是 409
+仍是退出码 1、其余 2。鉴权 fence 的纯文本 401 原文进 message。
+
+全局旗标（根命令的持久旗标，可出现在子命令之后）：
+
+| 旗标 | 含义 |
+|---|---|
+| `-R, --repo` | 仓库名；或克隆 URL `http://[user:pass@]host/r/<repo>[/tree/<dir>]`——同时给出服务器、子树和凭证 |
+| `--server` | 服务器 URL |
+| `--subtree` | 仓库的子树视图 |
+| `--json` | 打印服务端应答（缩进），不打人读文本 |
+| `--jq <expr>` | 用 jq 表达式过滤应答：字符串裸打印，每个结果一行 |
+
+解析链：`--server` → `-R` URL 自带的服务器 → 所在工作区 → `BANYAN_SERVER`
+→ 配置默认主机。仓库与子树只在工作区属于解析出的那台服务器时才跟随
+（`--server` 指向别处不带仓库名过去）；`-R` 换仓库丢工作区子树、同名保留；
+`-R` URL 与显式 `--server` 必须同名。`--jq` 在发请求之前编译——写操作不会
+"已发出但打不出来"。
+
+`BANYAN_TOKEN`（可选 `BANYAN_USER`）是免登录的凭证通道，面向 agent 与
+CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo 之下；永不
+写进 `~/conf/banyan.yaml`，401 不续签，提示指向变量本身。用户名可省——
+令牌在注册表里自带属主（docs/gateway/authorization.md §8：只有非空用户名
+才须匹配属主；`basicAuth` 此前在解析层就拒绝空用户名，该条款实际不可达，
+这次改为只在密码路径拒绝，空用户名配密码仍是匿名）。配置文件里的 token
+照旧只存 12h 会话，PAT 只经环境变量走。
+
+命令：
+
+- `banyan api <endpoint> [-X <method>] [-f k=v] [-F k=v] [--input <file>|-]
+  [-H 'Name: value'] [-i]`：裸 REST，类 `gh api`。endpoint 不带前导斜杠时
+  相对 `/api/v1`；默认 GET，带 fields 或 `--input` 时 POST；`-f` 是字符串、
+  `-F` 类型化（JSON 值或 `@file`）；GET/HEAD 上 fields 走查询串，其余走
+  JSON 体；`-i` 先打状态行与头（CRLF 原样）；文本与二进制应答原样透传。
+- `banyan whoami`：当前凭证的账号；`--json` 原样应答。
+- `banyan version` / `banyan --version`：客户端构建（模块版本，或 go build
+  盖进来的 commit 与时间）；能解析到服务器时附带 `/api/v1/proto` 的协议
+  广播。服务器不可达是 stderr 上的一行备注，仍是退出码 0。
 
 ## 6. 与 git 客户端的关系（`--git` 姿态，保留原案）
 

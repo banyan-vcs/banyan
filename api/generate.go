@@ -10,9 +10,11 @@ import _ "embed"
 // The generation chain, every step pinned so a checkout reproduces the
 // committed output. No protoc: buf compiles the IDL and runs
 // protoc-gen-openapiv3 (buf.gen.yaml) through go run; the normalizer merges
-// the per-file documents onto the server's wire facts.
+// the per-file documents onto the server's wire facts; oapi-codegen turns
+// the result into the CLI's Go types (internal/apitypes).
 //go:generate go run github.com/bufbuild/buf/cmd/buf@v1.76.0 generate
 //go:generate go run ./tools/openapinorm
+//go:generate go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.9.0 --config ../internal/apitypes/oapi-codegen.yaml -o ../internal/apitypes/types.gen.go gen/openapi.json
 
 //go:embed gen/openapi.json
 var openAPIJSON []byte
