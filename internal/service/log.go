@@ -31,8 +31,8 @@ func (s *Service) Log(ctx context.Context, repo, rev string, from model.OID, pat
 	if limit <= 0 {
 		limit = 20
 	}
+	branch := rev
 	if from.IsZero() {
-		branch := rev
 		if branch == "" {
 			var err error
 			if branch, err = s.defaultBranchOf(ctx, repo); err != nil {
@@ -57,34 +57,6 @@ func (s *Service) Log(ctx context.Context, repo, rev string, from model.OID, pat
 			return nil, "", invalid("path: %v", err)
 		}
 		path, filtered = string(anchor), true
-	}
-
-	lookup := s.Objects.Lookup(repo)
-	subMemo := map[model.OID]model.OID{}
-	// xview normalizes any commit's tree to the X view: a whole-repo tree maps
-	// to its subtree at path; a tree lacking path's first segment is itself
-	// the X-view root tree (subtree-side commit / view tip) — docs/design/data-model.md §10.
-	xview := func(tree model.OID) model.OID {
-		if v, ok := subMemo[tree]; ok {
-			return v
-		}
-		v := model.OID("")
-		if !filtered {
-			v = tree
-		} else if hasTopEntry(lookup, tree, firstSegment(path)) {
-			v = model.SubtreeAt(lookup, tree, model.AnchorPath(path))
-		} else {
-			v = tree
-		}
-		subMemo[tree] = v
-		return v
-	}
-	subOf := func(oid model.OID) model.OID {
-		ci, err := s.Objects.CommitInfo(repo, oid)
-		if err != nil {
-			return ""
-		}
-		return xview(ci.Tree)
 	}
 
 	// Post-order DFS: full parent traversal, topological order (old→new); the
@@ -113,6 +85,53 @@ func (s *Service) Log(ctx context.Context, repo, rev string, from model.OID, pat
 		return nil, "", err
 	}
 
+	lookup := s.Objects.Lookup(repo)
+	// A path that names a file is followed as a file: what is compared
+	// between a commit and its parents is the blob at that path. Until
+	// this was told apart, a file path went down the directory branch,
+	// where every commit holding the file read as "absent" and every
+	// commit before it as "changed" — the exact inverse of the filter's
+	// contract.
+	filePath := false
+	if filtered {
+		if branch == "" { // the walk starts at from; the default branch's tip is the oracle
+			if b, berr := s.defaultBranchOf(ctx, repo); berr == nil {
+				branch = b
+			}
+		}
+		filePath = s.pathNamesAFile(ctx, repo, branch, lookup, order, model.AnchorPath(path))
+	}
+	segs := model.AnchorPath(path).Segments()
+	subMemo := map[model.OID]model.OID{}
+	// xview normalizes any commit's tree to the X view: a whole-repo tree maps
+	// to its subtree at path; a tree lacking path's first segment is itself
+	// the X-view root tree (subtree-side commit / view tip) — docs/design/data-model.md §10.
+	xview := func(tree model.OID) model.OID {
+		if v, ok := subMemo[tree]; ok {
+			return v
+		}
+		v := model.OID("")
+		switch {
+		case !filtered:
+			v = tree
+		case filePath:
+			v = fileAt(lookup, tree, segs)
+		case hasTopEntry(lookup, tree, firstSegment(path)):
+			v = model.SubtreeAt(lookup, tree, model.AnchorPath(path))
+		default:
+			v = tree
+		}
+		subMemo[tree] = v
+		return v
+	}
+	subOf := func(oid model.OID) model.OID {
+		ci, err := s.Objects.CommitInfo(repo, oid)
+		if err != nil {
+			return ""
+		}
+		return xview(ci.Tree)
+	}
+
 	entries = make([]LogEntry, 0, limit)
 	for i := len(order) - 1; i >= 0 && len(entries) < limit; i-- {
 		oid := order[i]
@@ -122,10 +141,13 @@ func (s *Service) Log(ctx context.Context, repo, rev string, from model.OID, pat
 		}
 		if filtered {
 			sub := subOf(oid)
-			if sub.IsZero() {
+			if sub.IsZero() && !filePath {
 				continue // path absent in this commit
 			}
-			touched := len(ci.Parents) == 0
+			// A file that is gone is a change too: the commit that removed
+			// it has none where its parent had one. A root commit counts
+			// only when it holds the file.
+			touched := len(ci.Parents) == 0 && (sub != "" || !filePath)
 			for _, p := range ci.Parents {
 				if subOf(p) != sub {
 					touched = true
@@ -184,4 +206,80 @@ func hasTopEntry(lookup model.ObjectLookup, tree model.OID, name string) bool {
 		}
 	}
 	return false
+}
+
+// pathNamesAFile reports whether a path names a file rather than a
+// directory. The branch's own tip decides first: its tree is rooted at the
+// whole repository, where both spellings can be told apart, and one
+// oracle keeps the kind the same across pages. A path the tip no longer
+// holds — it was deleted — is read off the oldest commit in the walk
+// whose tree carries the path's first segment at its top. The tip is what
+// makes a walk that starts at a subtree view's head work: every tree in
+// it is rooted at the directory, so the walk alone cannot tell /lib the
+// directory from a file, and would follow it into an empty answer. A path
+// no commit ever held is followed as a file: nothing matches it then,
+// which is the answer; the directory branch would answer everything.
+func (s *Service) pathNamesAFile(ctx context.Context, repo, branch string, lookup model.ObjectLookup, order []model.OID, path model.AnchorPath) bool {
+	segs := path.Segments()
+	if len(segs) == 0 {
+		return false
+	}
+	var trees []model.OID
+	if branch != "" {
+		if tip, err := s.Views.RootTip(ctx, repo, branch); err == nil && !tip.IsZero() {
+			if ci, err := lookup.Commit(tip); err == nil {
+				trees = append(trees, ci.TreeOID)
+			}
+		}
+	}
+	for _, oid := range order { // oldest first
+		if ci, err := lookup.Commit(oid); err == nil {
+			trees = append(trees, ci.TreeOID)
+		}
+	}
+	for _, tree := range trees {
+		if hasTopEntry(lookup, tree, segs[0]) {
+			return model.SubtreeAt(lookup, tree, path).IsZero()
+		}
+	}
+	return true
+}
+
+// fileAt is the blob a file path names in a tree, zero when the tree has
+// no such file. A tree without the path's first segment is a subtree-side
+// commit's — rooted at that directory — so there the file is looked up
+// under what is left of the path.
+func fileAt(lookup model.ObjectLookup, tree model.OID, segs []string) model.OID {
+	cur := tree
+	for i, seg := range segs {
+		t, err := lookup.Tree(cur)
+		if err != nil {
+			return ""
+		}
+		found := -1
+		for j := range t.Entries {
+			if t.Entries[j].Name == seg {
+				found = j
+				break
+			}
+		}
+		if found < 0 {
+			if i == 0 && len(segs) > 1 {
+				return fileAt(lookup, tree, segs[1:])
+			}
+			return ""
+		}
+		e := t.Entries[found]
+		if i == len(segs)-1 {
+			if e.IsDir {
+				return "" // a directory where the file was
+			}
+			return e.Target
+		}
+		if !e.IsDir {
+			return ""
+		}
+		cur = e.Target
+	}
+	return ""
 }
