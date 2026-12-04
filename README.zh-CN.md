@@ -128,7 +128,7 @@ git 是行业标准，banyan 不要求任何人离开 git；替换的是协议�
 | 服务层 + JSON API | `/api/v1/*` 统一错误信封；SQLite / MySQL / Postgres 元数据 + YAML 配置 |
 | web 层（`banyand web`） | 三层独立站部署（web → gateway → 存储）：自己的数据库（sqlite / mysql / postgres，可与 gateway 共用——demo 即如此）；本地登录 + OAuth（GitHub 与多个 GitLab 实例并存；gateway 侧 `auth.oauth`）；SPA 托管（[docs/web/web-layer.md](docs/web/web-layer.md)） |
 | 仓库导入 | 按 URL 从 github.com / gitlab.com / 私有 GitLab 导入，会话 token 或粘贴 PAT；服务端 fetch 走与 push 相同的入库路径，pack 流式落盘（[docs/web/web-layer.md](docs/web/web-layer.md) §4） |
-| 客户端与界面 | 薄工作区 CLI（`banyan`）、React Web 控制台（代码浏览、历史/diff/blame、分支、token、子树、导入）、产品控制台（`banyand console`，子树作用域角色——[docs/web/console.md](docs/web/console.md)） |
+| 客户端与界面 | 薄工作区 CLI（`banyan`）、React Web 控制台（代码浏览、历史/diff/blame、分支、token、子树、导入）、产品控制台（`banyand console`，子树作用域角色——[docs/web/console.md](docs/web/console.md)）；每个 HTTP 操作都在 protobuf IDL 里，以 OpenAPI 形式下发在 `/api/v1/openapi.json`（[api/README.md](api/README.md)），CLI 不需要工作区就能驱动它，[skills/banyan](skills/README.md) 教智能体这么做 |
 | 运维面 | pprof 全家、运行时快照、服务路径计数器 |
 
 薄 CLI 的提交链路经 fresh git clone + `fsck` 交叉验证；gitaly 前端经
@@ -183,8 +183,8 @@ git clone http://alice:demo@localhost:8100/r/demo.git            # 整个大仓
 git clone http://alice:demo@localhost:8100/r/demo.git/tree/frameworks/base  # 只取其中一个项目
 
 # 薄工作区：最小化下载、无 .git、历史在服务端——
-# CLI 的 token 登录是路线图项（M5，docs/client/cli.md），目前需指向
-# 免认证服务端：下方"源码构建"的 -dev 形态即是可用路径
+# 凭证是 `banyan login`（SSH 或 web 控制台，docs/client/cli.md §4.5）或
+# BANYAN_TOKEN；下方"源码构建"的 -dev 形态免认证、两者都不需要
 ```
 
 受限网络可走镜像构建：
@@ -279,6 +279,7 @@ go run ../cmd/banyan log           # 远端历史，零下载
 | [docs/gateway/git-compat.md](docs/gateway/git-compat.md) | git 兼容层：Smart HTTP、SSH 传输、虚拟子树仓库 |
 | [docs/gateway/service-api.md](docs/gateway/service-api.md) | 服务层抽象 + httpd/Gitaly 前端与 API 契约 |
 | [docs/client/cli.md](docs/client/cli.md) | 薄客户端 CLI 命令设计 |
+| [api/README.md](api/README.md) · [skills/README.md](skills/README.md) | HTTP 契约（protobuf IDL、生成的 OpenAPI、CLI 的生成类型）与驱动它的智能体 skill |
 
 **横切能力**：
 

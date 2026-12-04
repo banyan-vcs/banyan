@@ -144,7 +144,7 @@ GitLab-mode rows are additionally verified against a real GitLab-CE
 | Service layer + JSON API | `/api/v1/*` unified error envelope; SQLite / MySQL / Postgres metadata + YAML config |
 | Web tier (`banyand web`) | three-layer standalone deployment (web → gateway → storage): own database (sqlite / mysql / postgres, optionally shared with the gateway — the demo does), local + OAuth login (GitHub and multiple GitLab instances; gateway side `auth.oauth`), SPA hosting ([docs/web/web-layer.md](docs/web/web-layer.md)) |
 | Repository import | by URL from github.com / gitlab.com / private GitLab, session token or pasted PAT; server-side fetch through the same ingest a push rides, pack streamed to disk ([docs/web/web-layer.md](docs/web/web-layer.md) §4) |
-| Clients & UIs | thin-workspace CLI (`banyan`), React web console (code browsing, history/diff/blame, branches, tokens, subtrees, import), product console (`banyand console`, subtree-scoped roles — [docs/web/console.md](docs/web/console.md)) |
+| Clients & UIs | thin-workspace CLI (`banyan`), React web console (code browsing, history/diff/blame, branches, tokens, subtrees, import), product console (`banyand console`, subtree-scoped roles — [docs/web/console.md](docs/web/console.md)); every HTTP operation is a protobuf IDL served as OpenAPI at `/api/v1/openapi.json` ([api/README.md](api/README.md)), the CLI drives it with no working tree, and [skills/banyan](skills/README.md) teaches an agent to |
 | Ops plane | pprof family, runtime snapshots, serve-path counters |
 
 The thin-CLI commit path is cross-verified by fresh git clones plus `fsck`;
@@ -200,8 +200,8 @@ git clone http://alice:demo@localhost:8100/r/demo.git            # the whole mon
 git clone http://alice:demo@localhost:8100/r/demo.git/tree/frameworks/base  # one project out of it
 
 # thin workspace: minimal download, no .git, server-side history —
-# CLI token login is roadmap (M5, docs/client/cli.md), so today it needs an
-# auth-off server: the "from source" -dev block below is the one that works
+# `banyan login` (SSH or the web console, docs/client/cli.md §4.5) or
+# BANYAN_TOKEN is the credential; the auth-off "from source" -dev block below needs none
 ```
 
 ### GitLab-CE on banyan storage
@@ -303,6 +303,7 @@ cross-cutting concerns, then operations.
 | [docs/gateway/git-compat.md](docs/gateway/git-compat.md) | Git compatibility: Smart HTTP, SSH transport, virtual subtree repos |
 | [docs/gateway/service-api.md](docs/gateway/service-api.md) | Service layer + httpd/Gitaly frontends, API contracts |
 | [docs/client/cli.md](docs/client/cli.md) | Thin-client CLI command design |
+| [api/README.md](api/README.md) · [skills/README.md](skills/README.md) | The HTTP contract (protobuf IDL, generated OpenAPI, the CLI's generated types) and the agent skill that drives it |
 
 **Cross-cutting**:
 

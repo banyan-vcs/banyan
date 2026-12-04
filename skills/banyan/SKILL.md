@@ -1,0 +1,212 @@
+---
+name: banyan
+description: Operate a Banyan code host with the banyan CLI over its REST API - read and write files, branches, tags and merge requests without a working tree, review and merge, manage tokens and SSH keys, and call any documented endpoint. Use when a task mentions Banyan, a banyan server or repository, or asks to commit, branch, tag, open or review a merge request, or script against a Banyan API. Covers non-interactive token auth for agents and CI.
+license: MIT
+compatibility: The banyan CLI of 2026-12 or later, and a server that serves its REST contract at /api/v1. POSIX shell or Git Bash. git and jq are optional, for checking results.
+---
+
+# Banyan from the command line
+
+Banyan is a git server where every directory can be its own timeline. The
+`banyan` CLI drives its REST contract directly: most commands need no clone
+and no working tree, which suits an agent that changes a few files, opens a
+merge request and reads the discussion back.
+
+## Start here
+
+Three commands tell you where you are and as whom. Run them before
+anything else.
+
+```sh
+banyan version                            # the client's build; the server's protocol when one is reachable
+banyan whoami                             # the account behind the credential
+banyan api openapi.json --jq .info.version
+```
+
+**Server.** `--server <url>` wins; then the server named by a `-R` clone
+URL; then the enclosing workspace, `BANYAN_SERVER`, and the logged-in
+default host. In a script, set `BANYAN_SERVER` once.
+
+**Credential.** `BANYAN_TOKEN` in the environment carries a personal access
+token and is never written to disk. `BANYAN_USER` is optional and only pins
+the account (a wrong pin is rejected). Without the variable the CLI uses a
+stored login session, or the `user:token` of a clone URL. A token comes from
+an administrator, or from `banyan token create <name>` while you hold a
+write credential.
+
+**Repository.** `-R <repo>` names one; `-R http://host/r/<repo>` names the
+server as well. `--subtree /dir` roots every path at that directory. Inside
+a `banyan clone` all of these default to the workspace.
+
+## Find the command
+
+Read:
+
+| To | Run |
+|---|---|
+| List a directory | `banyan -R demo file ls [path] [--rev <rev>]` |
+| Read a file | `banyan -R demo file cat <path> [--rev <rev>]` (the bytes as they are) |
+| See the history | `banyan -R demo log [path] [-n N] [--rev <rev>]` |
+| See one commit | `banyan -R demo show [<rev>]`; an annotated tag: the tag, then the commit it names |
+| Diff two revisions | `banyan -R demo diff <from>..<to> [--path <p>]` |
+| Who wrote a line | `banyan -R demo blame <path> [--rev <rev>]` |
+| Is it mergeable | `banyan -R demo merge-request show <iid>` |
+
+A revision is a branch's name, a tag's name, a commit's id or an
+abbreviation of one: `file cat CHANGELOG --rev v1.0` reads the file as of
+the release, `log --rev v1.0` the history up to it.
+
+Write:
+
+| To | Run |
+|---|---|
+| Put a local file | `banyan -R demo file put <path>=<local> -m "<message>" [-b <branch>]` |
+| Remove, move | `banyan -R demo file rm <path> -m "<message>"`, `file mv <from>=<to> -m "<message>"` |
+| Several changes as one commit | `banyan -R demo file commit -m "<message>" --put a=local --rm b --mv c=d` |
+
+Branches, tags and their rules:
+
+| To | Run |
+|---|---|
+| Branches | `banyan -R demo branch` (bare lists), `branch create <name> [--from <rev>]`, `branch delete <name>`, `branch rename <old> <new>` |
+| Tags | `banyan -R demo tag`, `tag create <name> [-m "<message>"] [--at <rev>]`, `tag delete <name>` |
+| Protection | `banyan -R demo branch rule ls`, `rule set <branch> --level protected\|merge-request-only [--approvals N]`, `rule delete <branch>` |
+
+Merge requests:
+
+| To | Run |
+|---|---|
+| Open | `banyan -R demo merge-request open <source> <target> <title> [-d "<text>"]` (prints `!<iid> <url>`) |
+| List | `banyan -R demo merge-request ls [open\|merged\|closed]`; without `-R`, every repository's |
+| State | `merge-request show <iid>`: mergeable, conflicts, approvals, who blocks |
+| Discuss | `comments <iid>`, `comment <iid> "<body>" [--path <p> --side old\|new --line N] [--reply <id>]` |
+| Review | `review <iid> approve\|request-changes\|comment ["<body>"]`, `approve <iid>`, `unapprove <iid>` |
+| Threads | `resolve <iid> <id>`, `unresolve <iid> <id>` |
+| The patch | `diff <iid> [--path <p>]` |
+| Finish | `merge <iid> [-m "<message>"]`, `close <iid>`, `reopen <iid>` |
+
+`open` prints the link on the web console the server advertises, or on the
+API server's own origin when it advertises none. A merge lands on the
+target as a single-parent commit, not a two-parent merge: `git log --graph`
+shows a straight line, with the request's author and the merger as
+committer. `show <iid>` names the commit.
+
+Repositories, groups, credentials:
+
+| To | Run |
+|---|---|
+| Repositories | `banyan repo`, `repo create <name> [-d "<text>"] [--parent <repo>] [--group <name>]`, `repo show`, `repo edit`, `repo rename <old> <new>`, `repo members`, `repo member add\|remove [repo] <user>` |
+| Groups | `banyan group ls\|create\|delete\|members`, `group member add\|remove <name> <user>` |
+| Tokens | `banyan token ls [--all]`, `token create <name> [--scope read\|write\|admin] [--expires-days N]`, `token revoke <hash>` |
+| SSH keys | `banyan ssh-key ls`, `ssh-key add [key]`, `ssh-key rm <fingerprint>` |
+| Passwords | `banyan user password`, `user reset-password <name>` (an administrator's) |
+
+Every command with its flags is in `references/cli.md`; worked sequences
+are in `references/recipes.md`.
+
+## Read the answer
+
+- Text by default: one line per item, tabs between fields; notes go to
+  stderr.
+- `--json` prints the server's answer, indented, as it came.
+- `--jq '<expr>'` filters it: a string prints raw, every other result on
+  its own line, and 64-bit ids keep their digits. It is compiled before
+  anything is sent, so a typo writes nothing.
+- Field names are the server's, where `snake_case` and `lowerCamelCase`
+  both occur. Look once with `--json` before writing a filter.
+- `diff`, `cat`, `file cat`, `blame --raw` and `merge-request diff` are
+  bytes: `--jq` sees the whole body as one string.
+
+Exit codes: `0` ok, `1` conflict, `2` usage or server error, `3` network.
+A failure prints `error: <CODE>: <message>`. The codes and what to do about
+them are in `references/json-and-errors.md`.
+
+## Rules that keep a write safe
+
+1. Writes compare and swap. A `file` write, and a `branch` or `tag` create
+   or delete, carries the head it just read. If someone moved it in
+   between, the server answers 409 and the CLI exits 1; nothing was
+   overwritten. On exit 1, read again, redo the change on the new head,
+   retry. Three conflicts in a row means someone else is working there:
+   stop and say so.
+2. One logical change, one commit. Put every `--put`, `--rm` and `--mv` of
+   a change into one `file commit`. Each commit is a compare-and-swap of
+   its own, so splitting them multiplies the conflicts.
+3. Branch and tag names are one segment: `fix-typo`, not `fix/typo`. (A
+   branch rule's name may carry slashes.)
+4. Every write names its branch with `-b`. A `file` write without `-b`
+   lands on the default branch, which is often protected and answers
+   `FORBIDDEN`. `-b` creates the branch at the default head when it does
+   not exist yet; on a repository without commits the first commit is the
+   default branch's, whoever makes it.
+5. A commit is authored as the account behind the token
+   (`alice <alice@banyan.local>`), not as the user logged in on the
+   machine. `--name` and `--email` on the write say otherwise.
+6. Read before you write. `file cat` to a temporary file, edit it, `file
+   put` it back. `file mv` moves a file only: a directory is a tree, so
+   move its files.
+7. Verify after you write: `show` for the tip, `log -n 1`, `file ls`; for
+   an annotated tag, `show <tag>`. A `git clone` is the final check when it
+   matters: `git clone http://<host>/r/<repo>` takes the same credential
+   as a password, `http://<user>:<token>@<host>/r/<repo>` with `<user>` the
+   token's account. git keeps that URL in `.git/config`, so for a token
+   that must not touch the disk send it as a header:
+   `git -c http.extraHeader="Authorization: Basic $(printf '%s' '<user>:<token>' | base64 | tr -d '\n')" clone http://<host>/r/<repo>`.
+8. Never self-approve. The author of a merge request cannot approve it or
+   request changes on it; a second account has to.
+9. Protection is the server's. `branch rule ls` before writing to a branch
+   you did not create, and expect the default branch to be protected even
+   without a rule of its own: the server may protect every `main`.
+   `merge-request-only` means the change has to arrive as a merge request
+   with its approvals, from anyone, administrators included.
+
+## Ask first
+
+Merging a merge request. Closing or reopening one. Deleting a branch or a
+tag (deleting the default branch needs `--force`; that pause is meant).
+Writing to the default branch, or to any branch with a rule. Changing or
+removing a branch rule. Minting a token with the `admin` scope or without
+an expiry. Revoking a token you did not create. Changing a password. Say
+what is about to happen, then wait for the answer.
+
+Never print a token into a transcript that will be shared, and never write
+one to a file. Passwords given as `--current` and `--next` are visible in
+the process list: prefer a token, or the terminal prompt.
+
+## When there is no verb
+
+`banyan api` sends any request the contract describes:
+
+```sh
+banyan api repos/demo/branch-rules                       # GET, path relative to /api/v1
+banyan api -X PUT repos/demo/branch-rules/main -f level=protected -F approvals=0
+banyan api -X POST repos/demo/merge-requests -f source=feat -f target=main -f title="Feat" --jq .iid
+```
+
+`-f` is a string field and `-F` a typed one (a JSON value, or `@file`);
+on GET and HEAD they ride the query string, elsewhere the JSON body.
+With `-f`, `-F` or `--input` and no `-X`, the call is a POST, and the CLI
+says so on stderr. Check the method in `references/rest.md` first: one path
+often answers GET and POST with two different operations (`objects` does),
+and the wrong one's answer looks like a right one.
+`--input <file|->` sends a body as it is, `-i` prints the status and
+headers first. `references/rest.md` lists every operation with its
+parameters, body and answers; `banyan api openapi.json` is the document
+itself, field by field.
+
+## What the CLI does not do
+
+It resolves no merge conflicts: when `merge-request show` lists conflicts,
+fix the source branch and commit again, or use the web review's inline
+edit. `log <path>` follows a path, not a rename. Nothing here force-pushes
+or rewrites history.
+
+## References
+
+- `references/cli.md`: every command, its flags and help (kept current by a
+  test).
+- `references/rest.md`: every operation of the contract (kept current by a
+  test).
+- `references/recipes.md`: sequences from start to finish.
+- `references/json-and-errors.md`: output modes, jq, exit codes, the error
+  envelope.
