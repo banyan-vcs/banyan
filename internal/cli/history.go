@@ -6,6 +6,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"net/http"
@@ -223,11 +224,74 @@ func (r *remote) readCommit(oid string) (*model.AnchoredCommit, error) {
 	return commit, nil
 }
 
+// tagAnnotation is the annotation of the tag a revision spells: nil for
+// anything that is not a tag, and for a lightweight one, whose head is
+// the commit itself.
+func (r *remote) tagAnnotation(rev, commit string) (*tagAnnotation, error) {
+	if rev == "" {
+		return nil, nil
+	}
+	refs, err := r.listRefs()
+	if err != nil {
+		return nil, err
+	}
+	head := headOf(refs.Refs, tagsPrefix+rev)
+	if head == "" || head == commit {
+		return nil, nil
+	}
+	raw, err := r.client.getBytes("/api/v1/objects" + r.query(url.Values{"oid": {head}}))
+	if err != nil {
+		return nil, err
+	}
+	return parseTagObject(raw, rev)
+}
+
+// parseTagObject reads git's tag object: the headers before the blank
+// line (object, type, tag, tagger), then the message. The name is the
+// ref's when the object does not carry one.
+func parseTagObject(raw []byte, name string) (*tagAnnotation, error) {
+	if !bytes.HasPrefix(raw, []byte("object ")) {
+		return nil, fmt.Errorf("%s%s is not a tag object", tagsPrefix, name)
+	}
+	header, message, _ := bytes.Cut(raw, []byte("\n\n"))
+	tag := &tagAnnotation{Name: name, Message: string(message)}
+	for _, line := range strings.Split(string(header), "\n") {
+		key, value, _ := strings.Cut(line, " ")
+		switch key {
+		case "tag":
+			tag.Name = value
+		case "tagger":
+			tag.Tagger, tag.Email, tag.When = parseIdentity(value)
+		}
+	}
+	return tag, nil
+}
+
+// parseIdentity reads git's "Name <email> 1234567890 +0000".
+func parseIdentity(s string) (name, email string, when int64) {
+	i := strings.LastIndex(s, "<")
+	j := strings.LastIndex(s, ">")
+	if i < 0 || j < i {
+		return s, "", 0
+	}
+	name, email = strings.TrimSpace(s[:i]), s[i+1:j]
+	fields := strings.Fields(s[j+1:])
+	if len(fields) > 0 {
+		when, _ = strconv.ParseInt(fields[0], 10, 64)
+	}
+	return name, email, when
+}
+
 func newShowCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 	return &cobra.Command{
 		Use:   "show [<rev>]",
-		Short: "one commit: its message and its diff against the first parent",
-		Args:  cobra.MaximumNArgs(1),
+		Short: "one commit: its message and its diff against the first parent; an annotated tag, then the commit it names",
+		Long: `Prints a commit as git show does: the header, the message, then the
+patch against the first parent (a root commit has none). A revision
+that spells an annotated tag prints the tag first — its name, who
+tagged, when, and its message — then the commit it names. With no
+revision, the branch's tip.`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: apiRun(wsRoot, true, stdout, stderr, func(r *remote, out output, args []string) error {
 			rev := ""
 			if len(args) == 1 {
@@ -242,16 +306,33 @@ func newShowCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 type view struct {
 	commitInfo
 	Diff string `json:"diff"`
+	// Tag is there when the revision spelled an annotated tag.
+	Tag *tagAnnotation `json:"tag,omitempty"`
+}
+
+// tagAnnotation is what an annotated tag says beyond the commit it names.
+type tagAnnotation struct {
+	Name    string `json:"name"`
+	Tagger  string `json:"tagger"`
+	Email   string `json:"email"`
+	When    int64  `json:"when"`
+	Message string `json:"message"`
 }
 
 // showCommit prints a commit the way git show does: the header, the
 // message, then the patch. A root commit has no parent to diff against.
+// A revision that spells an annotated tag prints the tag first, then the
+// commit it names — also as git does.
 func showCommit(r *remote, out output, rev string) error {
 	oid, err := r.resolveCommit(rev)
 	if err != nil {
 		return err
 	}
 	commit, err := r.readCommit(oid)
+	if err != nil {
+		return err
+	}
+	tag, err := r.tagAnnotation(rev, oid)
 	if err != nil {
 		return err
 	}
@@ -266,9 +347,16 @@ func showCommit(r *remote, out output, rev string) error {
 	shown := view{commitInfo: commitInfo{
 		OID: oid, Author: commit.Author.Name, Email: commit.Author.Email, When: commit.Author.When.Unix(),
 		Message: commit.Message, Parents: commit.Parents, Tree: string(commit.TreeOID),
-	}, Diff: patch}
+	}, Diff: patch, Tag: tag}
 	if out.machine() {
 		return emitJSON(out, shown)
+	}
+	if tag != nil {
+		fmt.Fprintf(out.stdout, "tag %s\nTagger: %s <%s>\nDate:   %s\n\n", tag.Name, tag.Tagger, tag.Email, time.Unix(tag.When, 0).UTC().Format("Mon Jan 2 15:04:05 2006 -0700"))
+		for _, line := range strings.Split(strings.TrimSuffix(tag.Message, "\n"), "\n") {
+			fmt.Fprintf(out.stdout, "    %s\n", line)
+		}
+		fmt.Fprintln(out.stdout)
 	}
 	fmt.Fprintf(out.stdout, "commit %s\nAuthor: %s <%s>\nDate:   %s\n\n", oid, commit.Author.Name, commit.Author.Email, commit.Author.When.Format("Mon Jan 2 15:04:05 2006 -0700"))
 	for _, line := range strings.Split(strings.TrimSuffix(commit.Message, "\n"), "\n") {

@@ -35,7 +35,8 @@ message TreeEntry {
 
 message ListTreeRequest {
   string repo = 1 [(google.api.field_behavior) = REQUIRED];
-  // A branch name or revision; empty is the default branch.
+  // A branch's name, a tag's name or a commit's id. In a subtree view (sub
+  // set) only a branch's name is read. Empty is the default branch.
   string rev = 2;
   // A directory path; empty is the root.
   string path = 3;
@@ -55,7 +56,8 @@ message GetRawFileRequest {
   string repo = 1 [(google.api.field_behavior) = REQUIRED];
   // The file's path, with slashes.
   string path = 2 [(google.api.field_behavior) = REQUIRED];
-  // A branch name or revision; empty is the default branch.
+  // A branch's name, a tag's name or a commit's id. In a subtree view (sub
+  // set) only a branch's name is read. Empty is the default branch.
   string rev = 3;
   string sub = 4;
 }
@@ -63,7 +65,8 @@ message GetRawFileRequest {
 message ResolveRequest {
   string repo = 1 [(google.api.field_behavior) = REQUIRED];
   string sub = 2;
-  // A branch name or revision; empty is the default branch.
+  // A branch's name, a tag's name or a commit's id. In a subtree view (sub
+  // set) only a branch's name is read. Empty is the default branch.
   string rev = 3;
   // The path to resolve, relative to the repository (or the subtree) root.
   string path = 4 [(google.api.field_behavior) = REQUIRED];

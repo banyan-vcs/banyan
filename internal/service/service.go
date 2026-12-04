@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
@@ -179,6 +180,55 @@ func (s *Service) viewHead(ctx context.Context, repo string, sub model.AnchorPat
 	return head, ci.Tree, rootLocal, nil
 }
 
+// revisionHead is the commit a reader's revision names when it is no
+// branch of the repository: a tag's — through the tag object, when the tag
+// is annotated — or a commit spelled by its id. Every read takes "a branch
+// name or revision" (the contract), and a file or a log is wanted as of a
+// release or an older commit as much as at a branch's tip. False when it
+// is neither, or when it names anything but a commit.
+func (s *Service) revisionHead(ctx context.Context, repo, rev string) (model.OID, bool) {
+	head := model.OID(rev)
+	name := rev // refs/tags/x is spelled in full; a bare name is a tag's
+	if !strings.HasPrefix(rev, "refs/") {
+		name = "refs/tags/" + rev
+	}
+	if st, err := s.Meta.Timeline(ctx, model.Timeline{Repo: repo, Anchor: model.RootAnchor, Name: name}); err == nil {
+		head = st.Head
+	}
+	if head.IsZero() {
+		return "", false
+	}
+	typ, raw, err := s.Objects.Raw(ctx, repo, head)
+	if err != nil {
+		return "", false
+	}
+	switch typ {
+	case model.CommitType:
+		return head, true
+	case model.TagType:
+		tag, err := model.DecodeTag(raw)
+		if err != nil {
+			return "", false
+		}
+		return tag.Object, true
+	}
+	return "", false
+}
+
+// revisionTree is the tree a reader's revision names when it is no branch
+// (revisionHead); zero when it names no commit.
+func (s *Service) revisionTree(ctx context.Context, repo, rev string) model.OID {
+	head, ok := s.revisionHead(ctx, repo, rev)
+	if !ok {
+		return ""
+	}
+	ci, err := s.Objects.CommitInfo(repo, head)
+	if err != nil {
+		return ""
+	}
+	return ci.Tree
+}
+
 // --- repo registry (CLI repo ls; create stays M5 with auth) ---
 
 type RepoSummary struct {
@@ -308,6 +358,10 @@ func (s *Service) Resolve(ctx context.Context, req ResolveRequest) (*ResolveResu
 	_, tree, _, err := s.viewHead(ctx, req.Repo, sub, branch)
 	if err != nil {
 		return nil, err
+	}
+	if tree.IsZero() && sub.IsRoot() && branch != "" {
+		// No branch of that name holds commits: a tag or a commit's id.
+		tree = s.revisionTree(ctx, req.Repo, branch)
 	}
 	if tree.IsZero() {
 		return nil, fmt.Errorf("%w: repo %s is empty", model.ErrObjectNotFound, req.Repo)

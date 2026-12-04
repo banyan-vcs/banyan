@@ -64,12 +64,12 @@ pack 协商留给 git 协议面（含 have 减除，docs/storage/indexing-packin
 |---|---|---|
 | `git log [<path>]` | `banyan log [path] [-n N] [--rev <branch>]` | `/api/v1/log`；path 是文件时答改过它的提交（T138） |
 | `git diff` | `banyan diff <from>..<to>` / `<from> <to>` / `[<rev>] [--path <p>]` | `/api/v1/diff`，字节即 `git diff` 的输出；单个 revision 对它的第一父 |
-| `git show` | `banyan show [<rev>]` | commit 对象（objects）+ 对第一父的 diff；`--json` 是拼装的结构 |
+| `git show` | `banyan show [<rev>]` | commit 对象（objects）+ 对第一父的 diff；`--json` 是拼装的结构。rev 是注释标签时先打标签（tagger、时间、说明），再打它指向的提交 |
 | `git blame` | `banyan blame <path> [--rev <branch>] [--raw]` | `/api/v1/blame`（`--line-porcelain`，CLI 排版，`--json` 逐行成数组） |
 | `git log --follow` | ——（未建） | `log <path>` 只认路径本身，不跟改名；`/api/v1/file-history` 仍待建 |
 | `git show <rev>:<file>` | `banyan cat [rev:]<path>` | 工作区内 HEAD 走本地缓存；其余走 `/api/v1/repos/<repo>/raw/<path>` |
 
-这一节的命令带 `-R` 时不要求工作区（§5b）；在工作区里不带 `-R` 照旧读工作区的仓库与分支。
+这一节的命令带 `-R` 时不要求工作区（§5b）；在工作区里不带 `-R` 照旧读工作区的仓库与分支。`--rev` 与各处 revision 收分支名、标签名或提交 id：读某个发布标签或历史提交时的文件、目录与日志，服务端原先只认分支，答出来是“仓库是空的”（T142）。
 
 ### 3.4 refs 与仓库
 
@@ -359,8 +359,10 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   `banyan diff <from>..<to> | <from> <to> | <rev> [--path <p>]`、
   `banyan blame <path> [--rev <branch>] [--raw]`、`banyan cat [rev:]<path>`：
   历史读命令走同一条通道，带 `-R` 就不需要工作区。revision 可以是分支名、
-  对象 id，或至少 4 位的缩写 id（要在默认分支日志最新的 1000 条里唯一）。
-  `show` 的文本像 `git show`，`--json` 是 commit 对象的字段加对第一父的 diff。
+  标签名、对象 id，或至少 4 位的缩写 id（要在默认分支日志最新的 1000 条里唯一）。
+  `--rev` 直接送服务端，标签名与提交 id 都认（T142）。
+  `show` 的文本像 `git show`，`--json` 是 commit 对象的字段加对第一父的 diff；
+  rev 是注释标签时先打标签（`--json` 多一个 `tag` 对象），轻量标签就是提交本身。
   `diff --path` 是变更自己的路径：文件写 `lib/a.txt`，目录靠结尾斜杠
   （`lib/`），行首斜杠忽略。`diff`、`cat` 与 `blame --raw` 是字节透传，
   `--json` 不改它们；`--jq` 把整段字节当一个字符串处理。
