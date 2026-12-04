@@ -81,6 +81,14 @@ func (f *fakeGateway) requests() int {
 	return len(f.seen)
 }
 
+// snapshot is a copy of every request so far. Assertions run on the copy:
+// the lock is not held across a run, whose requests need it.
+func (f *fakeGateway) snapshot() []seen {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]seen(nil), f.seen...)
+}
+
 // newFake boots the scripted gateway and clears the credential channels:
 // an empty config, no server or token in the environment. Each test then
 // sets exactly what it means to exercise.
@@ -549,4 +557,215 @@ func TestAPICallDecodesTheContractTypes(t *testing.T) {
 	assert.Equal(t, 409, api.Status)
 	assert.Equal(t, 1, cmdErr(&buf, err))
 	assert.Equal(t, "error: CONFLICT_REF_CAS: timeline head moved\n", buf.String())
+}
+
+// fileFake is a scripted repository for the file family's write path: a
+// default branch at one head, the registry that names it, the account the
+// credential belongs to, and whatever the commit operation is told to
+// answer.
+func fileFake(t *testing.T, commitStatus int, commitBody string) (*fakeGateway, string) {
+	t.Helper()
+	head := strings.Repeat("a", 40)
+	return newFake(t, map[string]fakeAnswer{
+		"GET /api/v1/refs":             {status: 200, body: `{"repo":"demo","refs":[{"name":"HEAD","head":"` + head + `"},{"name":"refs/heads/main","head":"` + head + `"}]}`},
+		"GET /api/v1/repos":            {status: 200, body: `{"repos":[{"id":"demo","defaultBranch":"main","algorithm":"sha1"}]}`},
+		"GET /api/v1/auth/whoami":      {status: 200, body: `{"user":"alice","mustChange":false}`},
+		"POST /api/v1/objects/content": {status: 200, body: `{"ok":true}`},
+		"POST /api/v1/refs":            {status: 200, body: `{"ok":true}`},
+		"POST /api/v1/commit":          {status: commitStatus, body: commitBody},
+	})
+}
+
+// TestFileWriteConflictHint: a base that moved is a conflict — exit 1 —
+// and the hint says what to do about it.
+func TestFileWriteConflictHint(t *testing.T) {
+	f, server := fileFake(t, 409, `{"error":{"code":"CONFLICT_BASE_MOVED","message":"base moved","data":{"head":"`+strings.Repeat("b", 40)+`"}}}`)
+	t.Setenv("BANYAN_SERVER", server)
+	local := filepath.Join(t.TempDir(), "x.txt")
+	require.NoError(t, os.WriteFile(local, []byte("x\n"), 0o644))
+
+	out, errb, code := run(t, "-R", "demo", "file", "put", "x.txt="+local, "-m", "add x")
+	assert.Equal(t, 1, code)
+	assert.Empty(t, out)
+	assert.Contains(t, errb, "error: CONFLICT_BASE_MOVED: base moved")
+	assert.Contains(t, errb, "hint: the branch moved since it was read")
+
+	// A removal uploads nothing: the blob store is not asked.
+	before := f.requests()
+	_, _, code = run(t, "-R", "demo", "file", "rm", "y.txt", "-m", "rm y")
+	assert.Equal(t, 1, code)
+	sawUpload := false
+	f.mu.Lock()
+	for _, s := range f.seen[before:] {
+		sawUpload = sawUpload || s.path == "/api/v1/objects/content"
+	}
+	f.mu.Unlock()
+	assert.False(t, sawUpload)
+
+	// A missing message is a usage error; nothing is sent at all.
+	sent := f.requests()
+	_, errb, code = run(t, "-R", "demo", "file", "put", "x.txt="+local)
+	assert.Equal(t, 2, code)
+	assert.Equal(t, sent, f.requests(), errb)
+}
+
+// TestFileWriteCreatesTheBranch: a -b branch that does not exist is
+// created at the default head before the commit, and the note says so.
+func TestFileWriteCreatesTheBranch(t *testing.T) {
+	f, server := fileFake(t, 200, `{"head":"`+strings.Repeat("c", 40)+`","rootView":"`+strings.Repeat("c", 40)+`","tree":"`+strings.Repeat("d", 40)+`"}`)
+	t.Setenv("BANYAN_SERVER", server)
+	local := filepath.Join(t.TempDir(), "x.txt")
+	require.NoError(t, os.WriteFile(local, []byte("x\n"), 0o644))
+
+	out, errb, code := run(t, "-R", "demo", "file", "put", "x.txt="+local, "-m", "on new", "-b", "newbr")
+	require.Zero(t, code, errb)
+	assert.Equal(t, "note: created branch newbr at aaaaaaaa\n", errb)
+	assert.Equal(t, "committed cccccccc on newbr (1 change(s))\n", out)
+
+	// The order on the wire: the branch first (old zero), then the commit
+	// with that head as its base and the new branch as its target. The
+	// registry is asked once — its hash algorithm is kept for the blobs —
+	// and the account once, for the author.
+	sent := f.snapshot()
+	var paths []string
+	for _, s := range sent {
+		paths = append(paths, s.method+" "+s.path)
+	}
+	assert.Equal(t, []string{"GET /api/v1/refs", "GET /api/v1/repos", "POST /api/v1/refs", "POST /api/v1/objects/content", "GET /api/v1/auth/whoami", "POST /api/v1/commit"}, paths)
+	for _, s := range sent {
+		switch s.path {
+		case "/api/v1/refs":
+			if s.method == "POST" {
+				assert.JSONEq(t, `{"repo":"demo","name":"refs/heads/newbr","old":"","new":"`+strings.Repeat("a", 40)+`"}`, string(s.body))
+			}
+		case "/api/v1/commit":
+			var req struct {
+				Base   string `json:"base"`
+				Branch string `json:"branch"`
+				Author struct {
+					Name  string `json:"name"`
+					Email string `json:"email"`
+				} `json:"author"`
+				Changes []struct {
+					Path string  `json:"path"`
+					Blob *string `json:"blob"`
+				} `json:"changes"`
+			}
+			require.NoError(t, json.Unmarshal(s.body, &req))
+			assert.Equal(t, strings.Repeat("a", 40), req.Base)
+			assert.Equal(t, "newbr", req.Branch)
+			assert.Equal(t, "alice", req.Author.Name, "authored as the account the credential belongs to")
+			assert.Equal(t, "alice@banyan.local", req.Author.Email)
+			require.Len(t, req.Changes, 1)
+			assert.Equal(t, "x.txt", req.Changes[0].Path)
+			require.NotNil(t, req.Changes[0].Blob)
+			assert.Equal(t, "587be6b4c3f93f93c489c0111bba5596147a26cb", *req.Changes[0].Blob, "the blob of \"x\n\", hashed by the client")
+		}
+	}
+
+	// --json is the server's answer; the notes stay on stderr.
+	out, errb, code = run(t, "-R", "demo", "--json", "file", "put", "x.txt="+local, "-m", "again", "-b", "another")
+	require.Zero(t, code, errb)
+	assert.JSONEq(t, `{"head":"`+strings.Repeat("c", 40)+`","rootView":"`+strings.Repeat("c", 40)+`","tree":"`+strings.Repeat("d", 40)+`"}`, out)
+	assert.Contains(t, errb, "note: created branch another")
+}
+
+// TestFileWriteOnAnEmptyRepository: the first commit is the default
+// branch's — a -b name gives way with a note — and it creates no branch:
+// there is nothing to branch from, and the commit takes a zero base.
+func TestFileWriteOnAnEmptyRepository(t *testing.T) {
+	head := strings.Repeat("c", 40)
+	// No ref write is scripted: one on the wire answers 404 and fails the run.
+	f, server := newFake(t, map[string]fakeAnswer{
+		"GET /api/v1/refs":             {status: 200, body: `{"repo":"demo","refs":[]}`},
+		"GET /api/v1/repos":            {status: 200, body: `{"repos":[{"id":"demo","defaultBranch":"main","algorithm":"sha1"}]}`},
+		"GET /api/v1/auth/whoami":      {status: 200, body: `{"user":"alice","mustChange":false}`},
+		"POST /api/v1/objects/content": {status: 200, body: `{"ok":true}`},
+		"POST /api/v1/commit":          {status: 200, body: `{"head":"` + head + `","rootView":"` + head + `","tree":"` + strings.Repeat("d", 40) + `"}`},
+	})
+	t.Setenv("BANYAN_SERVER", server)
+	local := filepath.Join(t.TempDir(), "x.txt")
+	require.NoError(t, os.WriteFile(local, []byte("x\n"), 0o644))
+
+	out, errb, code := run(t, "-R", "demo", "file", "put", "x.txt="+local, "-m", "first", "-b", "feat")
+	require.Zero(t, code, errb)
+	assert.Equal(t, "note: demo is empty, so the commit lands on its default branch main\n", errb)
+	assert.Equal(t, "committed cccccccc on main (1 change(s))\n", out)
+	var paths []string
+	for _, s := range f.snapshot() {
+		paths = append(paths, s.method+" "+s.path)
+	}
+	assert.Equal(t, []string{"GET /api/v1/refs", "GET /api/v1/repos", "POST /api/v1/objects/content", "GET /api/v1/auth/whoami", "POST /api/v1/commit"}, paths)
+	assert.JSONEq(t, `{"repo":"demo","base":"","branch":"main","message":"first","changes":[{"path":"x.txt","blob":"587be6b4c3f93f93c489c0111bba5596147a26cb"}],"author":{"name":"alice","email":"alice@banyan.local"}}`,
+		string(f.last().body))
+}
+
+// TestFileWriteAuthor: the flags win field by field, and a server that
+// cannot name the account leaves the workspace commands' default.
+func TestFileWriteAuthor(t *testing.T) {
+	head := strings.Repeat("c", 40)
+	local := filepath.Join(t.TempDir(), "x.txt")
+	require.NoError(t, os.WriteFile(local, []byte("x\n"), 0o644))
+	authorOf := func(f *fakeGateway) string {
+		t.Helper()
+		var req struct {
+			Author struct {
+				Name  string `json:"name"`
+				Email string `json:"email"`
+			} `json:"author"`
+		}
+		require.NoError(t, json.Unmarshal(f.last().body, &req))
+		return req.Author.Name + " <" + req.Author.Email + ">"
+	}
+
+	// No whoami is scripted: the account cannot be read, and $USER stands.
+	f, server := newFake(t, map[string]fakeAnswer{
+		"GET /api/v1/refs":             {status: 200, body: `{"repo":"demo","refs":[{"name":"HEAD","head":"` + head + `"},{"name":"refs/heads/main","head":"` + head + `"}]}`},
+		"GET /api/v1/repos":            {status: 200, body: `{"repos":[{"id":"demo","defaultBranch":"main","algorithm":"sha1"}]}`},
+		"POST /api/v1/objects/content": {status: 200, body: `{"ok":true}`},
+		"POST /api/v1/commit":          {status: 200, body: `{"head":"` + head + `"}`},
+	})
+	t.Setenv("BANYAN_SERVER", server)
+	name, email := defaultAuthor()
+	_, errb, code := run(t, "-R", "demo", "file", "put", "x.txt="+local, "-m", "no account")
+	require.Zero(t, code, errb)
+	assert.Equal(t, name+" <"+email+">", authorOf(f))
+
+	// One flag: that field is the flag's, the other the account's. Both
+	// flags: the account is not asked at all.
+	f, server = fileFake(t, 200, `{"head":"`+head+`"}`)
+	t.Setenv("BANYAN_SERVER", server)
+	_, errb, code = run(t, "-R", "demo", "file", "put", "x.txt="+local, "-m", "a name only", "--name", "Lane Author")
+	require.Zero(t, code, errb)
+	assert.Equal(t, "Lane Author <alice@banyan.local>", authorOf(f))
+	before := f.requests()
+	_, errb, code = run(t, "-R", "demo", "file", "put", "x.txt="+local, "-m", "both", "--name", "Lane Author", "--email", "lane@example.org")
+	require.Zero(t, code, errb)
+	assert.Equal(t, "Lane Author <lane@example.org>", authorOf(f))
+	asked := false
+	for _, s := range f.snapshot()[before:] {
+		asked = asked || s.path == "/api/v1/auth/whoami"
+	}
+	assert.False(t, asked, "nothing to ask: both fields were given")
+}
+
+// TestJQOverBytes: an answer that is not JSON — a diff — passes through
+// as it is, and under --jq the program runs over it as one string.
+func TestJQOverBytes(t *testing.T) {
+	a, b := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	_, server := newFake(t, map[string]fakeAnswer{
+		"GET /api/v1/refs": {status: 200, body: `{"repo":"demo","refs":[{"name":"refs/heads/a","head":"` + a + `"},{"name":"refs/heads/b","head":"` + b + `"}]}`},
+		"GET /api/v1/diff": {status: 200, ctype: "text/plain", body: "+a\n+b\n"},
+	})
+	t.Setenv("BANYAN_SERVER", server)
+
+	out, errb, code := run(t, "-R", "demo", "diff", "a", "b")
+	require.Zero(t, code, errb)
+	assert.Equal(t, "+a\n+b\n", out)
+	out, errb, code = run(t, "-R", "demo", "diff", "a", "b", "--jq", "length")
+	require.Zero(t, code, errb)
+	assert.Equal(t, "6\n", out)
+	out, errb, code = run(t, "-R", "demo", "diff", "a", "b", "--jq", `split("\n") | .[1]`)
+	require.Zero(t, code, errb)
+	assert.Equal(t, "+b\n", out)
 }
