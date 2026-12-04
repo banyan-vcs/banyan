@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -202,5 +203,13 @@ func TestPutObjectsHashVerify(t *testing.T) {
 	err := s.PutObjects(context.Background(), "r4", []PutObject{{OID: oid, Type: "blob", Data: []byte("y")}})
 	require.Error(t, err, "内容与 OID 不符必须拒绝")
 	code, _ := Translate(err)
+	assert.Equal(t, "INVALID_ARG", code)
+}
+
+// A comment that is not there, or a reply named where a thread head is
+// wanted, is the caller's mistake. It answered INTERNAL — a server fault
+// in the envelope — until the CLI drove the route.
+func TestTranslateCommentUnknown(t *testing.T) {
+	code, _ := Translate(fmt.Errorf("%w: demo!1 c3", meta.ErrCommentUnknown))
 	assert.Equal(t, "INVALID_ARG", code)
 }
