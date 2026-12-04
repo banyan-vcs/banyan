@@ -237,6 +237,11 @@ func (cs *commitService) blameLines(ctx context.Context, repo string, tip model.
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
+	if len(chain) == 0 {
+		// The tip is no commit (a blob or tree's id): an answer, where an
+		// index into the empty chain was a panic.
+		return nil, nil, nil, nil, status.Errorf(codes.NotFound, "gitaly: %s is not a commit", tip)
+	}
 	entry, err := cs.EntryAtPath(ctx, repo, chain[0].rec.TreeOID, path)
 	if err != nil || entry == nil {
 		return nil, nil, nil, nil, status.Errorf(codes.NotFound, "gitaly: no such path %q", path)

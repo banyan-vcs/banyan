@@ -181,6 +181,14 @@ func (s *Base) ResolveRevision(ctx context.Context, repo string, rev string) (mo
 	if oid.IsZero() {
 		return "", status.Errorf(codes.NotFound, "gitaly: revision %q not found", rev+tail)
 	}
+	// An annotated tag names the commit it points at: every caller wants a
+	// commit, and the tag object's own id went out as one — blame indexed
+	// into an empty chain on it, and a blob read at a tag found no tree.
+	if typ, raw, rerr := s.Objects.Raw(ctx, repo, oid); rerr == nil && typ == model.TagType {
+		if tag, terr := model.DecodeTag(raw); terr == nil {
+			oid = tag.Object
+		}
+	}
 	return walkAncestors(ctx, s, repo, oid, tail)
 }
 

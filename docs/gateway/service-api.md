@@ -111,15 +111,15 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 | 协议能力广播 | `GET /api/v1/proto` | — | **已落地**（2026-11-15；`{"proto":2,"features":[...],"ssh":...,"web":...}`——登录路径地址随能力广播，匿名可读（login 本身需要它）；客户端缓存于 `.banyan/server.json`；404=proto 1。docs/client/cli.md §4.4） |
 | CLI 短时会话铸造 | `POST /api/v1/auth/cli-session` | auth.MintSession | **已落地**（2026-11-15，docs/gateway/authorization.md §8a：登录身份 → 为自己铸 12h/write 会话，明文只出现一次；web 控制台 /cli-auth 批准流的调用方。body 可选 `{"label":"<device>"}` 命名设备（吊销可定向）；**write 域才可铸造**——read 凭证 403） |
 | 管理员密码重置 | `POST /api/v1/auth/reset-password {user}` | UserStore + auth | **已落地**（2026-11-21，authorization.md §2a：admin 重置表账号，随机密码**明文只在响应出现一次**、旧密码立即失效、must_change 起立——PAT/SSH-key 铸造面 403 直至自助改密；CLI 面 `banyan user reset-password`） |
-| 身份自查 | `GET /api/v1/auth/whoami` | Identify + UserStore | **已落地**（2026-11-21：`{user, mustChange}`——web 层 /api/session 折进此位，管理员重置落在已登录浏览器的下一次会话刷新上） |
+| 身份自查 | `GET /api/v1/auth/whoami` | Identify + UserStore | **已落地**（2026-11-21：`{user, mustChange}`——web 层 /api/session 折进此位，管理员重置落在已登录浏览器的下一次会话刷新上；没有鉴权服务的服务器答 501 `AUTH_DISABLED`——CLI 取提交作者时会问它，那里原先是 nil 解引用、被兜成 500） |
 | commit | `POST /api/v1/commit` | Commit.Create | **已落地** |
 | sync | `POST /api/v1/sync` | Timeline.Sync | **已落地**（2026-11-08，docs/design/data-model.md §12 真分叉显式对齐；body `{repo, sub, branch?}`，与 commit 同推送授权门；409 `CONFLICT_SYNC_CONFLICT` 具名提交+路径，400 `SYNC_UNSUPPORTED`=merge 链） |
-| log | `POST /api/v1/log` | History.Log | **已有**（已下沉 service） |
+| log | `POST /api/v1/log` | History.Log | **已有**（已下沉 service；`rev` 收分支名、标签名或提交 id，2026-12-04，T142） |
 | show | `POST /api/v1/log`（n=1）+ `GET /api/v1/diff` | Log + Diff | **已落地**（diff 引擎与 gitaly 同源） |
 | diff | `GET /api/v1/diff?repo&from&to&path` | History.Diff | **已落地**（2026-11-06；字节对 `git diff`，T81；path 支持目录前缀 `lib/`） |
 | file-history | `POST /api/v1/file-history` | History.FileHistory | M2 |
-| blame | `GET /api/v1/blame?repo&rev&path` | History.Blame | **已落地**（2026-11-06；`--line-porcelain` 字节对齐 `git blame`，T81） |
-| cat（非 HEAD rev / 缓存脱靶） | `POST /api/v1/resolve` | Resolve | **已落地**（计划外增补：rev:path → 对象指针） |
+| blame | `GET /api/v1/blame?repo&rev&path` | History.Blame | **已落地**（2026-11-06；`--line-porcelain` 字节对 `git blame`，T81。2026-12-04 起 `rev` 里的注释标签剥到它指向的提交，不是提交的 id 答 404——原先是 panic 断连；gitaly 引擎的状态码自此映成 HTTP 码，NotFound 是 404 而非 500） |
+| cat（非 HEAD rev / 缓存脱靶） | `POST /api/v1/resolve` | Resolve | **已落地**（计划外增补：rev:path → 对象指针。2026-12-04 起 `rev` 收分支名、标签名或提交 id——raw、tree 与 resolve 读得到发布标签或历史提交时的文件，此前只认分支、答“仓库是空的”，T142；子树视图仍只认分支） |
 | branch / tag | `GET /api/v1/refs` / `POST /api/v1/refs` | Ref.List / Ref.CAS | **已落地**（POST 限根仓库；2026-12-04 起 old 严格对广告头——对已存在的引用再创建、拿陈旧 old 移动/删除答 409 `CONFLICT_REF_CAS` 且 `data.head` 带当前头，T133；进程内写者仍走无条件 `UpdateRef`） |
 | merge requests | `GET|POST /api/v1/repos/{repo}/merge-requests`、`…/{iid}[/approve|merge|close|reopen]` | — | **已落地**（2026-11-20，T99-T104；docs/design/merge-requests.md：服务端三方合并+审批门+保护档） |
 | merge request 讨论/评审 | `GET|POST …/{iid}/comments`、`POST …/{iid}/comments/{id}/resolve`、`POST …/{iid}/review` | — | **已落地**（2026-11-27，T131；§4a：GET=ledger+带时间戳审批事件，POST 锚定评论**服务端盖章** anchor；review verdict approve 同记审批、request-changes 阻塞合并至同人复审） |

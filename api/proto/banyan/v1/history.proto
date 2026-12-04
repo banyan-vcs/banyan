@@ -26,7 +26,8 @@ message LogEntry {
 
 message GetLogRequest {
   string repo = 1 [(google.api.field_behavior) = REQUIRED];
-  // A branch name or revision to start from. Used only when from is empty.
+  // A branch's name, a tag's name or a commit's id to start from. Used only
+  // when from is empty.
   string rev = 2;
   // Only the commits that touched this path: a file (/lib/a.txt) or a
   // directory's timeline (/lib). Absolute, no trailing slash.
@@ -59,7 +60,7 @@ message GetDiffRequest {
 
 message GetBlameRequest {
   string repo = 1 [(google.api.field_behavior) = REQUIRED];
-  // A branch name or revision.
+  // A branch's name, a tag's name or a commit's id.
   string rev = 2 [(google.api.field_behavior) = REQUIRED];
   string path = 3 [(google.api.field_behavior) = REQUIRED];
 }

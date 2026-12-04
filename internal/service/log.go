@@ -43,6 +43,14 @@ func (s *Service) Log(ctx context.Context, repo, rev string, from model.OID, pat
 		if terr != nil {
 			return nil, "", terr
 		}
+		if tip.IsZero() && rev != "" {
+			// No branch of that name holds commits: a tag or a commit's id,
+			// as every read takes them. The walk then starts at a commit,
+			// and the default branch stays the path filter's oracle.
+			if head, ok := s.revisionHead(ctx, repo, rev); ok {
+				tip, branch = head, ""
+			}
+		}
 		if tip.IsZero() {
 			return []LogEntry{}, "", nil
 		}

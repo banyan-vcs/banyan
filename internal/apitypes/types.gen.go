@@ -1164,7 +1164,7 @@ type ResolveRequest struct {
 	Path string `json:"path"`
 	Repo string `json:"repo"`
 
-	// Rev A branch name or revision; empty is the default branch.
+	// Rev A branch's name, a tag's name or a commit's id. In a subtree view (sub set) only a branch's name is read. Empty is the default branch.
 	Rev *string `json:"rev,omitempty"`
 	Sub *string `json:"sub,omitempty"`
 }
@@ -1456,7 +1456,7 @@ type AuthServiceListTokensParams struct {
 type HistoryServiceGetBlameParams struct {
 	Repo string `form:"repo" json:"repo"`
 
-	// Rev A branch name or revision.
+	// Rev A branch's name, a tag's name or a commit's id.
 	Rev  string `form:"rev" json:"rev"`
 	Path string `form:"path" json:"path"`
 }
@@ -1475,7 +1475,7 @@ type HistoryServiceGetDiffParams struct {
 type HistoryServiceGetLogParams struct {
 	Repo string `form:"repo" json:"repo"`
 
-	// Rev A branch name or revision to start from. Used only when from is empty.
+	// Rev A branch's name, a tag's name or a commit's id to start from. Used only when from is empty.
 	Rev *string `form:"rev,omitempty" json:"rev,omitempty"`
 
 	// Path Only the commits that touched this path: a file (/lib/a.txt) or a directory's timeline (/lib). Absolute, no trailing slash.
@@ -1522,7 +1522,7 @@ type MergeRequestServiceListMergeRequestsParams struct {
 
 // ContentServiceGetRawFileParams defines parameters for ContentServiceGetRawFile.
 type ContentServiceGetRawFileParams struct {
-	// Rev A branch name or revision; empty is the default branch.
+	// Rev A branch's name, a tag's name or a commit's id. In a subtree view (sub set) only a branch's name is read. Empty is the default branch.
 	Rev *string `form:"rev,omitempty" json:"rev,omitempty"`
 	Sub *string `form:"sub,omitempty" json:"sub,omitempty"`
 }
@@ -1547,7 +1547,7 @@ type AdminServiceListTimelinesParams struct {
 type ContentServiceListTreeParams struct {
 	Repo string `form:"repo" json:"repo"`
 
-	// Rev A branch name or revision; empty is the default branch.
+	// Rev A branch's name, a tag's name or a commit's id. In a subtree view (sub set) only a branch's name is read. Empty is the default branch.
 	Rev *string `form:"rev,omitempty" json:"rev,omitempty"`
 
 	// Path A directory path; empty is the root.

@@ -14,6 +14,9 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/banyan-vcs/banyan/internal/auth"
 	"github.com/banyan-vcs/banyan/internal/cliproto"
 	"github.com/banyan-vcs/banyan/internal/gitaly"
@@ -164,7 +167,22 @@ func statusFor(code string) int {
 	}
 }
 
+// writeServiceErr answers a failed operation with its code. The gitaly
+// engines (diff, blame) speak in gRPC statuses: the status's code is read
+// first, so a revision that is not there is a 404 in the engine's own
+// words rather than a 500 in the status's framing.
 func writeServiceErr(w http.ResponseWriter, err error) {
+	if st, ok := status.FromError(err); ok && st.Code() != codes.OK {
+		code := "INTERNAL"
+		switch st.Code() {
+		case codes.NotFound:
+			code = "NOT_FOUND"
+		case codes.InvalidArgument, codes.OutOfRange, codes.FailedPrecondition:
+			code = "INVALID_ARG"
+		}
+		writeJSON(w, statusFor(code), errEnvelope{Error: errBody{Code: code, Message: st.Message()}})
+		return
+	}
 	code, data := service.Translate(err)
 	writeJSON(w, statusFor(code), errEnvelope{Error: errBody{Code: code, Message: err.Error(), Data: data}})
 }
