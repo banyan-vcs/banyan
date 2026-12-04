@@ -1,0 +1,307 @@
+// refs.go — the branch and tag families (docs/client/cli.md §5b): the ref
+// listing for reading and the ref CAS for writing
+// (docs/gateway/service-api.md §3.3). Neither needs a workspace: -R names
+// the repository, and a bare `banyan branch` or `banyan tag` still lists
+// the enclosing workspace's, as it always did.
+//
+// Every write compares against the head the listing advertised, which is
+// what the server checks: a head that moved in between is a 409 (exit 1),
+// never a silent overwrite.
+package cli
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/banyan-vcs/banyan/internal/apitypes"
+	"github.com/banyan-vcs/banyan/internal/cliproto"
+	"github.com/banyan-vcs/banyan/internal/model"
+)
+
+const (
+	headsPrefix = "refs/heads/"
+	tagsPrefix  = "refs/tags/"
+)
+
+// refFamily is what differs between branches and tags.
+type refFamily struct {
+	noun   string
+	prefix string
+	// sourceFlag names the flag that picks where a new ref starts.
+	sourceFlag string
+	sourceUse  string
+}
+
+var (
+	branchFamily = refFamily{noun: "branch", prefix: headsPrefix, sourceFlag: "from", sourceUse: "the branch to start from (default: the default branch)"}
+	tagFamily    = refFamily{noun: "tag", prefix: tagsPrefix, sourceFlag: "at", sourceUse: "the commit the tag names (default: the default branch's head)"}
+)
+
+func newBranchCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
+	return newRefFamily(wsRoot, stdout, stderr, branchFamily)
+}
+
+func newTagCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
+	return newRefFamily(wsRoot, stdout, stderr, tagFamily)
+}
+
+func newRefFamily(wsRoot *string, stdout, stderr io.Writer, f refFamily) *cobra.Command {
+	list := func(r *remote, out output, _ []string) error { return listRefFamily(r, out, f) }
+	parent := &cobra.Command{
+		Use:   f.noun,
+		Short: fmt.Sprintf("%s refs of a repository: list (bare), or ls | create | delete", f.noun),
+		Long: fmt.Sprintf(`Lists the repository's %s refs — bare, or as %s ls.
+
+create and delete go through the ref CAS: the head a listing showed is
+the one the server compares against, so a head that moved in between is
+a 409 (exit 1), never a silent overwrite. Names are one segment: the
+timeline model has no slashes under refs/heads or refs/tags.
+
+The repository is -R's, or the enclosing workspace's.`, f.noun, f.noun),
+		Args: cobra.NoArgs,
+		RunE: apiRun(wsRoot, true, stdout, stderr, list),
+	}
+	parent.AddCommand(&cobra.Command{
+		Use:   "ls",
+		Short: fmt.Sprintf("list %s refs (--json: the refs as an array)", f.noun),
+		Args:  cobra.NoArgs,
+		RunE:  apiRun(wsRoot, true, stdout, stderr, list),
+	})
+
+	var from, message string
+	create := &cobra.Command{
+		Use:   fmt.Sprintf("create <name> [--%s <%s>]", f.sourceFlag, map[string]string{"from": "branch", "at": "rev"}[f.sourceFlag]),
+		Short: fmt.Sprintf("create a %s (--%s picks where it starts)", f.noun, f.sourceFlag),
+		Args:  cobra.ExactArgs(1),
+		RunE: apiRun(wsRoot, true, stdout, stderr, func(r *remote, out output, args []string) error {
+			return createRefFamily(r, out, f, args[0], from, message)
+		}),
+	}
+	create.Flags().StringVar(&from, f.sourceFlag, "", f.sourceUse)
+	if f.noun == "tag" {
+		create.Flags().StringVarP(&message, "message", "m", "", "an annotated tag with this message (a lightweight one without)")
+	}
+	parent.AddCommand(create)
+
+	var force bool
+	del := &cobra.Command{
+		Use:   "delete <name>",
+		Short: fmt.Sprintf("delete a %s by its advertised head", f.noun),
+		Args:  cobra.ExactArgs(1),
+		RunE: apiRun(wsRoot, true, stdout, stderr, func(r *remote, out output, args []string) error {
+			return deleteRefFamily(r, out, f, args[0], force)
+		}),
+	}
+	if f.noun == "branch" {
+		del.Flags().BoolVar(&force, "force", false, "delete the default branch too")
+	}
+	parent.AddCommand(del)
+	if f.noun == "branch" {
+		parent.AddCommand(&cobra.Command{
+			Use:   "rename <old> <new>",
+			Short: "create <new> at <old>'s head, then delete <old>",
+			Long: `The API has no rename: this is two writes, the new branch first. If
+the second one fails the first stays, and the message says so.`,
+			Args: cobra.ExactArgs(2),
+			RunE: apiRun(wsRoot, true, stdout, stderr, func(r *remote, out output, args []string) error {
+				return renameBranch(r, out, args[0], args[1])
+			}),
+		})
+	}
+	return parent
+}
+
+// listRefFamily prints one line per ref: the head, shortened, and the
+// name without its prefix — the listing the workspace commands always
+// printed. Under --json it is the refs of this family as an array.
+func listRefFamily(r *remote, out output, f refFamily) error {
+	refs, err := r.listRefs()
+	if err != nil {
+		return err
+	}
+	var own []apitypes.Ref
+	if out.machine() {
+		own = make([]apitypes.Ref, 0, len(refs.Refs)) // an empty family is [], never null
+	}
+	for _, ref := range refs.Refs {
+		if strings.HasPrefix(ref.Name, f.prefix) {
+			own = append(own, ref)
+		}
+	}
+	if out.machine() {
+		return emitJSON(out, own) // a narrowed answer: built here, not the server's bytes
+	}
+	for _, ref := range own {
+		fmt.Fprintf(out.stdout, "%s %s\n", short(ref.Head), strings.TrimPrefix(ref.Name, f.prefix))
+	}
+	return nil
+}
+
+// checkRefName refuses what would only make a confusing request. The
+// server has the last word on names; this catches the typos.
+func checkRefName(f refFamily, name string) error {
+	if name == "" || strings.ContainsAny(name, " \t\r\n") || strings.HasPrefix(name, "-") {
+		return &usageError{fmt.Sprintf("%s name %q: not a name", f.noun, name)}
+	}
+	if strings.Contains(name, "/") {
+		return &usageError{fmt.Sprintf("%s name %q: one segment, no slashes (the timeline model)", f.noun, name)}
+	}
+	return nil
+}
+
+// createRefFamily creates one ref by the CAS: old is zero, so an existing
+// name is a 409 rather than a move. The start is a branch's advertised
+// head, a tag's, or an object id spelled out.
+func createRefFamily(r *remote, out output, f refFamily, name, from, message string) error {
+	if err := checkRefName(f, name); err != nil {
+		return err
+	}
+	full := f.prefix + name
+	refs, err := r.listRefs()
+	if err != nil {
+		return err
+	}
+	target, origin := headOf(refs.Refs, "HEAD"), "HEAD"
+	if from != "" {
+		target, origin = resolveAdvertised(refs.Refs, from), from
+	}
+	if target == "" {
+		if from == "" {
+			return &usageError{fmt.Sprintf("cannot create %s: repository %s is empty", full, r.repo)}
+		}
+		return &usageError{fmt.Sprintf("unknown revision %q: not a branch, a tag or an object id", from)}
+	}
+	kind := ""
+	if f.noun == "tag" && message != "" {
+		// An annotated tag is an object of its own, uploaded first; the
+		// ref then names the tag, as git expects.
+		algo, err := r.algorithm()
+		if err != nil {
+			return err
+		}
+		body := tagObject(r, name, target, message)
+		oid := string(model.ObjectOID(model.TagType, body, algo))
+		if err := r.client.putObjects(r.repo, []cliproto.ObjectRecord{{OID: oid, Type: "tag", Data: body}}); err != nil {
+			return err
+		}
+		target, kind = oid, "annotated, "
+	}
+	_, done, err := r.call(out, http.MethodPost, "/api/v1/refs", apitypes.UpdateRefRequest{
+		Repo: r.repo, Name: full, Old: "", New: target,
+	}, nil)
+	if err != nil || done {
+		return err
+	}
+	fmt.Fprintf(out.stdout, "created %s at %s (%sfrom %s)\n", full, short(target), kind, origin)
+	return nil
+}
+
+// resolveAdvertised is where a revision names: a branch's or a tag's
+// advertised head, or the object id itself.
+func resolveAdvertised(refs []apitypes.Ref, rev string) string {
+	if head := headOf(refs, headsPrefix+rev); head != "" {
+		return head
+	}
+	if head := headOf(refs, tagsPrefix+rev); head != "" {
+		return head
+	}
+	if isOID(rev) {
+		return rev
+	}
+	return ""
+}
+
+// deleteRefFamily deletes by the advertised head: the CAS turns a head
+// that moved into a 409 instead of removing what someone else just pushed.
+// The default branch needs --force: a server without an auth service does
+// not refuse its deletion, and nothing lands anywhere once it is gone.
+func deleteRefFamily(r *remote, out output, f refFamily, name string, force bool) error {
+	if err := checkRefName(f, name); err != nil {
+		return err
+	}
+	full := f.prefix + name
+	refs, err := r.listRefs()
+	if err != nil {
+		return err
+	}
+	head := headOf(refs.Refs, full)
+	if head == "" {
+		return &usageError{fmt.Sprintf("%s does not exist in %s", full, r.repo)}
+	}
+	if f.noun == "branch" && !force {
+		// Not skipped when the registry cannot be read: an unknown default
+		// branch is no licence to delete.
+		summary, err := r.summary()
+		if err != nil {
+			return err
+		}
+		if summary.DefaultBranch == name {
+			return &usageError{fmt.Sprintf("%s is the default branch of %s: pass --force to delete it", full, r.repo)}
+		}
+	}
+	_, done, err := r.call(out, http.MethodPost, "/api/v1/refs", apitypes.UpdateRefRequest{
+		Repo: r.repo, Name: full, Old: head, New: "",
+	}, nil)
+	if err != nil || done {
+		return err
+	}
+	fmt.Fprintf(out.stdout, "deleted %s (was %s)\n", full, short(head))
+	return nil
+}
+
+// renameBranch is two writes: the new branch at the old one's head, then
+// the old one deleted by that same head. A name that exists already is
+// the server's 409 on the first write.
+func renameBranch(r *remote, out output, oldName, newName string) error {
+	for _, name := range []string{oldName, newName} {
+		if err := checkRefName(branchFamily, name); err != nil {
+			return err
+		}
+	}
+	if oldName == newName {
+		return &usageError{"rename: the two names are the same"}
+	}
+	refs, err := r.listRefs()
+	if err != nil {
+		return err
+	}
+	head := headOf(refs.Refs, headsPrefix+oldName)
+	if head == "" {
+		return &usageError{fmt.Sprintf("%s%s does not exist in %s", headsPrefix, oldName, r.repo)}
+	}
+	if _, err := r.client.call(http.MethodPost, "/api/v1/refs", apitypes.UpdateRefRequest{
+		Repo: r.repo, Name: headsPrefix + newName, Old: "", New: head,
+	}, nil); err != nil {
+		return err
+	}
+	if _, err := r.client.call(http.MethodPost, "/api/v1/refs", apitypes.UpdateRefRequest{
+		Repo: r.repo, Name: headsPrefix + oldName, Old: head, New: "",
+	}, nil); err != nil {
+		return fmt.Errorf("%s%s was created, but deleting %s%s failed: %w", headsPrefix, newName, headsPrefix, oldName, err)
+	}
+	if out.machine() {
+		return emitJSON(out, struct {
+			From string `json:"from"`
+			To   string `json:"to"`
+			Head string `json:"head"`
+		}{oldName, newName, head})
+	}
+	fmt.Fprintf(out.stdout, "renamed %s%s -> %s%s (%s)\n", headsPrefix, oldName, headsPrefix, newName, short(head))
+	return nil
+}
+
+// tagObject is git's annotated tag: the commit it names, its own name,
+// the tagger and the message. The tagger is who the caller acts as.
+func tagObject(r *remote, name, target, message string) []byte {
+	author, email := r.author("", "")
+	if !strings.HasSuffix(message, "\n") {
+		message += "\n"
+	}
+	return []byte(fmt.Sprintf("object %s\ntype commit\ntag %s\ntagger %s <%s> %d +0000\n\n%s",
+		target, name, author, email, time.Now().Unix(), message))
+}

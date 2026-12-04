@@ -49,8 +49,8 @@ func TestCobraExitContract(t *testing.T) {
 		{"mergeRequest"},   // ...and through the alias
 		{"user"},
 		{"host"},
-		{"repo"},
-		{"repo", "create"}, // any non-ls spelling: the one historical message
+		{"repo"},           // bare lists; with no server around that is still exit 2
+		{"repo", "create"}, // arity: wants a name
 	} {
 		var out, errb strings.Builder
 		code := Run(args, &out, &errb)

@@ -205,12 +205,9 @@ Prints the account name; --json the server's answer.`,
 		Args: cobra.NoArgs,
 		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, _ []string) error {
 			var me apitypes.WhoamiResponse
-			res, err := r.client.call(http.MethodGet, "/api/v1/auth/whoami", nil, &me)
-			if err != nil {
+			_, done, err := r.call(out, http.MethodGet, "/api/v1/auth/whoami", nil, &me)
+			if err != nil || done {
 				return err
-			}
-			if out.machine() {
-				return out.answer(res.body)
 			}
 			fmt.Fprintln(out.stdout, me.User)
 			if me.MustChange {
