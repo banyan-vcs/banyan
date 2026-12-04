@@ -44,6 +44,15 @@ v4 timeline-first, see `docs/design/data-model.md`).
   regenerates and fails on any diff. A breaking change opens `banyan.v2`.
   Conventions: `api/README.md`.
 
+- Agent skill: `skills/banyan` teaches an agent the CLI and the contract.
+  Two of its references are generated — `references/cli.md` from the
+  command tree, `references/rest.md` from `api/gen/openapi.json`. After
+  changing a command or the contract run
+  `go test ./internal/cli -run TestSkillReferences -update` and commit the
+  result; without `-update` the same test fails on drift. The hand-written
+  `SKILL.md` and recipes state what the CLI does: check a claim against a
+  real server before adding one.
+
 - `enterprise/` is a SEPARATE Go module under a separate license
   (`enterprise/LICENSE.enterprise`). Dependency direction is one-way:
   enterprise may import the core; the core must never import enterprise
