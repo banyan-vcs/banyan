@@ -92,7 +92,10 @@ type PoolRegistry interface {
 	DeletePoolRecords(ctx context.Context, pool string) error
 }
 
-func (h HookInfo) validate() error {
+// Valid is the shape every store insists on before it stores a hook: an
+// id that is one token, an http(s) url, known events, a clean dir. The
+// hooks endpoint asks it first, to answer a bad hook as the caller's.
+func (h HookInfo) Valid() error {
 	if h.ID == "" || strings.ContainsAny(h.ID, "/\\ ") {
 		return fmt.Errorf("hook id must be a non-empty single token")
 	}
@@ -674,7 +677,7 @@ func (m *MemoryMetaStore) ListHooks(_ context.Context, repo string) ([]HookInfo,
 }
 
 func (m *MemoryMetaStore) SetHook(_ context.Context, repo string, h HookInfo) error {
-	if err := h.validate(); err != nil {
+	if err := h.Valid(); err != nil {
 		return err
 	}
 	m.mu.Lock()

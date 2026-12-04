@@ -857,6 +857,12 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 			if !decodeBody(w, r, &hook) {
 				return
 			}
+			// Asked here, not left to the store: its refusal is plain
+			// text no table translates, and read as INTERNAL it was.
+			if err := hook.Valid(); err != nil {
+				writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: err.Error()}})
+				return
+			}
 			if err := s.Meta.SetHook(r.Context(), repo, hook); err != nil {
 				writeServiceErr(w, err)
 				return

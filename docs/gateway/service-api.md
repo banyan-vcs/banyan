@@ -131,7 +131,7 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 | 副本数 | `GET/PUT /api/v1/repos/<repo>/placement` | Admin.Placement | **已落地**（docs/storage/ha.md §6） |
 | force-push 开关 | `GET/PUT /api/v1/repos/<repo>/force-push` | Repo.ForcePush | **已落地**（docs/gateway/git-compat.md §6a；PUT body `{"enabled":bool}`，运行时生效无需重启） |
 | 仓库规模 | `GET /api/v1/repos/<repo>/size` | Repo.Size | **已落地**（docs/operations/performance.md §6；返回 `{bytes, packs}`，全 clone 预算同源） |
-| 钩子注册表 | `GET/PUT/DELETE /api/v1/repos/<repo>/hooks[?id=]` | Admin.Hooks | **已落地**（docs/gateway/git-compat.md §7；PUT body `{id,dir,events[],url,secret?,timeout_ms?}`，元数据面存储——多网关一致） |
+| 钩子注册表 | `GET/PUT/DELETE /api/v1/repos/<repo>/hooks[?id=]` | Admin.Hooks | **已落地**（docs/gateway/git-compat.md §7；PUT body `{id,dir,events[],url,secret?,timeout_ms?}`，元数据面存储——多网关一致；不合规的 hook 答 400 `INVALID_ARG`，存储层的拒绝此前落成 500，T145） |
 | timelines（诊断） | `GET /api/v1/timelines` | Admin.Timelines | **已有**（已接 ListAllTimelines） |
 | subtrees（管理清单） | `GET /api/v1/subtrees?repo=` | Repo.Subtrees | **已落地**（docs/gateway/authorization.md §8c：过滤 `/.woven`/aux ref、按锚分组、支线 head 带最近提交、projected=投影 ref 集） |
 | 仓库导入 | `POST /api/v1/imports` | Repo.Import | **已落地**（2026-11-14；docs/gateway/authorization.md §8d、docs/web/web-layer.md §4：body `{name?, url, source_authorization?}`，同步执行——建仓→服务端 fetch（internal/importer）→采用远端 HEAD；409 已存在、失败回滚；T95） |

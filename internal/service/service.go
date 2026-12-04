@@ -77,6 +77,7 @@ func Translate(err error) (code string, data any) {
 		errors.Is(err, meta.ErrGroupUnknown),
 		errors.Is(err, meta.ErrMemberUnknown),
 		errors.Is(err, meta.ErrSSHKeyUnknown),
+		errors.Is(err, meta.ErrTokenUnknown),
 		errors.Is(err, ErrBranchMissing):
 		return "NOT_FOUND", nil
 	case errors.Is(err, meta.ErrGroupExists):

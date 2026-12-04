@@ -237,7 +237,7 @@ upstream console 形态不包裹（console 自有 PAT 体系，网关验签名�
 应答唯一一次明文；scope 缺省 write，`expires_days` 可选）、
 `GET /api/v1/auth/tokens`（本户清单；`?all=1` 需管理员——只回哈希，
 永不回明文）、`DELETE /api/v1/auth/tokens/<hash>`（自吊销；管理员可
-吊销任何人的）。
+吊销任何人的；没发行过的哈希答 404 `NOT_FOUND`，2026-12-05 前是 500）。
 
 ## 8b. RPC 细粒度授权（同一扩展缝）
 
