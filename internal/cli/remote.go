@@ -9,12 +9,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
 
 	"github.com/itchyny/gojq"
 	"github.com/spf13/cobra"
+
+	"github.com/banyan-vcs/banyan/internal/apitypes"
+	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 // apiFlags holds the root's persistent flags (cli.go). Run rebuilds the
@@ -40,6 +45,8 @@ type remote struct {
 	// ws is the enclosing workspace when it belongs to this server: its
 	// branch is the default wherever a command wants one.
 	ws *workspace
+	// algo caches the repository's hash algorithm once asked for.
+	algo *model.HashAlgo
 }
 
 // resolveRemote settles the server, then the repository. The flags win:
@@ -106,6 +113,166 @@ func (r *remote) branch() string {
 		return ""
 	}
 	return r.ws.cfg.Branch
+}
+
+// call is client.call with the machine output handled: under --json or
+// --jq the server's answer is printed here and done is true, so a command
+// body ends with `if err != nil || done { return err }` and goes on to its
+// own text.
+func (r *remote) call(out output, method, path string, in, typed any) (res *response, done bool, err error) {
+	res, err = r.client.call(method, path, in, typed)
+	if err != nil || !out.machine() {
+		return res, false, err
+	}
+	return res, true, out.answer(res.body)
+}
+
+// scoped is the repository a repo-scoped subcommand works on: the
+// positional name when there is one, else the one the flags or the
+// workspace settled.
+func (r *remote) scoped(args []string) (*remote, error) {
+	if len(args) == 0 || args[0] == "" {
+		if r.repo == "" {
+			return nil, &usageError{"no repository: pass its name, -R <repo>, or run inside a workspace"}
+		}
+		return r, nil
+	}
+	return r.named(args[0]), nil
+}
+
+// named is the same server with another repository in view. Another name
+// is another repository: the workspace's subtree does not follow it.
+func (r *remote) named(repo string) *remote {
+	if r.repo == repo {
+		return r
+	}
+	other := *r
+	other.repo, other.sub, other.algo = repo, "", nil
+	return &other
+}
+
+// repoPath is /api/v1/repos/<repo> followed by suffix.
+func (r *remote) repoPath(suffix string) string {
+	return "/api/v1/repos/" + url.PathEscape(r.repo) + suffix
+}
+
+// query renders the repository, and its subtree view when it has one, as
+// a query string with extra values added.
+func (r *remote) query(extra url.Values) string {
+	q := url.Values{"repo": {r.repo}}
+	if r.sub != "" {
+		q.Set("sub", r.sub)
+	}
+	for k, vs := range extra {
+		for _, v := range vs {
+			q.Add(k, v)
+		}
+	}
+	return "?" + q.Encode()
+}
+
+// body is a request body that carries the subtree view when there is one.
+// The contract's request types have no sub field on the operations that
+// take it as a query parameter; the ones that read it from the body get
+// it added here.
+func (r *remote) body(v any) any {
+	if r.sub == "" {
+		return v
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return v
+	}
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil {
+		return v
+	}
+	m["sub"] = r.sub
+	return m
+}
+
+// emitJSON prints a value the command assembled itself — a narrowed or
+// joined answer — through the same --jq and indentation as a raw one.
+func emitJSON(out output, v any) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return out.answer(raw)
+}
+
+// listRefs is the repository's ref listing: the heads git's advertisement
+// shows, which are the values the ref CAS compares against.
+func (r *remote) listRefs() (*apitypes.ListRefsResponse, error) {
+	var refs apitypes.ListRefsResponse
+	if _, err := r.client.call(http.MethodGet, "/api/v1/refs"+r.query(nil), nil, &refs); err != nil {
+		return nil, err
+	}
+	return &refs, nil
+}
+
+// headOf is a ref's advertised head, "" when the listing has no such ref.
+func headOf(refs []apitypes.Ref, name string) string {
+	for _, ref := range refs {
+		if ref.Name == name {
+			return ref.Head
+		}
+	}
+	return ""
+}
+
+// isOID reports whether s is spelled like an object id of either width.
+func isOID(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isHex(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isHex(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+}
+
+// author is who a write is authored as: each field from its flag, else
+// from the account the credential belongs to — a commit made over the API
+// is that account's, whoever sits at the keyboard. When the server cannot
+// say (no auth on it, or unreachable), the workspace commands' default
+// stands: $USER.
+func (r *remote) author(nameFlag, emailFlag string) (name, email string) {
+	name, email = defaultAuthor()
+	if nameFlag != "" {
+		name = nameFlag
+	}
+	if emailFlag != "" {
+		email = emailFlag
+	}
+	if nameFlag != "" && emailFlag != "" {
+		return name, email
+	}
+	var who apitypes.WhoamiResponse
+	if _, err := r.client.call(http.MethodGet, "/api/v1/auth/whoami", nil, &who); err == nil && who.User != "" {
+		if nameFlag == "" {
+			name = who.User
+		}
+		if emailFlag == "" {
+			email = who.User + "@banyan.local"
+		}
+	}
+	return name, email
+}
+
+// algorithm is the repository's hash algorithm. The CLI hashes what it
+// uploads itself — tag objects, blobs — with it.
+func (r *remote) algorithm() (model.HashAlgo, error) {
+	if _, err := r.summary(); err != nil {
+		return model.SHA1, err
+	}
+	return *r.algo, nil
 }
 
 // parseRepoArg accepts -R's two spellings: a repository name, or a clone

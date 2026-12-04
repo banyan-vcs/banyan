@@ -1,0 +1,553 @@
+// repos.go — the repository and group families (docs/client/cli.md §5b):
+// the registry, its labels, hierarchy and membership, all over the REST
+// contract. A bare `banyan repo` or `banyan group` lists (repo used to
+// refuse); the rest is repo create | show | edit | rename | members |
+// member, and group create | delete | members | member. No repository is
+// ever deleted over the API — there is no such operation to wrap.
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+
+	"github.com/banyan-vcs/banyan/internal/apitypes"
+	"github.com/banyan-vcs/banyan/internal/model"
+)
+
+func newRepoCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
+	list := func(r *remote, out output, _ []string) error { return listRepos(r, out) }
+	ls := &cobra.Command{
+		Use:   "ls",
+		Short: "list repositories as a tree (--json: the registry's answer)",
+		Args:  cobra.NoArgs,
+		RunE:  apiRun(wsRoot, false, stdout, stderr, list),
+	}
+	parent := &cobra.Command{
+		Use:   "repo",
+		Short: "repositories: ls (bare) | create | show | edit | rename | members | member",
+		Long: `The repository registry over the REST contract. Bare, or as repo ls, it
+lists every repository the server holds as a tree. A repository is never
+deleted over the API.
+
+A subcommand about one repository takes its name as a positional; without
+one it is -R's, or the enclosing workspace's.`,
+		Args: cobra.NoArgs,
+		RunE: apiRun(wsRoot, false, stdout, stderr, list),
+	}
+	parent.AddCommand(
+		ls,
+		newRepoCreateCmd(wsRoot, stdout, stderr),
+		newRepoShowCmd(wsRoot, stdout, stderr),
+		newRepoEditCmd(wsRoot, stdout, stderr),
+		newRepoRenameCmd(wsRoot, stdout, stderr),
+		newRepoMembersCmd(wsRoot, stdout, stderr),
+		newRepoMemberCmd(wsRoot, stdout, stderr),
+	)
+	return parent
+}
+
+func newRepoCreateCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
+	var description, parent, group string
+	cmd := &cobra.Command{
+		Use:   "create <name> [-d <text>] [--parent <repo>] [--group <name>]",
+		Short: "create an empty repository, optionally nested and labelled",
+		Args:  cobra.ExactArgs(1),
+		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
+			req := apitypes.CreateRepoRequest{Name: args[0]}
+			if description != "" {
+				req.Description = &description
+			}
+			if parent != "" {
+				req.Parent = &parent
+			}
+			if group != "" {
+				req.Group = &group
+			}
+			var created apitypes.CreateRepoResponse
+			_, done, err := r.call(out, http.MethodPost, "/api/v1/repos", req, &created)
+			if err != nil || done {
+				return err
+			}
+			if created.Parent != "" {
+				fmt.Fprintf(out.stdout, "created %s under %s\n", created.Name, created.Parent)
+			} else {
+				fmt.Fprintf(out.stdout, "created %s\n", created.Name)
+			}
+			return nil
+		}),
+	}
+	cmd.Flags().StringVarP(&description, "description", "d", "", "the display one-liner")
+	cmd.Flags().StringVar(&parent, "parent", "", "nest under this repository")
+	cmd.Flags().StringVar(&group, "group", "", "label it with this group")
+	return cmd
+}
+
+func newRepoShowCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
+	return &cobra.Command{
+		Use:   "show [repo]",
+		Short: "one repository: branch, algorithm, hierarchy, label, size",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
+			r, err := r.scoped(args)
+			if err != nil {
+				return err
+			}
+			return showRepo(r, out)
+		}),
+	}
+}
+
+func newRepoEditCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
+	var c editChange
+	cmd := &cobra.Command{
+		Use:   "edit [repo] [--description <text>] [--group <name>] [--parent <repo>]",
+		Short: "change a repository's description, group label or parent",
+		Long: `Each flag given is one change, and an empty value clears what it
+names: --parent "" moves the repository back to the root.`,
+		Args: cobra.MaximumNArgs(1),
+	}
+	// RunE is set apart: it reads the flags off the command it belongs to.
+	cmd.RunE = apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
+		r, err := r.scoped(args)
+		if err != nil {
+			return err
+		}
+		return editRepo(r, out, cmd.Flags(), c)
+	})
+	cmd.Flags().StringVarP(&c.description, "description", "d", "", "the display one-liner")
+	cmd.Flags().StringVar(&c.group, "group", "", "label it with this group")
+	cmd.Flags().StringVar(&c.parent, "parent", "", "move it under this repository")
+	return cmd
+}
+
+func newRepoRenameCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
+	return &cobra.Command{
+		Use:   "rename <old> <new>",
+		Short: "rename a repository (names are flat; nothing moves)",
+		Args:  cobra.ExactArgs(2),
+		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
+			var renamed apitypes.RenameRepoResponse
+			_, done, err := r.call(out, http.MethodPost, "/api/v1/repos/"+url.PathEscape(args[0])+"/rename",
+				apitypes.RenameRepoRequest{To: args[1]}, &renamed)
+			if err != nil || done {
+				return err
+			}
+			fmt.Fprintf(out.stdout, "renamed %s -> %s\n", renamed.From, renamed.To)
+			return nil
+		}),
+	}
+}
+
+func newRepoMembersCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
+	return &cobra.Command{
+		Use:   "members [repo]",
+		Short: "the repository's membership: direct rows, then inherited ones",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
+			r, err := r.scoped(args)
+			if err != nil {
+				return err
+			}
+			var members apitypes.ListRepoMembersResponse
+			_, done, err := r.call(out, http.MethodGet, r.repoPath("/members"), nil, &members)
+			if err != nil || done {
+				return err
+			}
+			for _, m := range members.Members {
+				line := m.User + "\t" + string(m.Rank)
+				if m.ViaGroup != "" {
+					line += "\t(via group " + m.ViaGroup + ")"
+				}
+				fmt.Fprintln(out.stdout, line)
+			}
+			return nil
+		}),
+	}
+}
+
+func newRepoMemberCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
+	var rank string
+	add := &cobra.Command{
+		Use:   "add [repo] <user> [--rank viewer|developer|owner]",
+		Short: "grant a user a direct rank (default developer)",
+		Args:  cobra.RangeArgs(1, 2),
+		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
+			r, user, err := r.repoAndUser(args)
+			if err != nil {
+				return err
+			}
+			if rank == "" {
+				rank = "developer"
+			}
+			return setRepoMember(r, out, user, rank)
+		}),
+	}
+	add.Flags().StringVar(&rank, "rank", "", "viewer, developer or owner (default developer)")
+	remove := &cobra.Command{
+		Use:   "remove [repo] <user>",
+		Short: "remove the direct grant",
+		Args:  cobra.RangeArgs(1, 2),
+		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
+			r, user, err := r.repoAndUser(args)
+			if err != nil {
+				return err
+			}
+			return setRepoMember(r, out, user, "")
+		}),
+	}
+	member := &cobra.Command{Use: "member", Short: "membership: add | remove"}
+	member.AddCommand(add, remove)
+	return member
+}
+
+// repoAndUser settles `member add [repo] <user>`: two positionals are the
+// repository and the user; one is the user, on the repository the flags or
+// the workspace named.
+func (r *remote) repoAndUser(args []string) (*remote, string, error) {
+	if len(args) == 2 {
+		return r.named(args[0]), args[1], nil
+	}
+	scoped, err := r.scoped(nil)
+	if err != nil {
+		return nil, "", err
+	}
+	return scoped, args[0], nil
+}
+
+func setRepoMember(r *remote, out output, user, rank string) error {
+	var answer apitypes.RepoMemberResponse
+	_, done, err := r.call(out, http.MethodPut, r.repoPath("/members"), apitypes.SetRepoMemberRequest{User: user, Rank: rank}, &answer)
+	if err != nil || done {
+		return err
+	}
+	if rank == "" {
+		fmt.Fprintf(out.stdout, "removed %s from %s\n", answer.User, answer.Repo)
+	} else {
+		fmt.Fprintf(out.stdout, "%s is %s of %s\n", answer.User, answer.Rank, answer.Repo)
+	}
+	return nil
+}
+
+// listRepos prints the registry as a tree: children indent two spaces per
+// level under their parent. The server lists name-ordered; a row whose
+// parent is missing from the listing is shown as a root.
+func listRepos(r *remote, out output) error {
+	var listing apitypes.ListReposResponse
+	if _, done, err := r.call(out, http.MethodGet, "/api/v1/repos", nil, &listing); err != nil || done {
+		return err
+	}
+	known := map[string]bool{}
+	for _, repo := range listing.Repos {
+		known[repo.Id] = true
+	}
+	children := map[string][]int{}
+	var roots []int
+	for i, repo := range listing.Repos {
+		if repo.Parent != nil && *repo.Parent != repo.Id && known[*repo.Parent] {
+			children[*repo.Parent] = append(children[*repo.Parent], i)
+		} else {
+			roots = append(roots, i)
+		}
+	}
+	var walk func(i, depth int)
+	walk = func(i, depth int) {
+		repo := listing.Repos[i]
+		fmt.Fprintf(out.stdout, "%s%s\t%s (%s)\n", strings.Repeat("  ", depth), repo.Id, repo.DefaultBranch, repo.Algorithm)
+		for _, c := range children[repo.Id] {
+			walk(c, depth+1)
+		}
+	}
+	for _, i := range roots {
+		walk(i, 0)
+	}
+	return nil
+}
+
+// repoView is one repository as `repo show` reports it: the registry row
+// with the label and the footprint that live behind their own operations.
+// What is absent is an empty string or zero, never null.
+type repoView struct {
+	Id            string `json:"id"`
+	DefaultBranch string `json:"defaultBranch"`
+	Algorithm     string `json:"algorithm"`
+	Description   string `json:"description"`
+	Parent        string `json:"parent"`
+	UpdatedAt     int64  `json:"updatedAt"`
+	Group         string `json:"group"`
+	SizeBytes     int64  `json:"sizeBytes"`
+	Packs         int32  `json:"packs"`
+}
+
+// showRepo is one repository as the registry sees it, with the label and
+// the footprint that live behind their own operations.
+func showRepo(r *remote, out output) error {
+	summary, err := r.summary()
+	if err != nil {
+		return err
+	}
+	var label apitypes.RepoGroupResponse
+	if _, err := r.client.call(http.MethodGet, r.repoPath("/group"), nil, &label); err != nil {
+		return err
+	}
+	var size apitypes.RepoSizeResponse
+	if _, err := r.client.call(http.MethodGet, r.repoPath("/size"), nil, &size); err != nil {
+		return err
+	}
+	view := repoView{
+		Id: summary.Id, DefaultBranch: summary.DefaultBranch, Algorithm: summary.Algorithm,
+		Group: label.Group, SizeBytes: size.Bytes, Packs: size.Packs,
+	}
+	if summary.Description != nil {
+		view.Description = *summary.Description
+	}
+	if summary.Parent != nil {
+		view.Parent = *summary.Parent
+	}
+	if summary.UpdatedAt != nil {
+		view.UpdatedAt = *summary.UpdatedAt
+	}
+	if out.machine() {
+		return emitJSON(out, view)
+	}
+	fmt.Fprintf(out.stdout, "%s\t%s, default branch %s\n", view.Id, view.Algorithm, view.DefaultBranch)
+	if view.Parent != "" {
+		fmt.Fprintf(out.stdout, "parent\t%s\n", view.Parent)
+	}
+	if view.Group != "" {
+		fmt.Fprintf(out.stdout, "group\t%s\n", view.Group)
+	}
+	if view.UpdatedAt != 0 {
+		fmt.Fprintf(out.stdout, "updated\t%s\n", time.Unix(view.UpdatedAt, 0).UTC().Format(time.RFC3339))
+	}
+	fmt.Fprintf(out.stdout, "size\t%s in %d packs\n", humanBytes(size.Bytes), size.Packs)
+	if view.Description != "" {
+		fmt.Fprintf(out.stdout, "description\t%s\n", view.Description)
+	}
+	return nil
+}
+
+// summary finds the repository in the registry and caches its hash
+// algorithm on the way.
+func (r *remote) summary() (*apitypes.RepoSummary, error) {
+	var listing apitypes.ListReposResponse
+	if _, err := r.client.call(http.MethodGet, "/api/v1/repos", nil, &listing); err != nil {
+		return nil, err
+	}
+	for i := range listing.Repos {
+		if listing.Repos[i].Id == r.repo {
+			algo := model.SHA1
+			if listing.Repos[i].Algorithm == "sha256" {
+				algo = model.SHA256
+			}
+			r.algo = &algo
+			return &listing.Repos[i], nil
+		}
+	}
+	return nil, &usageError{fmt.Sprintf("repository %q is not registered on %s", r.repo, r.server)}
+}
+
+// editChange is what `repo edit` was asked to change.
+type editChange struct {
+	description, group, parent string
+}
+
+// editRepo applies each flag that was given as its own operation; an empty
+// value clears what it names. Under --json every answer is printed, keyed
+// by what it changed.
+func editRepo(r *remote, out output, given *pflag.FlagSet, c editChange) error {
+	type change struct {
+		key, path, said string
+		body            any
+	}
+	var changes []change
+	add := func(key, path, value, set, cleared string, body any) {
+		said := set
+		if value == "" {
+			said = cleared
+		}
+		changes = append(changes, change{key, path, said, body})
+	}
+	if given.Changed("description") {
+		add("description", "/description", c.description, "description set", "description cleared",
+			apitypes.SetRepoDescriptionRequest{Description: c.description})
+	}
+	if given.Changed("group") {
+		add("group", "/group", c.group, "labelled with group "+c.group, "group label removed",
+			apitypes.SetRepoGroupRequest{Group: c.group})
+	}
+	if given.Changed("parent") {
+		add("parent", "/parent", c.parent, "moved under "+c.parent, "moved back to the root",
+			apitypes.SetRepoParentRequest{Parent: c.parent})
+	}
+	if len(changes) == 0 {
+		return &usageError{"repo edit: nothing to change (pass --description, --group or --parent)"}
+	}
+	answers := map[string]any{}
+	for _, ch := range changes {
+		res, err := r.client.call(http.MethodPut, r.repoPath(ch.path), ch.body, nil)
+		if err != nil {
+			return err
+		}
+		var answer any
+		if json.Unmarshal(res.body, &answer) != nil {
+			answer = string(res.body)
+		}
+		answers[ch.key] = answer
+		if !out.machine() {
+			fmt.Fprintf(out.stdout, "%s: %s\n", r.repo, ch.said)
+		}
+	}
+	if out.machine() {
+		return emitJSON(out, answers)
+	}
+	return nil
+}
+
+// humanBytes renders a size the way people read one.
+func humanBytes(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for m := n / unit; m >= unit; m /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
+// --- groups ---
+
+// groupPath is /api/v1/groups/<name> followed by suffix.
+func groupPath(name, suffix string) string { return "/api/v1/groups/" + url.PathEscape(name) + suffix }
+
+func newGroupCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
+	list := func(r *remote, out output, _ []string) error {
+		var listing apitypes.ListGroupsResponse
+		_, done, err := r.call(out, http.MethodGet, "/api/v1/groups", nil, &listing)
+		if err != nil || done {
+			return err
+		}
+		for _, g := range listing.Groups {
+			fmt.Fprintf(out.stdout, "%s\t%s\t%s\n", g.Name, g.CreatedBy, g.Description)
+		}
+		return nil
+	}
+	parent := &cobra.Command{
+		Use:   "group",
+		Short: "groups: ls (bare) | create | delete | members | member",
+		Long: `A group labels repositories and carries a member table that every
+labelled repository inherits. Bare, or as group ls, it lists them.
+Deleting one removes its members and labels with it; no confirmation is
+asked.`,
+		Args: cobra.NoArgs,
+		RunE: apiRun(wsRoot, false, stdout, stderr, list),
+	}
+
+	parent.AddCommand(&cobra.Command{
+		Use:   "ls",
+		Short: "list groups with their repository labels",
+		Args:  cobra.NoArgs,
+		RunE:  apiRun(wsRoot, false, stdout, stderr, list),
+	})
+
+	var description string
+	create := &cobra.Command{
+		Use:   "create <name> [-d <text>]",
+		Short: "create a group",
+		Args:  cobra.ExactArgs(1),
+		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
+			var created apitypes.CreateGroupResponse
+			_, done, err := r.call(out, http.MethodPost, "/api/v1/groups",
+				apitypes.CreateGroupRequest{Name: args[0], Description: description}, &created)
+			if err != nil || done {
+				return err
+			}
+			fmt.Fprintf(out.stdout, "created group %s\n", created.Name)
+			return nil
+		}),
+	}
+	create.Flags().StringVarP(&description, "description", "d", "", "what the group is for")
+	parent.AddCommand(create)
+
+	parent.AddCommand(&cobra.Command{
+		Use:   "delete <name>",
+		Short: "delete a group with its members and repository labels",
+		Args:  cobra.ExactArgs(1),
+		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
+			_, done, err := r.call(out, http.MethodDelete, groupPath(args[0], ""), nil, nil)
+			if err != nil || done {
+				return err
+			}
+			fmt.Fprintf(out.stdout, "deleted group %s\n", args[0])
+			return nil
+		}),
+	})
+
+	parent.AddCommand(&cobra.Command{
+		Use:   "members <name>",
+		Short: "the group's member table",
+		Args:  cobra.ExactArgs(1),
+		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
+			var members apitypes.ListGroupMembersResponse
+			_, done, err := r.call(out, http.MethodGet, groupPath(args[0], "/members"), nil, &members)
+			if err != nil || done {
+				return err
+			}
+			for _, m := range members.Members {
+				fmt.Fprintf(out.stdout, "%s\t%s\n", m.User, m.Rank)
+			}
+			return nil
+		}),
+	})
+
+	var rank string
+	add := &cobra.Command{
+		Use:   "add <name> <user> [--rank viewer|developer|owner]",
+		Short: "grant a user a rank in the group (default developer)",
+		Args:  cobra.ExactArgs(2),
+		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
+			if rank == "" {
+				rank = "developer"
+			}
+			return setGroupMember(r, out, args[0], args[1], rank)
+		}),
+	}
+	add.Flags().StringVar(&rank, "rank", "", "viewer, developer or owner (default developer)")
+	remove := &cobra.Command{
+		Use:   "remove <name> <user>",
+		Short: "remove the member",
+		Args:  cobra.ExactArgs(2),
+		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
+			return setGroupMember(r, out, args[0], args[1], "")
+		}),
+	}
+	member := &cobra.Command{Use: "member", Short: "membership: add | remove"}
+	member.AddCommand(add, remove)
+	parent.AddCommand(member)
+	return parent
+}
+
+func setGroupMember(r *remote, out output, group, user, rank string) error {
+	var answer apitypes.GroupMemberResponse
+	_, done, err := r.call(out, http.MethodPut, groupPath(group, "/members"),
+		apitypes.SetGroupMemberRequest{User: user, Rank: rank}, &answer)
+	if err != nil || done {
+		return err
+	}
+	if rank == "" {
+		fmt.Fprintf(out.stdout, "removed %s from group %s\n", answer.User, answer.Group)
+	} else {
+		fmt.Fprintf(out.stdout, "%s is %s of group %s\n", answer.User, answer.Rank, answer.Group)
+	}
+	return nil
+}

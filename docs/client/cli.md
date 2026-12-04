@@ -73,9 +73,10 @@ pack 协商留给 git 协议面（含 have 减除，docs/storage/indexing-packin
 
 | git | banyan | 服务端 |
 |---|---|---|
-| `git branch` | `banyan branch ls/new/del` | `/api/v1/refs`（辅助 ref wire 侧已落地，dcc5f34） |
-| `git tag` | `banyan tag ls/new/del` | 同上（tag 对象管线已就绪） |
-| 远端建仓 | `banyan repo create/ls` | `/api/v1/repos`（配合 M5 建仓收紧） |
+| `git branch` | `banyan branch`（裸=ls）· `create`/`delete`/`rename` | `/api/v1/refs`；写走引用 CAS（§5b） |
+| `git tag` | `banyan tag`（裸=ls）· `create [-m]`/`delete` | 同上；带 `-m` 是注释标签，对象经 `objects/content` 上传 |
+| 远端建仓 | `banyan repo`（裸=ls）· `create`/`show`/`edit`/`rename`/`members` | `/api/v1/repos` 及子资源 |
+| —— | `banyan group`· `ls`/`create`/`delete`/`members` | `/api/v1/groups` 及成员 |
 
 ### 3.5 工作流与运维（后续里程碑）
 
@@ -314,6 +315,27 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
 - `banyan version` / `banyan --version`：客户端构建（模块版本，或 go build
   盖进来的 commit 与时间）；能解析到服务器时附带 `/api/v1/proto` 的协议
   广播。服务器不可达是 stderr 上的一行备注，仍是退出码 0。
+- `banyan branch`（裸=ls）| `ls` | `create <name> [--from <branch>]` |
+  `delete <name> [--force]` | `rename <old> <new>`：读走引用列表，写走引用
+  CAS——`old` 取刚列出的广告头，期间头动了是 409（退出码 1），不是静默覆盖。
+  `--from` 也接受 tag 名或对象 id；名字单段无斜杠（时间线模型）。`rename` 是
+  两笔写（先建新再删旧，第二笔失败时第一笔留着并在消息里说明）。默认分支的
+  删除要 `--force`：无鉴权服务的服务器并不拒绝这件事，这道闸在 CLI。
+- `banyan tag`（裸=ls）| `ls` | `create <name> [-m <message>] [--at <rev>]` |
+  `delete <name>`：带 `-m` 是注释标签——tag 对象在本地按仓库算法哈希、经
+  `objects/content` 上传，引用指向 tag 对象，git 广告照常剥离（`^{}`）。
+- `banyan repo`（裸=ls，原先报错）| `ls` | `create <name> [-d <text>]
+  [--parent <repo>] [--group <name>]` | `show [repo]` | `edit [repo]` |
+  `rename <old> <new>` | `members [repo]` | `member add|remove [repo] <user>`：
+  仓库没有删除操作，API 上本来就没有。`edit` 给了哪个旗标就发哪次 PUT
+  （`--description`/`--group`/`--parent`），空值即清除。
+- `banyan group`（裸=ls）| `ls` | `create` | `delete` | `members` | `member add|remove`：组的成员表
+  被打了该组标签的仓库继承（`repo members` 里标 `via group`）。`delete` 不问
+  确认——非交互是本 CLI 的约定。
+
+带 `[repo]` 的子命令把仓库名放位置参数；不带时取 `-R` 或所在工作区。
+`--json` 在命令恰好对应一次调用时打印服务端应答原样；做了筛选或拼接的
+（如 `branch ls`）打印由契约类型拼成的 JSON。
 
 ## 6. 与 git 客户端的关系（`--git` 姿态，保留原案）
 
