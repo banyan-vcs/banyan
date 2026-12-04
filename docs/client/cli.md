@@ -313,7 +313,9 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   ——同一条路径上 GET 与 POST 常是两个操作（`objects` 就是），方法选错了应答也
   像模像样；`-f` 是字符串、`-F` 类型化（JSON 值或 `@file`）；GET/HEAD 上 fields
   走查询串，其余走 JSON 体；`-i` 先打状态行与头（CRLF 原样）；文本与二进制应答
-  原样透传。
+  原样透传。端点拼错或不存在是 404 信封 `NOT_FOUND`、退出码 2：服务端对 `/api/v1/`
+  下没有操作认领的路径统一这么答（此前 banyand 的根横幅把它们答成 200，命令跟着
+  退出 0）。
 - `banyan whoami`：当前凭证的账号；`--json` 原样应答。
 - `banyan version` / `banyan --version`：客户端构建（模块版本，或 go build
   盖进来的 commit 与时间）；能解析到服务器时附带 `/api/v1/proto` 的协议

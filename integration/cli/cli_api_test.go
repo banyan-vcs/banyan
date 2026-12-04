@@ -111,11 +111,11 @@ func TestCLIApiLane(t *testing.T) {
 	assert.Contains(t, errb, "error: HTTP_401: authentication required")
 	t.Setenv("BANYAN_TOKEN", write)
 
-	// A path no handler knows is a failure with the server's own words,
-	// whichever plane answers it.
+	// A path no operation owns is the server's NOT_FOUND on every plane —
+	// banyand's root banner answered a 200 here (T143).
 	_, errb, code = runCLI(t, "api", "definitely/not/registered")
 	assert.Equal(t, 2, code)
-	assert.True(t, strings.HasPrefix(errb, "error: HTTP_404: ") || strings.HasPrefix(errb, "error: NOT_FOUND"), errb)
+	assert.Equal(t, "error: NOT_FOUND: no such endpoint\n", errb)
 
 	// ③ The lane drives the repo: create over the API, seed over git with
 	// the same token as the password, then read back through the API.

@@ -64,12 +64,12 @@ required`.
 | `CONFLICT_BASE_MOVED` | a `file` write | the branch head moved since it was read | `log -n 3`, redo the change on the new head |
 | `CONFLICT_REF_CAS` | `branch` / `tag` create and delete | the ref is not at the head you listed | `branch ls` again |
 | `CONFLICT_MERGE_REQUEST` | `merge-request merge` | approvals short, a reviewer blocks, the trees conflict, or the target moved | `merge-request show <iid>` |
-| `NOT_FOUND` | anything | no such repository, ref, merge request or path; `file ls` on an empty repository | check the names; `repo ls`, `branch ls` |
+| `NOT_FOUND` | anything | no such repository, ref, merge request or path; `file ls` on an empty repository. From `api`: a path no operation owns | check the names; `repo ls`, `branch ls`; the endpoint against `references/rest.md` |
 | `INVALID_ARG` | anything | malformed input: a bad iid, a reply named where a thread head is wanted, a key that does not parse | fix the arguments |
 | `FORBIDDEN` | a write | the credential lacks the rank or the scope | `whoami`; ask for a token with more scope |
 | `UNAUTHORIZED`, `HTTP_401` | anything | no credential, a revoked one, or a wrong `BANYAN_USER` pin | set `BANYAN_TOKEN` |
 | `PASSWORD_CHANGE_REQUIRED` | minting | the account still owes a password an administrator reset | `user password` |
-| `HTTP_404` | `api` | no such route; a wrong method on a route reads as `INVALID_ARG` or 405 | `references/rest.md` |
+| `HTTP_404` | `api` | a path outside `/api/v1` that nothing serves; a wrong method on a route reads as `INVALID_ARG` or 405 | `references/rest.md` |
 
 A write that answers `FORBIDDEN` on a branch is usually a protection rule:
 `branch rule ls` says which level the branch has.
