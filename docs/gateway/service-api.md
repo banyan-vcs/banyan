@@ -111,7 +111,7 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 | 协议能力广播 | `GET /api/v1/proto` | — | **已落地**（2026-11-15；`{"proto":2,"features":[...],"ssh":...,"web":...}`——登录路径地址随能力广播，匿名可读（login 本身需要它）；客户端缓存于 `.banyan/server.json`；404=proto 1。docs/client/cli.md §4.4） |
 | CLI 短时会话铸造 | `POST /api/v1/auth/cli-session` | auth.MintSession | **已落地**（2026-11-15，docs/gateway/authorization.md §8a：登录身份 → 为自己铸 12h/write 会话，明文只出现一次；web 控制台 /cli-auth 批准流的调用方。body 可选 `{"label":"<device>"}` 命名设备（吊销可定向）；**write 域才可铸造**——read 凭证 403） |
 | 管理员密码重置 | `POST /api/v1/auth/reset-password {user}` | UserStore + auth | **已落地**（2026-11-21，authorization.md §2a：admin 重置表账号，随机密码**明文只在响应出现一次**、旧密码立即失效、must_change 起立——PAT/SSH-key 铸造面 403 直至自助改密；CLI 面 `banyan user reset-password`） |
-| 身份自查 | `GET /api/v1/auth/whoami` | Identify + UserStore | **已落地**（2026-11-21：`{user, mustChange}`——web 层 /api/session 折进此位，管理员重置落在已登录浏览器的下一次会话刷新上；没有鉴权服务的服务器答 501 `AUTH_DISABLED`——CLI 取提交作者时会问它，那里原先是 nil 解引用、被兜成 500） |
+| 身份自查 | `GET /api/v1/auth/whoami` | Identify + UserStore | **已落地**（2026-11-21：`{user, mustChange}`——web 层 /api/session 折进此位，管理员重置落在已登录浏览器的下一次会话刷新上；没有鉴权服务的服务器答 501 `AUTH_DISABLED`——CLI 取提交作者时会问它，那里原先是 nil 解引用、被兜成 500；`tokens`、`ssh-keys`、`password` 三个自助面是同一处解引用，2026-12-05 起同答 501，四个端点共用一道门 `requireIdentity`（T144）） |
 | commit | `POST /api/v1/commit` | Commit.Create | **已落地** |
 | sync | `POST /api/v1/sync` | Timeline.Sync | **已落地**（2026-11-08，docs/design/data-model.md §12 真分叉显式对齐；body `{repo, sub, branch?}`，与 commit 同推送授权门；409 `CONFLICT_SYNC_CONFLICT` 具名提交+路径，400 `SYNC_UNSUPPORTED`=merge 链） |
 | log | `POST /api/v1/log` | History.Log | **已有**（已下沉 service；`rev` 收分支名、标签名或提交 id，2026-12-04，T142） |

@@ -35,9 +35,8 @@ func (s *Server) handleSSHKeys(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "ssh key layer not available (this deployment fronts another authenticator)"}})
 		return
 	}
-	id := s.Auth.Identify(r)
-	if id.Anonymous() {
-		writeJSON(w, http.StatusUnauthorized, errEnvelope{Error: errBody{Code: "UNAUTHORIZED", Message: "authentication required"}})
+	id, ok := s.requireIdentity(w, r)
+	if !ok {
 		return
 	}
 	switch r.Method {

@@ -21,9 +21,8 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "POST"}})
 		return
 	}
-	id := s.Auth.Identify(r)
-	if id.Anonymous() {
-		writeJSON(w, http.StatusUnauthorized, errEnvelope{Error: errBody{Code: "UNAUTHORIZED", Message: "authentication required"}})
+	id, ok := s.requireIdentity(w, r)
+	if !ok {
 		return
 	}
 	us, ok := s.Meta.(meta.UserStore)
