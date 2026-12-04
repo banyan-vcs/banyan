@@ -76,10 +76,12 @@ func (p *StaticPolicy) isProtected(branch string) bool {
 
 // Identify verifies HTTP Basic credentials: the account table first (when
 // wired), the config table as the fallback. A missing or wrong
-// Authorization header yields the anonymous identity.
+// Authorization header yields the anonymous identity. A password always
+// names its account: a nameless credential is a token's shape, and only
+// the token policy resolves it (TokenPolicy).
 func (p *StaticPolicy) Identify(h *http.Request) Identity {
 	user, pass, ok := basicAuth(h)
-	if !ok {
+	if !ok || user == "" {
 		return Identity{}
 	}
 	if id, handled := p.identifyStored(user, pass); handled {
@@ -92,6 +94,11 @@ func (p *StaticPolicy) Identify(h *http.Request) Identity {
 	return Identity{User: user, Name: user}
 }
 
+// basicAuth splits a Basic header into its two halves. ok is false
+// without a decodable header. An empty user is left to the caller: a
+// token resolves on its own against the registry (docs/gateway/
+// authorization.md §8 — only a non-empty name has to match its owner),
+// a password never does.
 func basicAuth(h *http.Request) (user, pass string, ok bool) {
 	v := h.Header.Get("Authorization")
 	const prefix = "Basic "
@@ -103,7 +110,7 @@ func basicAuth(h *http.Request) (user, pass string, ok bool) {
 		return "", "", false
 	}
 	user, pass, ok = strings.Cut(string(raw), ":")
-	return user, pass, ok && user != ""
+	return user, pass, ok
 }
 
 // IdentifyKey matches the presented key blob (the base64 payload of an

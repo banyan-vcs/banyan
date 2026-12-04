@@ -50,6 +50,16 @@ func TestTokenPolicyIdentify(t *testing.T) {
 	if id := p.Identify(tokenRequest(t, "alice", read)); id.User != "alice" || id.Scope != meta.ScopeRead {
 		t.Fatalf("token identity = %+v", id)
 	}
+	// A token on its own names its account: the owner comes from the
+	// registry, so a nameless Basic credential is the non-interactive
+	// shape (BANYAN_TOKEN without BANYAN_USER). Only a NON-EMPTY name has
+	// to match the owner.
+	if id := p.Identify(tokenRequest(t, "", read)); id.User != "alice" || id.Scope != meta.ScopeRead {
+		t.Fatalf("nameless token = %+v, want its owner", id)
+	}
+	if id := p.Identify(tokenRequest(t, "", "banyan_unknown")); !id.Anonymous() {
+		t.Fatalf("nameless unknown token = %+v, want anonymous", id)
+	}
 	// The CI-job shape (any username, token as password) is rejected like
 	// the console rejects it: a non-empty username must match the owner
 	// (docs/web/console.md §4) — CI jobs mint their own per-user token.

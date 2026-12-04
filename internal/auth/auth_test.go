@@ -29,6 +29,9 @@ func TestStaticIdentify(t *testing.T) {
 	assert.True(t, p.Identify(reqWithBasic("alice", "wrong")).Anonymous(), "错密码=匿名")
 	assert.Equal(t, Identity{User: "alice", Name: "alice"}, p.Identify(reqWithBasic("alice", "a")))
 	assert.True(t, p.Identify(reqWithBasic("ghost", "a")).Anonymous(), "未知用户=匿名")
+	// A password always names its account: a nameless credential stays
+	// anonymous here even when the password alone would match.
+	assert.True(t, p.Identify(reqWithBasic("", "a")).Anonymous(), "空用户名+密码=匿名")
 }
 
 func TestStaticVisibleRefs(t *testing.T) {
