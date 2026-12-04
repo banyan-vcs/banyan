@@ -187,11 +187,14 @@ CLI 登录不再需要配置钥匙。
 
 ### 8a. CLI 短时会话（2026-11-15，docs/client/cli.md §4.5）
 
-薄 CLI **不走永久 PAT**：登录只换 **12h、write 域** 的会话凭证——同一张
+薄 CLI **登录不走永久 PAT**：登录只换 **12h、write 域** 的会话凭证——同一张
 tokens 表（`name="cli-session[:<device>]"`、`expires` 必填），读取时过期/吊销
 语义复用；**每次铸造惰性清扫过期行**（会话随每次续签增行，不清扫即无限
-增长）。铸造只有两条程序化路径，运维无法经 CLI 铸永久凭证，且**铸造本身是
-write 级行为**——read 域凭证在两个铸造端点一律 403，PAT 铸造的 scope 还
+增长）。会话的铸造只有两条程序化路径（下面的 SSH exec 与 web 批准），登录
+不会顺手铸出永久凭证；PAT 是显式的一步——`banyan token create`
+（docs/client/cli.md §5b）或直接调 `POST /api/v1/auth/tokens`，默认不过期，
+明文只在应答里出现一次，`BANYAN_TOKEN` 把它交给 CLI 与 git。**铸造本身是
+write 级行为**——read 域凭证在所有铸造端点一律 403，PAT 铸造的 scope 还
 不得高于调用方自身（read 铸 write/admin、普通用户铸 admin 全被拒；凭证只
 收窄、永不放大）：
 

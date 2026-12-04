@@ -129,10 +129,11 @@ overrides; --config wins) and holds every logged-in host plus the default.
 
 --server and -R pick the server and the repository for the commands that
 talk to the REST contract directly (branch, tag, repo, group, file,
-merge-request, log, show, diff, blame, cat, api, whoami; the contract
-itself is served at /api/v1/openapi.json); without them the enclosing
-workspace answers. BANYAN_TOKEN is a credential without a login, and
---json / --jq take the server's answer instead of prose.
+merge-request, log, show, diff, blame, cat, token, ssh-key, user, api,
+whoami; the contract itself is served at /api/v1/openapi.json); without
+them the enclosing workspace answers. BANYAN_TOKEN is a credential
+without a login, and --json / --jq take the server's answer instead of
+prose.
 
 Exit codes: 0 ok · 1 conflict · 2 server/usage error · 3 network`,
 		SilenceUsage:  true,
@@ -172,7 +173,9 @@ Exit codes: 0 ok · 1 conflict · 2 server/usage error · 3 network`,
 		newGroupCmd(&wsRoot, stdout, stderr),
 		newMergeRequestCmd(&wsRoot, stdout, stderr),
 		newImportCmd(&wsRoot, stdout, stderr),
-		newUserCmd(stdout, stderr),
+		newUserCmd(&wsRoot, stdout, stderr),
+		newTokenCmd(&wsRoot, stdout, stderr),
+		newSSHKeyCmd(&wsRoot, stdout, stderr),
 		newAPICmd(&wsRoot, stdout, stderr),
 		newWhoamiCmd(&wsRoot, stdout, stderr),
 		newVersionCmd(&wsRoot, stdout, stderr),
