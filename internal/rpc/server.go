@@ -90,6 +90,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/users/", s.authn(s.handleUserAvatar))                 // GET /api/v1/users/<name>/avatar (the console's per-name lookup)
 	mux.HandleFunc("/api/v1/diff", s.authn(s.handleDiff))                         // path diff (docs/project/roadmap.md M2)
 	mux.HandleFunc("/api/v1/blame", s.authn(s.handleBlame))                       // recursive blame (docs/project/roadmap.md M3)
+	s.registerContract(mux)                                                       // /api/v1/openapi.json — the contract, anonymous (api/README.md)
 }
 
 // authn wraps a handler with the authentication requirement (no-op without

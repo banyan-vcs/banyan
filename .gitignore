@@ -6,3 +6,6 @@ data/
 # bench baselines are machine-local (docs/12 §3)
 base*.json
 bench-baseline*.json
+
+# the per-file documents protoc-gen-openapiv3 writes before the normalizer merges them (api/README.md)
+api/gen/raw/

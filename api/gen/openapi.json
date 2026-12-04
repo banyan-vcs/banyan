@@ -1,0 +1,1161 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "description": "Banyan is a git-compatible version-control server. This document is generated from the protobuf IDL under api/proto/banyan/v1 and is the public HTTP contract.\n\n**Tiers.** Each path carries x-banyan-tier. gateway paths are served by the storage gateway (banyand serve) under /api/v1 and are what CLIs and other API clients call. web paths are served by the web console tier (banyand web), optionally under a base path such as /-/banyan. A browser session reaches the gateway tier through the web tier's /api/v1 proxy.\n\n**Authentication.** Gateway paths take HTTP Basic where the password is a personal access token (banyan_...) or a 12-hour CLI session token. A token alone is enough: the user name may be empty. Operations carrying an empty security requirement are reachable without credentials. An unauthenticated request answers 401 as text/plain with a WWW-Authenticate: Basic challenge.\n\n**Concurrency.** Writes compare-and-swap on JSON fields, not HTTP headers. commit.base and refs.old carry the head the client read; a moved head answers 409 with CONFLICT_BASE_MOVED or CONFLICT_REF_CAS. The CLI maps the CONFLICT_ prefix to exit code 1 and every other error to 2.\n\n**Errors.** Failed calls answer an ErrorResponse: {\"error\": {\"code\", \"message\", \"data\"}}. The optional data object carries code-specific detail, for example the current head on CONFLICT_BASE_MOVED.\n\n**Encoding.** JSON comes from Go's encoding/json: 64-bit integers are JSON numbers and byte strings are base64. Field naming follows the server's history (snake_case and lowerCamelCase both occur) and is declared per field with json_name.",
+    "title": "Banyan API",
+    "version": "1.0.0"
+  },
+  "tags": [
+    {
+      "description": "Capability broadcast and this contract.",
+      "name": "Meta"
+    },
+    {
+      "description": "Accounts, tokens, SSH keys and avatars.",
+      "name": "Auth"
+    }
+  ],
+  "paths": {
+    "/api/v1/auth/cli-session": {
+      "post": {
+        "operationId": "AuthService_MintCliSession",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MintCliSessionRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CliSessionResponse"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "Mint a 12-hour, write-scoped session token for the caller. The web tier's /cli-auth approval calls this with the logged-in user's credentials; a read-scoped credential is refused.",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "operationId": "AuthService_Login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "INVALID_CREDENTIALS: wrong user or password."
+          },
+          "501": {
+            "description": "AUTH_DISABLED: authorization is off on this server."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Verify a user name and password. Anonymous: the check is the point. A server with authorization disabled answers 501 AUTH_DISABLED.",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
+    "/api/v1/auth/password": {
+      "post": {
+        "operationId": "AuthService_ChangePassword",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            },
+            "description": "OkResponse is what simple mutations answer."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "Change the caller's own password.",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
+    "/api/v1/auth/reset-password": {
+      "post": {
+        "operationId": "AuthService_ResetPassword",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResetPasswordResponse"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "Reset a server-managed account's password (admin). The new password is shown once and the account must choose its own at the next login.",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
+    "/api/v1/auth/ssh-keys": {
+      "delete": {
+        "operationId": "AuthService_DeleteSshKey",
+        "parameters": [
+          {
+            "description": "The fingerprint rides a query parameter because it is base64 and may contain \"/\".",
+            "in": "query",
+            "name": "fingerprint",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteSshKeyResponse"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "Remove one of the caller's SSH keys by fingerprint.",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "get": {
+        "operationId": "AuthService_ListSshKeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListSshKeysResponse"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "List the caller's SSH public keys, newest first.",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "post": {
+        "operationId": "AuthService_AddSshKey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddSshKeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddSshKeyResponse"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "Add one SSH public key for the caller.",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
+    "/api/v1/auth/tokens": {
+      "get": {
+        "operationId": "AuthService_ListTokens",
+        "parameters": [
+          {
+            "description": "Pass all=1 to list every user's tokens. Needs admin.",
+            "in": "query",
+            "name": "all",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListTokensResponse"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "List the caller's tokens, or every user's with all=1 (admin).",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "post": {
+        "operationId": "AuthService_CreateToken",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateTokenResponse"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "Mint a personal access token. The plaintext is answered exactly once.",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
+    "/api/v1/auth/tokens/{hash}": {
+      "delete": {
+        "operationId": "AuthService_RevokeToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "hash",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeTokenResponse"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "Revoke a token by hash. Own tokens, or any with admin.",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
+    "/api/v1/auth/whoami": {
+      "get": {
+        "operationId": "AuthService_Whoami",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhoamiResponse"
+                }
+              }
+            },
+            "description": "WhoamiResponse is the caller's identity on the gateway tier."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "The caller's identity and must-change bit.",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
+    "/api/v1/me/avatar": {
+      "put": {
+        "operationId": "AuthService_SetMyAvatar",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetMyAvatarRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarResponse"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "Set the caller's avatar.",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "operationId": "MetaService_GetOpenApi",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "This contract, as OpenAPI 3.1 JSON. Anonymous."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "This contract, as OpenAPI 3.1 JSON. Anonymous.",
+        "tags": [
+          "Meta"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
+    "/api/v1/proto": {
+      "get": {
+        "operationId": "MetaService_GetProto",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtoResponse"
+                }
+              }
+            },
+            "description": "ProtoResponse is the capability broadcast a client reads before it has any credential. `proto` is the wire generation (a server that predates the endpoint answers 404, which means 1); `features` are additive strings an unknown one of which clients must ignore."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Capability broadcast: wire generation, features, advertised SSH and web addresses. Anonymous.",
+        "tags": [
+          "Meta"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
+    "/api/v1/users/{name}/avatar": {
+      "get": {
+        "operationId": "AuthService_GetUserAvatar",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarResponse"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "One user's avatar URL, by name.",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    }
+  },
+  "components": {
+    "schemas": {
+      "AddSshKeyRequest": {
+        "properties": {
+          "key": {
+            "description": "Exactly one authorized_keys line: \"algo base64 comment\".",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
+      "AddSshKeyResponse": {
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "type",
+          "comment"
+        ],
+        "type": "object"
+      },
+      "AvatarResponse": {
+        "properties": {
+          "avatarUrl": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user",
+          "avatarUrl"
+        ],
+        "type": "object"
+      },
+      "ChangePasswordRequest": {
+        "properties": {
+          "current": {
+            "type": "string"
+          },
+          "next": {
+            "description": "At least 8 characters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current",
+          "next"
+        ],
+        "type": "object"
+      },
+      "CliSessionResponse": {
+        "properties": {
+          "expires": {
+            "description": "Unix seconds; 0 means the session never expires.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "token": {
+            "description": "Session token; the plaintext appears in this response only.",
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "user",
+          "expires"
+        ],
+        "type": "object"
+      },
+      "CreateTokenRequest": {
+        "properties": {
+          "expires_days": {
+            "description": "Lifetime in days; 0 means the token never expires.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/TokenScope",
+            "description": "Omitted means write. A scope of admin needs an admin caller, and the requested scope may never exceed what the caller holds."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "CreateTokenResponse": {
+        "properties": {
+          "expires": {
+            "description": "Unix seconds; 0 means the token never expires.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/TokenScope"
+          },
+          "token": {
+            "description": "Personal access token; the plaintext appears in this response only.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "hash",
+          "scope",
+          "expires"
+        ],
+        "type": "object"
+      },
+      "DeleteSshKeyResponse": {
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "type": "object"
+      },
+      "ErrorBody": {
+        "description": "ErrorBody is the `error` member of the envelope every JSON endpoint answers on failure. `code` is the machine-readable key a client branches on (CONFLICT_BASE_MOVED, CONFLICT_REF_CAS, CONFLICT_MERGE_REQUEST, INVALID_ARG, NOT_FOUND, FORBIDDEN, UNAUTHORIZED, ...).",
+        "properties": {
+          "code": {
+            "description": "Machine-readable error code.",
+            "type": "string"
+          },
+          "data": {
+            "description": "Structured detail whose shape depends on the code, for example {\"head\": \"\u003coid\u003e\"} on CONFLICT_BASE_MOVED.",
+            "type": "object"
+          },
+          "message": {
+            "description": "Human-readable explanation.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "ErrorResponse": {
+        "description": "ErrorResponse is the error envelope: {\"error\": {\"code\", \"message\", \"data\"}}.",
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorBody"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "ListSshKeysResponse": {
+        "properties": {
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/SshKey"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "type": "object"
+      },
+      "ListTokensResponse": {
+        "properties": {
+          "tokens": {
+            "items": {
+              "$ref": "#/components/schemas/TokenInfo"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "tokens"
+        ],
+        "type": "object"
+      },
+      "LoginRequest": {
+        "properties": {
+          "password": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user",
+          "password"
+        ],
+        "type": "object"
+      },
+      "LoginResponse": {
+        "properties": {
+          "mustChange": {
+            "description": "True when an administrator reset the password and the account still owes a self-chosen one.",
+            "type": "boolean"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user",
+          "mustChange"
+        ],
+        "type": "object"
+      },
+      "MintCliSessionRequest": {
+        "properties": {
+          "label": {
+            "description": "Device name recorded with the token, so it can be revoked per machine.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "OkResponse": {
+        "description": "OkResponse is what simple mutations answer.",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "ProtoResponse": {
+        "description": "ProtoResponse is the capability broadcast a client reads before it has any credential. `proto` is the wire generation (a server that predates the endpoint answers 404, which means 1); `features` are additive strings an unknown one of which clients must ignore.",
+        "properties": {
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "proto": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "server": {
+            "description": "Always \"banyand\".",
+            "type": "string"
+          },
+          "ssh": {
+            "description": "Advertised SSH address (host:port): git-over-SSH and the banyan-auth exec that mints CLI sessions.",
+            "type": "string"
+          },
+          "web": {
+            "description": "Advertised web console URL, where the browser approves a CLI login.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proto",
+          "server",
+          "features"
+        ],
+        "type": "object"
+      },
+      "ResetPasswordRequest": {
+        "properties": {
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user"
+        ],
+        "type": "object"
+      },
+      "ResetPasswordResponse": {
+        "properties": {
+          "password": {
+            "description": "The new password; shown in this response only.",
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user",
+          "password"
+        ],
+        "type": "object"
+      },
+      "RevokeTokenResponse": {
+        "properties": {
+          "revoked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "revoked"
+        ],
+        "type": "object"
+      },
+      "SetMyAvatarRequest": {
+        "properties": {
+          "avatarUrl": {
+            "description": "A data:image/ or https:// URL, at most 4000 characters.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "SshKey": {
+        "description": "SshKey is one stored public key of a user. The key material itself is never echoed back.",
+        "properties": {
+          "addedAt": {
+            "description": "Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "comment": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "SHA256 fingerprint; the handle used to delete the key.",
+            "type": "string"
+          },
+          "type": {
+            "description": "Key algorithm name, such as ssh-ed25519.",
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "user",
+          "type",
+          "comment",
+          "addedAt"
+        ],
+        "type": "object"
+      },
+      "TokenInfo": {
+        "description": "TokenInfo describes one stored token. `hash` is the SHA-256 of the plaintext and is the handle used to revoke it.",
+        "properties": {
+          "created": {
+            "description": "Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "expires": {
+            "description": "Unix seconds; 0 means the token never expires.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "revoked": {
+            "type": "boolean"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/TokenScope"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "hash",
+          "user",
+          "name",
+          "scope",
+          "expires",
+          "revoked",
+          "created"
+        ],
+        "type": "object"
+      },
+      "TokenScope": {
+        "description": "TokenScope ranks a credential: read \u003c write \u003c admin. A scope is a ceiling on top of whatever the user may do, never a bypass.",
+        "enum": [
+          "read",
+          "write",
+          "admin"
+        ],
+        "type": "string"
+      },
+      "WhoamiResponse": {
+        "description": "WhoamiResponse is the caller's identity on the gateway tier.",
+        "properties": {
+          "mustChange": {
+            "type": "boolean"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user",
+          "mustChange"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "basic": {
+        "description": "HTTP Basic. The password is a personal access token (banyan_...) or a 12-hour CLI session token minted by banyan login. The user name may be empty when a token is sent.",
+        "scheme": "basic",
+        "type": "http"
+      }
+    }
+  }
+}

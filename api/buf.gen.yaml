@@ -1,0 +1,10 @@
+# buf.gen.yaml — the one protoc plugin in the chain. protoc-gen-openapiv3
+# (grpc-gateway v2.34.0) emits one OpenAPI 3.1 document per proto file that
+# declares HTTP bindings; api/tools/openapinorm merges and normalizes them
+# into gen/openapi.json. buf itself is run through go generate (see
+# generate.go), so no protoc or plugin has to be on PATH.
+version: v2
+plugins:
+  - local: ["go", "run", "github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv3@v2.34.0"]
+    out: gen/raw
+    opt: disable_default_errors=true

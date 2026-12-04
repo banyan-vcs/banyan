@@ -1,0 +1,28 @@
+# buf.yaml — the contract module (api/README.md). The public HTTP surface is
+# defined in proto/banyan/v1 first; the OpenAPI document and the CLI's Go
+# types are generated from it and never hand-written.
+version: v2
+modules:
+  - path: proto
+lint:
+  use:
+    - STANDARD
+  except:
+    # Wire enums carry no unspecified member: 0 is a real value (read, open).
+    - ENUM_ZERO_VALUE_SUFFIX
+    # Wire-shaped messages are shared where the wire shape is shared: many
+    # operations answer {"ok": true} or a raw google.api.HttpBody. Requests
+    # keep the standard name: the normalizer lifts each inline request body
+    # into the component the rpc's name implies (Foo -> FooRequest).
+    - RPC_REQUEST_RESPONSE_UNIQUE
+    - RPC_RESPONSE_STANDARD_NAME
+  # Vendored third-party definitions keep their own layout and style.
+  ignore:
+    - proto/google
+    - proto/protoc-gen-openapiv3
+breaking:
+  use:
+    - FILE
+  ignore:
+    - proto/google
+    - proto/protoc-gen-openapiv3

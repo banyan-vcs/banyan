@@ -1,0 +1,169 @@
+# api: the HTTP contract
+
+The protobuf IDL under `proto/banyan/v1` is the public HTTP contract of a
+banyan server. `gen/openapi.json` is generated from it, and the gateway
+serves it anonymously at `/api/v1/openapi.json`. The IDL is the contract;
+nothing under `gen/` is written by hand.
+
+## Change the contract
+
+1. Edit the IDL under `proto/banyan/v1`.
+2. From the repository root, run `go generate ./api`.
+3. Commit the IDL together with `gen/`.
+
+CI does the same and fails on any diff, so a generated file that was edited
+by hand or not regenerated is caught before a merge. `buf breaking` compares
+the module against the merge target once that branch carries it: removing a
+field, an operation or an enum value, or changing a path, fails the job. A
+change that has to break clients opens `banyan.v2` next to `banyan.v1`.
+
+No protoc and no plugin on the PATH: every step is `go run module@version`,
+pinned in `generate.go` (buf) and `buf.gen.yaml` (protoc-gen-openapiv3). The
+modules are fetched through the Go module proxy and verified against the
+checksum database like any dependency. The first run downloads them; after
+that a regeneration takes about half a minute.
+
+## The chain
+
+    buf generate        proto → gen/raw/<package>/<file>.openapi.json
+    tools/openapinorm   per-file documents → gen/openapi.json
+
+protoc-gen-openapiv3 (grpc-gateway v2.34.0, labelled alpha by its authors)
+emits OpenAPI 3.1: one document per proto file that has HTTP bindings, in
+the shape protojson would put on the wire. The server answers with Go's
+`encoding/json` from hand-written structs and has a history of its own: field
+names mix snake_case and lowerCamelCase, 64-bit integers are numbers, enum
+values are lowercase words. The normalizer reconciles the two.
+
+The normalizer has no judgement of its own. Each rule is deterministic and
+unit-tested, and where the IDL leaves a choice the normalizer fails rather
+than picking a winner.
+
+## What the normalizer does
+
+| Rule | From | To |
+|---|---|---|
+| Merge | one document per proto file | one document; the root file's `info` and tags lead |
+| Requests | request body schema inline at the operation | the component `<Rpc>Request`, referenced by the operation |
+| Names | `banyan.v1.Foo` | `Foo`, in component names and in every `$ref` |
+| Integers | 64-bit integers typed `string` | `integer` |
+| Enums | `TOKEN_SCOPE_READ` | `read` |
+| Security | nothing on most operations | every operation carries its requirement |
+| Errors | the codes the IDL names | plus `401` on authenticated operations and `default` on all |
+| Raw bodies | `google.api.HttpBody` as `content: {"*/*": {}}` | the media type named by `x-banyan-body` |
+| Tier | `x-banyan-tier` on the document | on each path item |
+| Text | comment lines as written | summaries on one line, descriptions as paragraphs |
+
+Details the table cannot hold:
+
+- The root is the one file whose `openapiv3_document` carries
+  `info.description` (`meta.proto`). Its tags come first; the rest follow by
+  file name.
+- A request schema is named after the rpc: `rpc Foo(FooRequest)` becomes the
+  component `FooRequest`. buf lint enforces the naming, so the generated name
+  is the proto message's name.
+- An enum member is `<ENUM_NAME>_<VALUE>` in UPPER_SNAKE. The normalizer
+  strips the enum name's prefix, lowercases the rest and turns `_` into `-`
+  (`MERGE_REQUEST_STATE_MERGE_REQUEST_ONLY` → `merge-request-only`). An
+  acronym run in the enum name is one word (`HTTPVerb` → `HTTP_VERB_`).
+- Security resolves in three steps: the operation's own requirement, then
+  its proto file's document-level requirement, then the tier default. The
+  gateway tier defaults to `basic`; an operation that sets `security: {}` is
+  anonymous. The web tier has no default: its files declare what they need.
+- `401` is documented without content on the gateway tier, where the body is
+  text/plain and the response carries a `WWW-Authenticate: Basic` challenge.
+  The web tier answers the `WebErrorResponse` envelope. `default` answers
+  `ErrorResponse` on the gateway tier. A code the operation declared itself
+  keeps its own wording. Both envelopes are messages in the IDL.
+- An `x-banyan-body` of `application/json` yields a free-form schema,
+  `text/*` a string, anything else a binary string.
+- `x-banyan-optional-body` on an operation marks its request body optional.
+  The generator marks every request body required, which is right for the
+  handlers that use `decodeBody`; the few that accept an absent body say so.
+- Indented lines in a comment pass through verbatim, as in Go doc comments,
+  so a code example survives.
+
+The merge fails on: `info.description` in two files; the same schema,
+security scheme or tag defined differently in two files; one operation
+declared in two files (different methods of one path are fine, they become
+one path item); one path on two tiers; two operations deriving the same
+request schema with different bodies; a request body whose operationId names
+no rpc; an enum member without its prefix; a `$ref` to a missing component;
+`x-banyan-body` on a response that is not an `HttpBody`, or an `HttpBody`
+response without it; `x-banyan-optional-body` on an operation without a
+request body; the gateway tier without a `basic` scheme; a web-tier file
+without a document-level security requirement.
+
+## Writing the IDL
+
+- `package banyan.v1`. One rpc is one operation; its `google.api.http`
+  annotation gives the method, the path and the body. A path parameter that
+  spans segments is `{path=**}`.
+- Request messages are named after the rpc and response messages describe
+  what the handler writes. The server keeps its hand-written structs: pb
+  types with protojson would change the wire. So the contract describes the
+  handlers instead of generating them, and tests rather than shared types
+  hold the two together (docs/operations/testing.md).
+- Field names are snake_case in proto. Where the server's wire name differs
+  (`mustChange`, `addedAt`), declare it with `json_name`. Describe what the
+  server answers; do not normalize it.
+- A field the handler requires carries
+  `(google.api.field_behavior) = REQUIRED`. It becomes the schema's
+  `required` list.
+- Zero is a real value on the wire (`TOKEN_SCOPE_READ = 0`), so the lint
+  rule that demands an `_UNSPECIFIED = 0` member is off.
+- `meta.proto` is the document root: `info`, the `basic` security scheme,
+  the document-level security requirement and `x-banyan-tier: gateway`. The
+  requirement is what makes the generator emit the scheme and the tier at
+  all. Other gateway files declare none of these and get the tier default.
+- A web-tier file sets `x-banyan-tier: web` and declares its own scheme and
+  document-level requirement, because the web tier authenticates with the
+  `banyan-sid` cookie, not with Basic.
+- One service is one tag: `openapiv3_tag { name: "...", description: "..." }`.
+- An operation whose handler answers raw bytes or plain text returns
+  `google.api.HttpBody` and names the media type:
+  `extensions: { key: "x-banyan-body", value: { string_value: "text/plain" } }`.
+- A named failure is a `responses` entry on the operation with its
+  description; the generic `401` and `default` need no entry.
+- The rpc's leading comment is the operation's summary (first paragraph) and
+  description (the rest). Write it for the author of a client. A response
+  message's comment becomes the `200` description; a message without one
+  reads "A successful response."
+
+## Lint
+
+`buf.yaml` runs the STANDARD rules with three exceptions, each for a reason
+the wire dictates:
+
+| Excepted rule | Why |
+|---|---|
+| `ENUM_ZERO_VALUE_SUFFIX` | 0 is a real value on the wire |
+| `RPC_REQUEST_RESPONSE_UNIQUE` | wire-shaped messages are shared: `OkResponse` answers many operations, `google.api.HttpBody` too |
+| `RPC_RESPONSE_STANDARD_NAME` | same reason: the response is named for its shape |
+
+Request naming is standard and stays linted, because the normalizer derives
+the lifted component's name from it.
+
+The vendored directories `proto/google` and `proto/protoc-gen-openapiv3`
+are excluded from lint and from the breaking check: they keep their own
+layout and change only when the pinned versions do.
+
+## Vendored definitions
+
+| Directory | Source | License |
+|---|---|---|
+| `proto/google/api` | github.com/googleapis/googleapis at `8630e245fdf1c06def10bc50bbe77ced58ba537c` (`annotations`, `http`, `httpbody`, `field_behavior`) | Apache-2.0; the header is in each file, the text in `proto/google/LICENSE` |
+| `proto/protoc-gen-openapiv3/options` | github.com/grpc-ecosystem/grpc-gateway/v2 at v2.34.0 | BSD-3-Clause; `proto/protoc-gen-openapiv3/LICENSE` |
+
+They are copied verbatim so the module compiles without network access to a
+second source. To upgrade, copy the files again from the named version and
+record the new provenance here.
+
+## Served
+
+`rpc.Server.Register` mounts the document next to the capability
+broadcast. It answers the committed bytes with an `ETag` that is the body's
+digest and `Cache-Control: no-cache`, so a client revalidates cheaply and
+never keeps a contract from an older server build. The web tier's `/api/v1`
+proxy forwards it unchanged. The endpoint is anonymous so that a client
+can read the contract before it holds a credential.

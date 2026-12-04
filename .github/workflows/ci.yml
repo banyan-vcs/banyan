@@ -3,8 +3,10 @@
 # a merge target deserves and a laptop can't always provide: the metadata
 # conformance and rename-fence batteries against real mysql:8 / postgres:16
 # service containers (BANYAN_TEST_MYSQL_DSN / BANYAN_TEST_POSTGRES_DSN; the
-# openers skip silently when unset). The web console builds and tests with vite/vitest and the
-# enterprise module is a separate Go module — both get their own job.
+# openers skip silently when unset). The web console builds and tests with vite/vitest, the
+# enterprise module is a separate Go module, and the HTTP contract is checked by
+# regenerating it from the protobuf IDL and refusing any diff (api/README.md) —
+# each gets its own job.
 name: ci
 
 on:
@@ -100,3 +102,35 @@ jobs:
       - name: test
         run: npm test
         working-directory: web
+
+  api:
+    name: api contract (buf lint + breaking + regenerate)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # buf breaking reads the merge target out of the git history.
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: lint
+        run: go run github.com/bufbuild/buf/cmd/buf@v1.76.0 lint
+        working-directory: api
+      - name: breaking
+        # The baseline is the merge target. Until origin/main carries the
+        # module there is nothing to compare against; the check starts with
+        # the first commit that lands it.
+        run: |
+          if git cat-file -e origin/main:api/buf.yaml 2>/dev/null; then
+            go run github.com/bufbuild/buf/cmd/buf@v1.76.0 breaking --against '../.git#ref=origin/main,subdir=api'
+          else
+            echo "origin/main carries no api module yet"
+          fi
+        working-directory: api
+      - name: regenerate
+        run: go generate ./api
+      - name: diff
+        # A drift means a generated file was edited by hand or not regenerated.
+        run: test -z "$(git status --porcelain -- api)"

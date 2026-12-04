@@ -1,0 +1,281 @@
+syntax = "proto3";
+
+// Accounts, tokens, SSH keys and avatars on the gateway tier
+// (docs/gateway/authorization.md).
+package banyan.v1;
+
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "banyan/v1/meta.proto";
+import "protoc-gen-openapiv3/options/annotations.proto";
+
+option go_package = "github.com/banyan-vcs/banyan/api/gen/banyan/v1;banyanv1";
+
+// TokenScope ranks a credential: read < write < admin. A scope is a ceiling
+// on top of whatever the user may do, never a bypass.
+enum TokenScope {
+  TOKEN_SCOPE_READ = 0;
+  TOKEN_SCOPE_WRITE = 1;
+  TOKEN_SCOPE_ADMIN = 2;
+}
+
+// LoginRequest carries a user name and password. The web tier's /api/login
+// forwards here; the password table never leaves the server.
+message LoginRequest {
+  string user = 1 [(google.api.field_behavior) = REQUIRED];
+  string password = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message LoginResponse {
+  string user = 1 [(google.api.field_behavior) = REQUIRED];
+  // True when an administrator reset the password and the account still
+  // owes a self-chosen one.
+  bool must_change = 2 [json_name = "mustChange", (google.api.field_behavior) = REQUIRED];
+}
+
+// WhoamiResponse is the caller's identity on the gateway tier.
+message WhoamiResponse {
+  string user = 1 [(google.api.field_behavior) = REQUIRED];
+  bool must_change = 2 [json_name = "mustChange", (google.api.field_behavior) = REQUIRED];
+}
+
+message WhoamiRequest {}
+
+// MintCliSessionRequest: `label` is optional, and so is the body itself.
+// The rpc carries x-banyan-optional-body for that; the generator marks every
+// other request body required, which matches the server's decodeBody.
+message MintCliSessionRequest {
+  // Device name recorded with the token, so it can be revoked per machine.
+  string label = 1;
+}
+
+message CliSessionResponse {
+  // Session token; the plaintext appears in this response only.
+  string token = 1 [(google.api.field_behavior) = REQUIRED];
+  string user = 2 [(google.api.field_behavior) = REQUIRED];
+  // Unix seconds; 0 means the session never expires.
+  int64 expires = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+message CreateTokenRequest {
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+  // Omitted means write. A scope of admin needs an admin caller, and the
+  // requested scope may never exceed what the caller holds.
+  TokenScope scope = 2;
+  // Lifetime in days; 0 means the token never expires.
+  int32 expires_days = 3 [json_name = "expires_days"];
+}
+
+message CreateTokenResponse {
+  // Personal access token; the plaintext appears in this response only.
+  string token = 1 [(google.api.field_behavior) = REQUIRED];
+  string hash = 2 [(google.api.field_behavior) = REQUIRED];
+  TokenScope scope = 3 [(google.api.field_behavior) = REQUIRED];
+  // Unix seconds; 0 means the token never expires.
+  int64 expires = 4 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListTokensRequest {
+  // Pass all=1 to list every user's tokens. Needs admin.
+  string all = 1;
+}
+
+// TokenInfo describes one stored token. `hash` is the SHA-256 of the
+// plaintext and is the handle used to revoke it.
+message TokenInfo {
+  string hash = 1 [(google.api.field_behavior) = REQUIRED];
+  string user = 2 [(google.api.field_behavior) = REQUIRED];
+  string name = 3 [(google.api.field_behavior) = REQUIRED];
+  TokenScope scope = 4 [(google.api.field_behavior) = REQUIRED];
+  // Unix seconds; 0 means the token never expires.
+  int64 expires = 5 [(google.api.field_behavior) = REQUIRED];
+  bool revoked = 6 [(google.api.field_behavior) = REQUIRED];
+  // Unix seconds.
+  int64 created = 7 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListTokensResponse {
+  repeated TokenInfo tokens = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message RevokeTokenRequest {
+  string hash = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message RevokeTokenResponse {
+  bool revoked = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// SshKey is one stored public key of a user. The key material itself is
+// never echoed back.
+message SshKey {
+  // SHA256 fingerprint; the handle used to delete the key.
+  string fingerprint = 1 [(google.api.field_behavior) = REQUIRED];
+  string user = 2 [(google.api.field_behavior) = REQUIRED];
+  // Key algorithm name, such as ssh-ed25519.
+  string type = 3 [(google.api.field_behavior) = REQUIRED];
+  string comment = 4 [(google.api.field_behavior) = REQUIRED];
+  // Unix seconds.
+  int64 added_at = 5 [json_name = "addedAt", (google.api.field_behavior) = REQUIRED];
+}
+
+message ListSshKeysRequest {}
+
+message ListSshKeysResponse {
+  repeated SshKey keys = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message AddSshKeyRequest {
+  // Exactly one authorized_keys line: "algo base64 comment".
+  string key = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message AddSshKeyResponse {
+  string fingerprint = 1 [(google.api.field_behavior) = REQUIRED];
+  string type = 2 [(google.api.field_behavior) = REQUIRED];
+  string comment = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+message DeleteSshKeyRequest {
+  // The fingerprint rides a query parameter because it is base64 and may
+  // contain "/".
+  string fingerprint = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message DeleteSshKeyResponse {
+  bool deleted = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// ChangePasswordRequest is password self-service. The current credential is
+// re-verified, never assumed from the session. Accounts that live in the
+// deployment's config file are not managed here.
+message ChangePasswordRequest {
+  string current = 1 [(google.api.field_behavior) = REQUIRED];
+  // At least 8 characters.
+  string next = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// ResetPasswordRequest is an administrator's reset of a server-managed
+// account: a fresh random password, answered once, that the user must
+// replace at the next login.
+message ResetPasswordRequest {
+  string user = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ResetPasswordResponse {
+  string user = 1 [(google.api.field_behavior) = REQUIRED];
+  // The new password; shown in this response only.
+  string password = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// SetMyAvatarRequest sets the caller's avatar. Empty clears it back to the
+// name-initial default.
+message SetMyAvatarRequest {
+  // A data:image/ or https:// URL, at most 4000 characters.
+  string avatar_url = 1 [json_name = "avatarUrl"];
+}
+
+message AvatarResponse {
+  string user = 1 [(google.api.field_behavior) = REQUIRED];
+  string avatar_url = 2 [json_name = "avatarUrl", (google.api.field_behavior) = REQUIRED];
+}
+
+message GetUserAvatarRequest {
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// AuthService: credentials and profile.
+service AuthService {
+  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {name: "Auth", description: "Accounts, tokens, SSH keys and avatars."};
+  // Verify a user name and password. Anonymous: the check is the point. A
+  // server with authorization disabled answers 501 AUTH_DISABLED.
+  rpc Login(LoginRequest) returns (LoginResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/auth/login"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      security: {}
+      responses: {
+        key: "401"
+        value: {
+          description: "INVALID_CREDENTIALS: wrong user or password."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+      responses: { key: "501", value: { description: "AUTH_DISABLED: authorization is off on this server." } }
+    };
+  }
+  // The caller's identity and must-change bit.
+  rpc Whoami(WhoamiRequest) returns (WhoamiResponse) {
+    option (google.api.http) = {get: "/api/v1/auth/whoami"};
+  }
+  // Mint a 12-hour, write-scoped session token for the caller. The web
+  // tier's /cli-auth approval calls this with the logged-in user's
+  // credentials; a read-scoped credential is refused.
+  rpc MintCliSession(MintCliSessionRequest) returns (CliSessionResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/auth/cli-session"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      extensions: { key: "x-banyan-optional-body", value: { string_value: "true" } }
+    };
+  }
+  // Mint a personal access token. The plaintext is answered exactly once.
+  rpc CreateToken(CreateTokenRequest) returns (CreateTokenResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/auth/tokens"
+      body: "*"
+    };
+  }
+  // List the caller's tokens, or every user's with all=1 (admin).
+  rpc ListTokens(ListTokensRequest) returns (ListTokensResponse) {
+    option (google.api.http) = {get: "/api/v1/auth/tokens"};
+  }
+  // Revoke a token by hash. Own tokens, or any with admin.
+  rpc RevokeToken(RevokeTokenRequest) returns (RevokeTokenResponse) {
+    option (google.api.http) = {delete: "/api/v1/auth/tokens/{hash}"};
+  }
+  // List the caller's SSH public keys, newest first.
+  rpc ListSshKeys(ListSshKeysRequest) returns (ListSshKeysResponse) {
+    option (google.api.http) = {get: "/api/v1/auth/ssh-keys"};
+  }
+  // Add one SSH public key for the caller.
+  rpc AddSshKey(AddSshKeyRequest) returns (AddSshKeyResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/auth/ssh-keys"
+      body: "*"
+    };
+  }
+  // Remove one of the caller's SSH keys by fingerprint.
+  rpc DeleteSshKey(DeleteSshKeyRequest) returns (DeleteSshKeyResponse) {
+    option (google.api.http) = {delete: "/api/v1/auth/ssh-keys"};
+  }
+  // Change the caller's own password.
+  rpc ChangePassword(ChangePasswordRequest) returns (OkResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/auth/password"
+      body: "*"
+    };
+  }
+  // Reset a server-managed account's password (admin). The new password is
+  // shown once and the account must choose its own at the next login.
+  rpc ResetPassword(ResetPasswordRequest) returns (ResetPasswordResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/auth/reset-password"
+      body: "*"
+    };
+  }
+  // Set the caller's avatar.
+  rpc SetMyAvatar(SetMyAvatarRequest) returns (AvatarResponse) {
+    option (google.api.http) = {
+      put: "/api/v1/me/avatar"
+      body: "*"
+    };
+  }
+  // One user's avatar URL, by name.
+  rpc GetUserAvatar(GetUserAvatarRequest) returns (AvatarResponse) {
+    option (google.api.http) = {get: "/api/v1/users/{name}/avatar"};
+  }
+}

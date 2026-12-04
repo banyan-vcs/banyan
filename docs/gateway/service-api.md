@@ -92,10 +92,17 @@ type AdminService interface {
 CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停无关——生产形态
 可只开 gitaly 前端，CLI 仍指向任一开启 httpd 的节点。
 
+2026-12-04 起契约的真源是 protobuf IDL（`api/proto/banyan/v1`，流程与写法见
+`api/README.md`）：每个操作的路径、请求/响应 schema、鉴权与具名错误码先写进 IDL，
+`go generate ./api` 由此生成 OpenAPI 3.1 文档（`api/gen/openapi.json`），网关
+匿名下发于 `GET /api/v1/openapi.json`。下表是人工索引，
+逐字段口径以生成文档为准。
+
 ### 3.1 端点总表（命令 → 端点 → service 方法）
 
 | 命令（docs/client/cli.md） | 端点 | service 方法 | 状态 |
 |---|---|---|---|
+| API 契约 | `GET /api/v1/openapi.json` | — | **已落地**（2026-12-04：由 IDL 生成的 OpenAPI 3.1，匿名可读、`ETag`=内容摘要、`Cache-Control: no-cache`；api/README.md，T132） |
 | clone / fetch / pull | `POST /api/v1/fetch-trees` | Tree.Fetch | **已落地**；`"format":"binz"` = v2 帧（记录级 zlib + `d` 差量记录，docs/client/cli.md §4.4） |
 | fetch-objects / cat / restore 回填 | `POST /api/v1/objects`（批量定位）/ `GET /api/v1/objects?repo&oid` | Object.BatchMeta / Get | 批量**已有**，GET **已落地** |
 | 大 blob 批量下行（pending 回填） | `POST /api/v1/objects/batch {repo, oids[]}` | Object.Get ×N | **已落地**（2026-11-15；响应=objects 帧 zlib 流，缺失 oid 静默略过——客户端逐 oid 兜底；docs/operations/performance.md §9 D） |
@@ -136,7 +143,10 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 
 ### 3.2 统一约定
 
-- 鉴权：`Authorization: Bearer <token>`（M5 落地，服务层统一校验）；
+- 鉴权：`Authorization: Basic <user>:<token>`——口令位置放 PAT（`banyan_…`）或 12 小时
+  CLI 会话；用户名可为空，只送 token 亦可（docs/gateway/authorization.md §8、§8a）。
+  `/api/v1/proto`、`/api/v1/auth/login` 与契约两端点匿名；其余未认证答 401
+  text/plain 并带 `WWW-Authenticate: Basic`（契约里 `security: [{}]` 即匿名）；
 - 缓存：读响应 `ETag: <视图 head OID>`，不可变可缓存；
 - 错误信封（前端翻译 HTTP 状态，CLI 翻译退出码）：
 
