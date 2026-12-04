@@ -49,7 +49,8 @@ than picking a winner.
 | Integers | 64-bit integers typed `string` | `integer` |
 | Enums | `TOKEN_SCOPE_READ` | `read` |
 | Security | nothing on most operations | every operation carries its requirement |
-| Errors | the codes the IDL names | plus `401` on authenticated operations and `default` on all |
+| Errors | the codes the IDL names | plus `401` on authenticated operations, `403` on gateway writes and `default` on all |
+| Success | the generator's `200` | replaced when the IDL declares `201`, `202` or a redirect |
 | Raw bodies | `google.api.HttpBody` as `content: {"*/*": {}}` | the media type named by `x-banyan-body` |
 | Tier | `x-banyan-tier` on the document | on each path item |
 | Text | comment lines as written | summaries on one line, descriptions as paragraphs |
@@ -75,6 +76,12 @@ Details the table cannot hold:
   The web tier answers the `WebErrorResponse` envelope. `default` answers
   `ErrorResponse` on the gateway tier. A code the operation declared itself
   keeps its own wording. Both envelopes are messages in the IDL.
+- `403` is documented on every authenticated gateway write: each one passes
+  a rank gate before it reaches its handler. A read may be refused too, by a
+  subtree access rule; `default` covers that.
+- An operation that declares `201`, `202` or a redirect loses the `200` the
+  generator emits by default. An `HttpBody` response without a `200` needs
+  no `x-banyan-body`: a redirect has no body to type.
 - An `x-banyan-body` of `application/json` yields a free-form schema,
   `text/*` a string, anything else a binary string.
 - `x-banyan-optional-body` on an operation marks its request body optional.
@@ -98,7 +105,9 @@ without a document-level security requirement.
 
 - `package banyan.v1`. One rpc is one operation; its `google.api.http`
   annotation gives the method, the path and the body. A path parameter that
-  spans segments is `{path=**}`.
+  spans segments is `{path=**}`. The generator drops the `=**` and writes
+  `{path}`, and OpenAPI has no syntax to say it back: state it in the
+  field's comment, which becomes the parameter's description.
 - Request messages are named after the rpc and response messages describe
   what the handler writes. The server keeps its hand-written structs: pb
   types with protojson would change the wire. So the contract describes the
@@ -124,11 +133,36 @@ without a document-level security requirement.
   `google.api.HttpBody` and names the media type:
   `extensions: { key: "x-banyan-body", value: { string_value: "text/plain" } }`.
 - A named failure is a `responses` entry on the operation with its
-  description; the generic `401` and `default` need no entry.
+  description; the generic `401`, `403` and `default` need no entry. The
+  same entries declare a `201`, a `202` or a `302` when the handler answers
+  one: the default `200` then steps aside.
 - The rpc's leading comment is the operation's summary (first paragraph) and
   description (the rest). Write it for the author of a client. A response
   message's comment becomes the `200` description; a message without one
   reads "A successful response."
+
+## Layout
+
+| File | Holds |
+|---|---|
+| `common.proto` | the messages more than one service answers: the error envelope, `OkResponse`, `Identity`, `LoginRequest` |
+| `meta.proto` | the document root and the capability broadcast |
+| `auth.proto` | login check, identity, tokens, SSH keys, password, avatars |
+| `repo.proto` | the registry, hierarchy, description, group label, members |
+| `ref.proto` | the ref listing and the compare-and-swap |
+| `content.proto` | objects, tree, raw files, changeset commit, subtree sync |
+| `history.proto` | log, diff, blame |
+| `merge_request.proto` | merge requests and branch rules |
+| `group.proto` | groups and their members |
+| `import.proto` | the gateway's synchronous import |
+| `admin.proto` | placement, hooks, subtree access rules, repack, inventories, backup |
+| `web.proto` | the web tier: session, import jobs, the CLI login's browser side |
+
+Two tiers share the one document. Gateway paths are served by `banyan serve`
+under `/api/v1`; web paths by `banyan web`, relative to its base path. Each
+path item says which with `x-banyan-tier`. The console's static files, the
+`/internal/*` plane, git smart HTTP and the gitaly gRPC frontend are not in
+the contract.
 
 ## Lint
 

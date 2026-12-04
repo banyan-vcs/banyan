@@ -226,6 +226,12 @@ func TestMergeLowersOntoTheWire(t *testing.T) {
 	if got := lookup(tokens, "responses", "401", "content"); got != nil {
 		t.Errorf("gateway 401 must carry no content (text/plain body), got %v", got)
 	}
+	if got := lookup(tokens, "responses", "403", "content", "application/json", "schema", "$ref"); got != refBase+"ErrorResponse" {
+		t.Errorf("a gateway write documents its 403, got %v", got)
+	}
+	if got := lookup(doc, "paths", "/api/v1/proto", "get", "responses", "403"); got != nil {
+		t.Errorf("a read gained a 403: %v", got)
+	}
 	if got := lookup(tokens, "requestBody", "content", "application/json", "schema", "$ref"); got != refBase+"CreateTokenRequest" {
 		t.Errorf("request body ref = %v, want the lifted CreateTokenRequest", got)
 	}
@@ -440,13 +446,13 @@ func TestResolveSecurity(t *testing.T) {
 }
 
 func TestAddUniversalErrors(t *testing.T) {
-	new := func(tier string, security []any, responses map[string]any) operation {
-		return operation{method: "get", path: "/p", tier: tier, op: map[string]any{"security": security, "responses": responses}}
+	new := func(tier, method string, security []any, responses map[string]any) operation {
+		return operation{method: method, path: "/p", tier: tier, op: map[string]any{"security": security, "responses": responses}}
 	}
 	authenticated := []any{map[string]any{"basic": []any{}}}
 
 	t.Run("gateway 401 is text", func(t *testing.T) {
-		o := new(tierGateway, authenticated, map[string]any{"200": map[string]any{}})
+		o := new(tierGateway, "post", authenticated, map[string]any{"200": map[string]any{}})
 		if err := addUniversalErrors(o); err != nil {
 			t.Fatal(err)
 		}
@@ -457,9 +463,12 @@ func TestAddUniversalErrors(t *testing.T) {
 		if got := lookup(resp, "default", "content", "application/json", "schema", "$ref"); got != refBase+"ErrorResponse" {
 			t.Errorf("default = %v, want ErrorResponse", got)
 		}
+		if got := lookup(resp, "403", "content", "application/json", "schema", "$ref"); got != refBase+"ErrorResponse" {
+			t.Errorf("a gateway write documents its 403, got %v", got)
+		}
 	})
 	t.Run("web 401 is the web envelope", func(t *testing.T) {
-		o := new(tierWeb, authenticated, map[string]any{"200": map[string]any{}})
+		o := new(tierWeb, "post", authenticated, map[string]any{"200": map[string]any{}})
 		if err := addUniversalErrors(o); err != nil {
 			t.Fatal(err)
 		}
@@ -470,9 +479,21 @@ func TestAddUniversalErrors(t *testing.T) {
 		if got := lookup(resp, "default", "content", "application/json", "schema", "$ref"); got != refBase+"WebErrorResponse" {
 			t.Errorf("web default = %v, want WebErrorResponse", got)
 		}
+		if _, ok := resp["403"]; ok {
+			t.Error("the web tier has no blanket 403")
+		}
+	})
+	t.Run("a read gets no 403", func(t *testing.T) {
+		o := new(tierGateway, "get", authenticated, map[string]any{"200": map[string]any{}})
+		if err := addUniversalErrors(o); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := o.op["responses"].(map[string]any)["403"]; ok {
+			t.Error("a read gained a 403")
+		}
 	})
 	t.Run("anonymous gets no 401", func(t *testing.T) {
-		o := new(tierGateway, []any{map[string]any{}}, map[string]any{"200": map[string]any{}})
+		o := new(tierGateway, "post", []any{map[string]any{}}, map[string]any{"200": map[string]any{}})
 		if err := addUniversalErrors(o); err != nil {
 			t.Fatal(err)
 		}
@@ -480,14 +501,18 @@ func TestAddUniversalErrors(t *testing.T) {
 		if _, ok := resp["401"]; ok {
 			t.Error("anonymous operation gained a 401")
 		}
+		if _, ok := resp["403"]; ok {
+			t.Error("anonymous operation gained a 403: no credential means no rank gate")
+		}
 		if _, ok := resp["default"]; !ok {
 			t.Error("anonymous operation lost the default error envelope")
 		}
 	})
 	t.Run("declared codes are kept", func(t *testing.T) {
-		o := new(tierGateway, authenticated, map[string]any{
+		o := new(tierGateway, "post", authenticated, map[string]any{
 			"200":     map[string]any{},
 			"401":     map[string]any{"description": "INVALID_CREDENTIALS: wrong user or password."},
+			"403":     map[string]any{"description": "Own 403."},
 			"default": map[string]any{"description": "Own."},
 		})
 		if err := addUniversalErrors(o); err != nil {
@@ -497,16 +522,45 @@ func TestAddUniversalErrors(t *testing.T) {
 		if got := lookup(resp, "401", "description"); got != "INVALID_CREDENTIALS: wrong user or password." {
 			t.Errorf("401 = %v, want the operation's own wording", got)
 		}
+		if got := lookup(resp, "403", "description"); got != "Own 403." {
+			t.Errorf("403 = %v, want the operation's own wording", got)
+		}
 		if got := lookup(resp, "default", "description"); got != "Own." {
 			t.Errorf("default = %v, want the operation's own wording", got)
 		}
 	})
 	t.Run("no responses", func(t *testing.T) {
-		o := new(tierGateway, authenticated, nil)
+		o := new(tierGateway, "post", authenticated, nil)
 		if err := addUniversalErrors(o); err == nil {
 			t.Fatal("an operation without responses must fail")
 		}
 	})
+}
+
+func TestDeclaredSuccess(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		codes []string
+		keep  bool
+	}{
+		{"created", []string{"200", "201"}, false},
+		{"accepted", []string{"200", "202"}, false},
+		{"redirect", []string{"200", "302"}, false},
+		{"plain", []string{"200", "404"}, true},
+		{"own 409", []string{"200", "409"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			responses := map[string]any{}
+			for _, c := range tc.codes {
+				responses[c] = map[string]any{"description": c}
+			}
+			o := operation{method: "post", op: map[string]any{"responses": responses}}
+			declaredSuccess(o)
+			if _, has := responses["200"]; has != tc.keep {
+				t.Errorf("codes %v: 200 present = %v, want %v", tc.codes, has, tc.keep)
+			}
+		})
+	}
 }
 
 func TestLowerBody(t *testing.T) {

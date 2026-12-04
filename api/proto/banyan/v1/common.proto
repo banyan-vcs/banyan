@@ -1,0 +1,52 @@
+syntax = "proto3";
+
+// Messages more than one service answers. No HTTP binding lives here, so
+// the generator emits no document for this file: every file that binds an
+// operation repeats the schemas it references, and the normalizer checks
+// that the copies agree before it merges them (api/README.md).
+package banyan.v1;
+
+import "google/api/field_behavior.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "github.com/banyan-vcs/banyan/api/gen/banyan/v1;banyanv1";
+
+// ErrorBody is the `error` member of the envelope every JSON endpoint
+// answers on failure. `code` is the machine-readable key a client branches
+// on (CONFLICT_BASE_MOVED, CONFLICT_REF_CAS, CONFLICT_MERGE_REQUEST,
+// INVALID_ARG, NOT_FOUND, FORBIDDEN, ...).
+message ErrorBody {
+  // Machine-readable error code.
+  string code = 1 [(google.api.field_behavior) = REQUIRED];
+  // Human-readable explanation.
+  string message = 2 [(google.api.field_behavior) = REQUIRED];
+  // Structured detail whose shape depends on the code: {"head": "<oid>"} on
+  // CONFLICT_BASE_MOVED and CONFLICT_REF_CAS, {"commit", "paths"} on
+  // CONFLICT_SYNC_CONFLICT.
+  google.protobuf.Struct data = 3;
+}
+
+// ErrorResponse is the gateway tier's error envelope:
+// {"error": {"code", "message", "data"}}.
+message ErrorResponse {
+  ErrorBody error = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// OkResponse is what simple mutations answer.
+message OkResponse {
+  bool ok = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Identity names an author or a committer.
+message Identity {
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+  string email = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// LoginRequest carries a user name and a password. The gateway's login
+// endpoint and the web tier's both take it. The password table never leaves
+// the server.
+message LoginRequest {
+  string user = 1 [(google.api.field_behavior) = REQUIRED];
+  string password = 2 [(google.api.field_behavior) = REQUIRED];
+}

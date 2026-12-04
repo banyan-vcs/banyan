@@ -194,6 +194,7 @@ func merge(srcs []source) (map[string]any, error) {
 		if err := resolveSecurity(o, schemes); err != nil {
 			return nil, fmt.Errorf("%s %s: %w", strings.ToUpper(o.method), o.path, err)
 		}
+		declaredSuccess(o)
 		for _, step := range []func(operation) error{lowerBody, lowerOptionalBody, addUniversalErrors} {
 			if err := step(o); err != nil {
 				return nil, fmt.Errorf("%s %s: %w", strings.ToUpper(o.method), o.path, err)
@@ -463,6 +464,15 @@ func addUniversalErrors(o operation) error {
 			}
 		}
 	}
+	// Every gateway write passes a rank gate before it reaches its handler.
+	if o.tier == tierGateway && o.method != "get" && !anonymous(o.op) {
+		if _, ok := resp["403"]; !ok {
+			resp["403"] = map[string]any{
+				"description": "FORBIDDEN: the credential lacks the rank this write needs, or a branch rule fences the target.",
+				"content":     jsonContent(refBase + envelope),
+			}
+		}
+	}
 	if _, ok := resp["default"]; !ok {
 		resp["default"] = map[string]any{
 			"description": "Unexpected error.",
@@ -474,6 +484,19 @@ func addUniversalErrors(o operation) error {
 
 func jsonContent(ref string) map[string]any {
 	return map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": ref}}}
+}
+
+// declaredSuccess replaces the generator's default 200 with the success the
+// IDL declares: an operation that answers 201 or 202, or redirects, never
+// answers 200.
+func declaredSuccess(o operation) {
+	resp := objOf(o.op["responses"])
+	for _, code := range []string{"201", "202", "301", "302", "303", "307", "308"} {
+		if _, ok := resp[code]; ok {
+			delete(resp, "200")
+			return
+		}
+	}
 }
 
 // lowerBody turns a google.api.HttpBody response, which the generator emits

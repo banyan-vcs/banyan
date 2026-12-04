@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+// Branches, tags and custom refs: what git advertises, and the
+// compare-and-swap that moves them (docs/gateway/service-api.md §3.3).
+package banyan.v1;
+
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "banyan/v1/common.proto";
+import "protoc-gen-openapiv3/options/annotations.proto";
+
+option go_package = "github.com/banyan-vcs/banyan/api/gen/banyan/v1;banyanv1";
+
+// Ref is one ref of a repository, as git's advertisement shows it.
+message Ref {
+  // Full name: HEAD, refs/heads/<branch>, refs/tags/<tag> or
+  // refs/<ns>/<name>.
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+  // The object the ref points at. A branch advertises its woven root view,
+  // not the head its timeline stores.
+  string head = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListRefsRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // A subtree path such as /a/b: lists that subtree view's heads only.
+  // Empty is the root repository.
+  string sub = 2;
+}
+
+message ListRefsResponse {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  repeated Ref refs = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// UpdateRefRequest moves one ref of the root repository. Subtree views are
+// derived and have no ref to write.
+message UpdateRefRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // refs/heads/<branch>, refs/tags/<tag> or refs/<ns>/<name>. A branch name
+  // is a single segment: refs/heads/release/v2 is refused here. The
+  // refs/banyan/ namespace is reserved for the subtree projection.
+  string name = 2 [(google.api.field_behavior) = REQUIRED];
+  // The head the client read in ListRefs: a branch's woven root view, an
+  // auxiliary ref's stored head. Zero means the ref must not exist yet.
+  // Zero is the empty string or the all-zero OID of the repository's hash.
+  string old = 3 [(google.api.field_behavior) = REQUIRED];
+  // The new head. The object must already exist in the repository. Zero
+  // deletes the ref.
+  string new = 4 [(google.api.field_behavior) = REQUIRED];
+}
+
+// RefService: refs.
+service RefService {
+  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
+    name: "Refs"
+    description: "Branches, tags and custom refs, and the compare-and-swap that moves them."
+  };
+  // List a repository's refs, the same heads git's advertisement shows. A
+  // repository with no commits answers an empty list.
+  rpc ListRefs(ListRefsRequest) returns (ListRefsResponse) {
+    option (google.api.http) = {get: "/api/v1/refs"};
+  }
+  // Create, move or delete one ref by compare-and-swap. old must equal the
+  // head ListRefs last answered; a moved ref is a conflict, never a silent
+  // overwrite. Creating a branch needs no commit of its own: point it at a
+  // commit the repository already holds.
+  rpc UpdateRef(UpdateRefRequest) returns (OkResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/refs"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "409"
+        value: {
+          description: "CONFLICT_REF_CAS: the ref is not at old. data.head carries its current head, empty when the ref does not exist."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+    };
+  }
+}

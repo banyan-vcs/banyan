@@ -1,0 +1,406 @@
+syntax = "proto3";
+
+// Merge requests and branch rules (docs/design/merge-requests.md): opening,
+// discussing, reviewing and merging, and the protection levels that gate
+// both a merge and a direct push.
+package banyan.v1;
+
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "banyan/v1/common.proto";
+import "protoc-gen-openapiv3/options/annotations.proto";
+
+option go_package = "github.com/banyan-vcs/banyan/api/gen/banyan/v1;banyanv1";
+
+// MergeRequestState is where a merge request stands.
+enum MergeRequestState {
+  MERGE_REQUEST_STATE_OPEN = 0;
+  MERGE_REQUEST_STATE_MERGED = 1;
+  MERGE_REQUEST_STATE_CLOSED = 2;
+}
+
+// MergeRequestInfo is one merge request. The iid is allocated per
+// repository, counts up and is never reused, so merged and closed requests
+// keep their address forever.
+message MergeRequestInfo {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  int64 iid = 2 [(google.api.field_behavior) = REQUIRED];
+  string title = 3 [(google.api.field_behavior) = REQUIRED];
+  string description = 4;
+  // The source branch's name.
+  string source = 5 [(google.api.field_behavior) = REQUIRED];
+  // The target branch's name.
+  string target = 6 [(google.api.field_behavior) = REQUIRED];
+  MergeRequestState state = 7 [(google.api.field_behavior) = REQUIRED];
+  // Who opened it.
+  string author = 8 [(google.api.field_behavior) = REQUIRED];
+  // The source tip at opening time.
+  string source_head = 9 [json_name = "source_head", (google.api.field_behavior) = REQUIRED];
+  // Set once merged.
+  string merge_commit = 10 [json_name = "merge_commit", (google.api.field_behavior) = REQUIRED];
+  // Set once merged.
+  string merged_by = 11 [json_name = "merged_by", (google.api.field_behavior) = REQUIRED];
+  // Unix seconds.
+  int64 created_at = 12 [json_name = "created_at", (google.api.field_behavior) = REQUIRED];
+  // Unix seconds.
+  int64 updated_at = 13 [json_name = "updated_at", (google.api.field_behavior) = REQUIRED];
+}
+
+// MergeRequestView is the detail: the record plus what the UI decides on,
+// computed live.
+message MergeRequestView {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  int64 iid = 2 [(google.api.field_behavior) = REQUIRED];
+  string title = 3 [(google.api.field_behavior) = REQUIRED];
+  string description = 4;
+  string source = 5 [(google.api.field_behavior) = REQUIRED];
+  string target = 6 [(google.api.field_behavior) = REQUIRED];
+  MergeRequestState state = 7 [(google.api.field_behavior) = REQUIRED];
+  string author = 8 [(google.api.field_behavior) = REQUIRED];
+  string source_head = 9 [json_name = "source_head", (google.api.field_behavior) = REQUIRED];
+  string merge_commit = 10 [json_name = "merge_commit", (google.api.field_behavior) = REQUIRED];
+  string merged_by = 11 [json_name = "merged_by", (google.api.field_behavior) = REQUIRED];
+  int64 created_at = 12 [json_name = "created_at", (google.api.field_behavior) = REQUIRED];
+  int64 updated_at = 13 [json_name = "updated_at", (google.api.field_behavior) = REQUIRED];
+  // The source branch's current tip.
+  string source_tip = 14 [json_name = "source_tip", (google.api.field_behavior) = REQUIRED];
+  // Whether the merge would go through: the approval count is met, no
+  // reviewer is blocking and the trees merge.
+  bool mergeable = 15 [(google.api.field_behavior) = REQUIRED];
+  // The paths that conflict, when the trees do not merge.
+  repeated string conflicts = 16;
+  string merge_base = 17 [json_name = "merge_base", (google.api.field_behavior) = REQUIRED];
+  // The users whose approval stands.
+  repeated string approvals = 18 [(google.api.field_behavior) = REQUIRED];
+  int32 required_approvals = 19 [json_name = "required_approvals", (google.api.field_behavior) = REQUIRED];
+  // The target branch's rule level: empty, protected or merge-request-only.
+  string rule_level = 20 [json_name = "rule_level"];
+  // The reviewers whose latest verdict is request-changes. They block the
+  // merge until they approve.
+  repeated string blocking = 21;
+}
+
+// MergeRequestComment is one discussion entry: a remark, a reply, or a
+// review. Replies carry the thread head's id in parent_id and inherit its
+// anchor.
+message MergeRequestComment {
+  // Allocated per merge request, counting up.
+  int64 id = 1 [(google.api.field_behavior) = REQUIRED];
+  string repo = 2 [(google.api.field_behavior) = REQUIRED];
+  int64 iid = 3 [(google.api.field_behavior) = REQUIRED];
+  // The thread head's id; absent on a head.
+  int64 parent_id = 4 [json_name = "parent_id"];
+  string author = 5 [(google.api.field_behavior) = REQUIRED];
+  string body = 6 [(google.api.field_behavior) = REQUIRED];
+  // comment or review.
+  string kind = 7 [(google.api.field_behavior) = REQUIRED];
+  // Reviews only: approve, request-changes or comment.
+  string verdict = 8;
+  // The anchor: the commented file, a line on one side, and the source tip
+  // at comment time. The server stamps the anchor; a client sends path,
+  // side and line.
+  string path = 9;
+  int32 line = 10;
+  // old or new.
+  string side = 11;
+  string anchor_oid = 12 [json_name = "anchor_oid"];
+  // Thread heads only.
+  bool resolved = 13 [(google.api.field_behavior) = REQUIRED];
+  string resolved_by = 14 [json_name = "resolved_by"];
+  // Unix seconds.
+  int64 created_at = 15 [json_name = "created_at", (google.api.field_behavior) = REQUIRED];
+}
+
+// MergeRequestApproval is one recorded approval and when it was given.
+message MergeRequestApproval {
+  string user = 1 [(google.api.field_behavior) = REQUIRED];
+  // Unix seconds.
+  int64 at = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListMergeRequestsRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // open, merged or closed; empty lists all.
+  string state = 2;
+}
+
+message ListMergeRequestsResponse {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  repeated MergeRequestInfo merge_requests = 2 [json_name = "merge_requests", (google.api.field_behavior) = REQUIRED];
+}
+
+message OpenMergeRequestRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  string source = 2 [(google.api.field_behavior) = REQUIRED];
+  string target = 3 [(google.api.field_behavior) = REQUIRED];
+  string title = 4 [(google.api.field_behavior) = REQUIRED];
+  string description = 5;
+}
+
+message GetMergeRequestRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  int64 iid = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ApproveMergeRequestRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  int64 iid = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message UnapproveMergeRequestRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  int64 iid = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message MergeMergeRequestRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  int64 iid = 2 [(google.api.field_behavior) = REQUIRED];
+  // The merge commit's message; empty uses the server's default.
+  string message = 3;
+}
+
+message CloseMergeRequestRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  int64 iid = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ReopenMergeRequestRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  int64 iid = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetMergeRequestDiscussionRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  int64 iid = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message MergeRequestDiscussionResponse {
+  repeated MergeRequestComment comments = 1 [(google.api.field_behavior) = REQUIRED];
+  // The approvals with their timestamps, in order.
+  repeated MergeRequestApproval approval_events = 2 [json_name = "approval_events", (google.api.field_behavior) = REQUIRED];
+}
+
+message AddMergeRequestCommentRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  int64 iid = 2 [(google.api.field_behavior) = REQUIRED];
+  string body = 3 [(google.api.field_behavior) = REQUIRED];
+  // Anchor the comment to a file. With a path, send side and line too.
+  string path = 4;
+  // old or new.
+  string side = 5;
+  int32 line = 6;
+  // Reply to a thread head.
+  int64 parent_id = 7 [json_name = "parent_id"];
+}
+
+message ResolveMergeRequestCommentRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  int64 iid = 2 [(google.api.field_behavior) = REQUIRED];
+  int64 id = 3 [(google.api.field_behavior) = REQUIRED];
+  // False reopens the thread.
+  bool resolved = 4 [(google.api.field_behavior) = REQUIRED];
+}
+
+message SubmitMergeRequestReviewRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  int64 iid = 2 [(google.api.field_behavior) = REQUIRED];
+  // approve, request-changes or comment. The author of a merge request
+  // may comment but not approve or request changes.
+  string verdict = 3 [(google.api.field_behavior) = REQUIRED];
+  string body = 4;
+}
+
+message ListAllMergeRequestsRequest {
+  // open, merged or closed; empty lists all.
+  string state = 1;
+}
+
+message ListAllMergeRequestsResponse {
+  repeated MergeRequestInfo merge_requests = 1 [json_name = "merge_requests", (google.api.field_behavior) = REQUIRED];
+}
+
+// BranchRuleLevel is a branch's protection level.
+enum BranchRuleLevel {
+  // Only owners push directly.
+  BRANCH_RULE_LEVEL_PROTECTED = 0;
+  // Nobody pushes directly; changes arrive through a merge request with the
+  // required approvals.
+  BRANCH_RULE_LEVEL_MERGE_REQUEST_ONLY = 1;
+}
+
+// BranchRule is one branch's protection entry. Approvals is the count a
+// merge into the branch needs: 0 to 9, and 1 when the level is
+// merge-request-only.
+message BranchRule {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  string branch = 2 [(google.api.field_behavior) = REQUIRED];
+  BranchRuleLevel level = 3 [(google.api.field_behavior) = REQUIRED];
+  int32 approvals = 4 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListBranchRulesRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListBranchRulesResponse {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  repeated BranchRule rules = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message SetBranchRuleRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // Everything after branch-rules/ is the branch name, slashes included.
+  string branch = 2 [(google.api.field_behavior) = REQUIRED];
+  // protected or merge-request-only.
+  string level = 3 [(google.api.field_behavior) = REQUIRED];
+  // 0 to 9. For merge-request-only, 0 means 1.
+  int32 approvals = 4 [(google.api.field_behavior) = REQUIRED];
+}
+
+message DeleteBranchRuleRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  string branch = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// MergeRequestService: merge requests. Reads answer any authenticated
+// member; every mutation but the merge needs push rank, and the merge needs
+// whatever rank a direct push to the target would.
+service MergeRequestService {
+  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
+    name: "Merge requests"
+    description: "Open, discuss, review and merge."
+  };
+  // List a repository's merge requests.
+  rpc ListMergeRequests(ListMergeRequestsRequest) returns (ListMergeRequestsResponse) {
+    option (google.api.http) = {get: "/api/v1/repos/{repo}/merge-requests"};
+  }
+  // Open a merge request from one branch into another.
+  rpc OpenMergeRequest(OpenMergeRequestRequest) returns (MergeRequestInfo) {
+    option (google.api.http) = {
+      post: "/api/v1/repos/{repo}/merge-requests"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "201"
+        value: {
+          description: "Opened."
+          messages: ["banyan.v1.MergeRequestInfo"]
+        }
+      }
+    };
+  }
+  // One merge request with its live state: mergeability, conflicts,
+  // approvals and who is blocking.
+  rpc GetMergeRequest(GetMergeRequestRequest) returns (MergeRequestView) {
+    option (google.api.http) = {get: "/api/v1/repos/{repo}/merge-requests/{iid}"};
+  }
+  // Approve. The author of a merge request cannot approve it.
+  rpc ApproveMergeRequest(ApproveMergeRequestRequest) returns (OkResponse) {
+    option (google.api.http) = {post: "/api/v1/repos/{repo}/merge-requests/{iid}/approve"};
+  }
+  // Withdraw the caller's approval.
+  rpc UnapproveMergeRequest(UnapproveMergeRequestRequest) returns (OkResponse) {
+    option (google.api.http) = {delete: "/api/v1/repos/{repo}/merge-requests/{iid}/approve"};
+  }
+  // Merge into the target branch. Needs the required approvals and no
+  // blocking review. A target that moved under the merge is a conflict.
+  rpc MergeMergeRequest(MergeMergeRequestRequest) returns (MergeRequestInfo) {
+    option (google.api.http) = {
+      post: "/api/v1/repos/{repo}/merge-requests/{iid}/merge"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      // The handler reads the body when there is one.
+      extensions: { key: "x-banyan-optional-body", value: { string_value: "true" } }
+      responses: {
+        key: "409"
+        value: {
+          description: "CONFLICT_MERGE_REQUEST: below the approval count, a reviewer is blocking, the trees conflict or the target moved. data carries the reason."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+    };
+  }
+  // Close without merging.
+  rpc CloseMergeRequest(CloseMergeRequestRequest) returns (MergeRequestInfo) {
+    option (google.api.http) = {post: "/api/v1/repos/{repo}/merge-requests/{iid}/close"};
+  }
+  // Reopen a closed merge request.
+  rpc ReopenMergeRequest(ReopenMergeRequestRequest) returns (MergeRequestInfo) {
+    option (google.api.http) = {post: "/api/v1/repos/{repo}/merge-requests/{iid}/reopen"};
+  }
+  // The discussion: every comment and every recorded approval.
+  rpc GetMergeRequestDiscussion(GetMergeRequestDiscussionRequest) returns (MergeRequestDiscussionResponse) {
+    option (google.api.http) = {get: "/api/v1/repos/{repo}/merge-requests/{iid}/comments"};
+  }
+  // Add a comment, an anchored comment or a reply.
+  rpc AddMergeRequestComment(AddMergeRequestCommentRequest) returns (MergeRequestComment) {
+    option (google.api.http) = {
+      post: "/api/v1/repos/{repo}/merge-requests/{iid}/comments"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "201"
+        value: {
+          description: "Added."
+          messages: ["banyan.v1.MergeRequestComment"]
+        }
+      }
+    };
+  }
+  // Mark a thread resolved, or reopen it. Replies cannot be resolved.
+  rpc ResolveMergeRequestComment(ResolveMergeRequestCommentRequest) returns (OkResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/repos/{repo}/merge-requests/{iid}/comments/{id}/resolve"
+      body: "*"
+    };
+  }
+  // Submit a review: a verdict with an optional body. request-changes
+  // blocks the merge until the same reviewer approves.
+  rpc SubmitMergeRequestReview(SubmitMergeRequestReviewRequest) returns (MergeRequestComment) {
+    option (google.api.http) = {
+      post: "/api/v1/repos/{repo}/merge-requests/{iid}/review"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "201"
+        value: {
+          description: "Recorded."
+          messages: ["banyan.v1.MergeRequestComment"]
+        }
+      }
+    };
+  }
+  // Every merge request across the repositories the caller can see, by
+  // latest update. Ledger fields only; mergeability is on the detail.
+  rpc ListAllMergeRequests(ListAllMergeRequestsRequest) returns (ListAllMergeRequestsResponse) {
+    option (google.api.http) = {get: "/api/v1/merge-requests"};
+  }
+}
+
+// BranchRuleService: branch protection. Reads answer any authenticated
+// member; writes need admin rank on the repository.
+service BranchRuleService {
+  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
+    name: "Branch rules"
+    description: "Which branches are protected, and how a change may reach them."
+  };
+  // List the repository's branch rules.
+  rpc ListBranchRules(ListBranchRulesRequest) returns (ListBranchRulesResponse) {
+    option (google.api.http) = {get: "/api/v1/repos/{repo}/branch-rules"};
+  }
+  // Set one branch's rule. A branch name may contain slashes.
+  rpc SetBranchRule(SetBranchRuleRequest) returns (BranchRule) {
+    option (google.api.http) = {
+      put: "/api/v1/repos/{repo}/branch-rules/{branch=**}"
+      body: "*"
+    };
+  }
+  // Remove the rule of one branch.
+  rpc DeleteBranchRule(DeleteBranchRuleRequest) returns (OkResponse) {
+    option (google.api.http) = {delete: "/api/v1/repos/{repo}/branch-rules/{branch=**}"};
+  }
+}

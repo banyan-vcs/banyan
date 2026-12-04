@@ -1,0 +1,67 @@
+syntax = "proto3";
+
+// The server-side repository import: one synchronous call that creates a
+// repository and fetches every ref of a remote into it
+// (docs/web/web-layer.md §4). The web tier wraps it in a job
+// (web.proto); this is the gateway call underneath.
+package banyan.v1;
+
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "protoc-gen-openapiv3/options/annotations.proto";
+
+option go_package = "github.com/banyan-vcs/banyan/api/gen/banyan/v1;banyanv1";
+
+message ImportRepoRequest {
+  // The new repository's name: one path segment. Empty takes the remote
+  // URL's last segment.
+  string name = 1;
+  // An http(s) remote. SSH remotes are not served.
+  string url = 2 [(google.api.field_behavior) = REQUIRED];
+  // The Authorization header for the source remote, for example a Basic
+  // header built from a token. Empty imports a public remote. The value is
+  // used for the fetch and never recorded.
+  string source_authorization = 3 [json_name = "source_authorization"];
+}
+
+message ImportRepoResponse {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // How many refs were fetched.
+  int32 refs = 2 [(google.api.field_behavior) = REQUIRED];
+  // The remote's HEAD, adopted as the repository's default branch.
+  string default_branch = 3 [json_name = "defaultBranch", (google.api.field_behavior) = REQUIRED];
+  string url = 4 [(google.api.field_behavior) = REQUIRED];
+}
+
+// ImportService: the gateway's import.
+service ImportService {
+  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
+    name: "Imports"
+    description: "Server-side repository import."
+  };
+  // Create a repository and fetch a remote into it. Synchronous: the answer
+  // comes when the fetch is done, up to 30 minutes later. The call needs
+  // write rank; a failed fetch removes the half-created repository.
+  rpc ImportRepo(ImportRepoRequest) returns (ImportRepoResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/imports"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "409"
+        value: {
+          description: "A repository of that name already exists. Imports land on fresh names only."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+      responses: {
+        key: "502"
+        value: {
+          description: "UPSTREAM_UNAVAILABLE: the remote could not be fetched."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+    };
+  }
+}

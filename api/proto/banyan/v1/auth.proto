@@ -6,7 +6,7 @@ package banyan.v1;
 
 import "google/api/annotations.proto";
 import "google/api/field_behavior.proto";
-import "banyan/v1/meta.proto";
+import "banyan/v1/common.proto";
 import "protoc-gen-openapiv3/options/annotations.proto";
 
 option go_package = "github.com/banyan-vcs/banyan/api/gen/banyan/v1;banyanv1";
@@ -19,13 +19,7 @@ enum TokenScope {
   TOKEN_SCOPE_ADMIN = 2;
 }
 
-// LoginRequest carries a user name and password. The web tier's /api/login
-// forwards here; the password table never leaves the server.
-message LoginRequest {
-  string user = 1 [(google.api.field_behavior) = REQUIRED];
-  string password = 2 [(google.api.field_behavior) = REQUIRED];
-}
-
+// LoginResponse answers the gateway's login check.
 message LoginResponse {
   string user = 1 [(google.api.field_behavior) = REQUIRED];
   // True when an administrator reset the password and the account still
@@ -171,7 +165,8 @@ message ResetPasswordResponse {
 // SetMyAvatarRequest sets the caller's avatar. Empty clears it back to the
 // name-initial default.
 message SetMyAvatarRequest {
-  // A data:image/ or https:// URL, at most 4000 characters.
+  // A data:image/ or https:// URL, at most 4000 characters. Empty, or
+  // absent, clears the avatar.
   string avatar_url = 1 [json_name = "avatarUrl"];
 }
 
@@ -267,15 +262,36 @@ service AuthService {
       body: "*"
     };
   }
-  // Set the caller's avatar.
+  // Set the caller's avatar: a data:image/ or https:// URL of at most 4000
+  // characters. Empty clears it back to the name-initial default. Only an
+  // account with a row in the account table has one: an account that lives
+  // in the deployment's config file answers 404 and keeps the default.
   rpc SetMyAvatar(SetMyAvatarRequest) returns (AvatarResponse) {
     option (google.api.http) = {
       put: "/api/v1/me/avatar"
       body: "*"
     };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "404"
+        value: {
+          description: "NOT_FOUND: the caller has no account row. Config-file accounts keep the name-initial default."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+    };
   }
-  // One user's avatar URL, by name.
+  // One user's avatar URL, by name. 404 for a config-file account.
   rpc GetUserAvatar(GetUserAvatarRequest) returns (AvatarResponse) {
     option (google.api.http) = {get: "/api/v1/users/{name}/avatar"};
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "404"
+        value: {
+          description: "NOT_FOUND: no account of that name in the account table."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+    };
   }
 }

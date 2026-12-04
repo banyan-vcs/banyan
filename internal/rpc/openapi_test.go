@@ -47,5 +47,12 @@ func TestContractServed(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &doc))
 	require.Equal(t, "3.1.0", doc.OpenAPI)
 	require.Contains(t, doc.Paths, path)
-	require.Contains(t, doc.Paths, "/api/v1/auth/tokens", "the contract grows with the IDL")
+	// The whole surface rides one document: gateway tier and web tier.
+	for _, endpoint := range []string{
+		"/api/v1/auth/tokens", "/api/v1/refs", "/api/v1/repos/{repo}/merge-requests/{iid}",
+		"/api/v1/repos/{repo}/raw/{path}", "/api/v1/commit", "/api/v1/log",
+		"/api/login", "/api/cli/poll",
+	} {
+		require.Contains(t, doc.Paths, endpoint, "the IDL must cover the endpoint")
+	}
 }

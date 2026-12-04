@@ -1,0 +1,355 @@
+syntax = "proto3";
+
+// Content: objects, the tree, raw files, and the two ways a client writes:
+// the changeset commit and the subtree sync (docs/client/cli.md §3-§4).
+package banyan.v1;
+
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "google/api/httpbody.proto";
+import "banyan/v1/common.proto";
+import "protoc-gen-openapiv3/options/annotations.proto";
+
+option go_package = "github.com/banyan-vcs/banyan/api/gen/banyan/v1;banyanv1";
+
+// EntryType is what a path resolves to: a file, a directory, or a gitlink
+// (a commit of another repository).
+enum EntryType {
+  ENTRY_TYPE_BLOB = 0;
+  ENTRY_TYPE_TREE = 1;
+  ENTRY_TYPE_COMMIT = 2;
+}
+
+// TreeEntry is one directory entry of the structured tree listing.
+message TreeEntry {
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+  // blob, tree or commit (gitlink).
+  EntryType type = 2 [(google.api.field_behavior) = REQUIRED];
+  // git mode as the tree stores it: 100644, 100755, 120000, 40000 for a
+  // directory, 160000 for a gitlink.
+  string mode = 3 [(google.api.field_behavior) = REQUIRED];
+  string oid = 4 [(google.api.field_behavior) = REQUIRED];
+  // Size in bytes; blobs only.
+  int64 size = 5;
+}
+
+message ListTreeRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // A branch name or revision; empty is the default branch.
+  string rev = 2;
+  // A directory path; empty is the root.
+  string path = 3;
+  // A subtree path such as /a/b: the listing is rooted there.
+  string sub = 4;
+}
+
+message ListTreeResponse {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  string rev = 2;
+  string path = 3;
+  int32 count = 4 [(google.api.field_behavior) = REQUIRED];
+  repeated TreeEntry entries = 5 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetRawFileRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // The file's path, with slashes.
+  string path = 2 [(google.api.field_behavior) = REQUIRED];
+  // A branch name or revision; empty is the default branch.
+  string rev = 3;
+  string sub = 4;
+}
+
+message ResolveRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  string sub = 2;
+  // A branch name or revision; empty is the default branch.
+  string rev = 3;
+  // The path to resolve, relative to the repository (or the subtree) root.
+  string path = 4 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ResolveResult {
+  EntryType type = 1 [(google.api.field_behavior) = REQUIRED];
+  string oid = 2 [(google.api.field_behavior) = REQUIRED];
+  // Size in bytes; blobs only.
+  int64 size = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetObjectRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  string oid = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message LocateObjectsRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  repeated string oids = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// ObjectMeta says where an object lives and what it is.
+message ObjectMeta {
+  // blob, tree, commit or tag; unknown when the index knows the object but
+  // the store does not hold it.
+  string type = 1 [(google.api.field_behavior) = REQUIRED];
+  int64 size = 2 [(google.api.field_behavior) = REQUIRED];
+  // The pack holding the object.
+  string pack = 3 [(google.api.field_behavior) = REQUIRED];
+  // The storage node holding the pack.
+  string node = 4 [(google.api.field_behavior) = REQUIRED];
+}
+
+message LocateObjectsResponse {
+  // The objects found, by oid.
+  map<string, ObjectMeta> found = 1 [(google.api.field_behavior) = REQUIRED];
+  repeated string missing = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// PutObject is one uploaded object. The hash is verified against the
+// claimed type and the content: content addressing is the integrity
+// contract.
+message PutObject {
+  string oid = 1 [(google.api.field_behavior) = REQUIRED];
+  // blob, tree, commit or tag.
+  string type = 2 [(google.api.field_behavior) = REQUIRED];
+  // The object's bytes, base64 in JSON.
+  bytes data = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+message PutObjectsRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  repeated PutObject objects = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message FetchObjectBatchRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // At most a few hundred per call: the answer is one frame.
+  repeated string oids = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message FetchTreesRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // A subtree path such as /a/b: fetches that subtree view.
+  string sub = 2;
+  // A branch name; empty is the default branch.
+  string rev = 3;
+  // The view tree the client already holds, for a pull: the answer carries
+  // the difference.
+  string have_tree = 4 [json_name = "haveTree"];
+  // A sparse fetch: the top-level names to include.
+  repeated string paths = 5;
+  // Empty answers JSON. bin and binz ask for the CLI's binary framings,
+  // which this contract does not describe (docs/client/cli.md §4.4).
+  string format = 6;
+}
+
+// DeltaRecord is one REF_DELTA-style record: the changed blob's delta
+// against a base the client provably holds. Only the binz framing carries
+// them.
+message DeltaRecord {
+  string base = 1 [(google.api.field_behavior) = REQUIRED];
+  int32 size = 2 [(google.api.field_behavior) = REQUIRED];
+  bytes delta = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+message FetchTreesResponse {
+  string branch = 1 [(google.api.field_behavior) = REQUIRED];
+  string head = 2 [(google.api.field_behavior) = REQUIRED];
+  // The view's root tree.
+  string tree = 3 [(google.api.field_behavior) = REQUIRED];
+  // True when the difference degraded to a full walk.
+  bool full = 4 [(google.api.field_behavior) = REQUIRED];
+  map<string, bytes> trees = 5 [(google.api.field_behavior) = REQUIRED];
+  // Blob bytes, base64 in JSON.
+  map<string, bytes> blobs = 6 [(google.api.field_behavior) = REQUIRED];
+  map<string, DeltaRecord> deltas = 7;
+  // Large blobs left out of the answer; fetch each with GetObject.
+  repeated string pending = 8 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Change is one file of a changeset.
+message Change {
+  // The file's path, relative to the repository (or the subtree) root.
+  string path = 1 [(google.api.field_behavior) = REQUIRED];
+  // The blob's oid, already uploaded with PutObjects.
+  string blob = 2;
+  // Remove the file.
+  bool delete = 3;
+  // Empty keeps the base entry's mode, else 100644. 100755 marks an
+  // executable, 160000 a gitlink.
+  string mode = 4;
+}
+
+message CreateCommitRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // A subtree path such as /a/b: the commit lands on that directory
+  // timeline, and base is the subtree view's head.
+  string sub = 2;
+  // Empty is the repository's default branch.
+  string branch = 3;
+  // The head the client read: ListRefs for a branch, zero for a branch
+  // with no commits. A head that moved since answers 409.
+  string base = 4 [(google.api.field_behavior) = REQUIRED];
+  string message = 5 [(google.api.field_behavior) = REQUIRED];
+  // Default: banyan <banyan@local>.
+  Identity author = 6;
+  // Default: the author.
+  Identity committer = 7;
+  // Fixes the commit timestamp, Unix seconds. Zero is now.
+  int64 when = 8;
+  repeated Change changes = 9 [(google.api.field_behavior) = REQUIRED];
+}
+
+message CreateCommitResponse {
+  // The new head of the timeline.
+  string head = 1 [(google.api.field_behavior) = REQUIRED];
+  // The woven root view's tip, where a CI or webhook anchors.
+  string root_view = 2 [json_name = "rootView", (google.api.field_behavior) = REQUIRED];
+  // The new view tree.
+  string tree = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+// SyncStatus says what a sync did: nothing, because the subtree timeline has
+// nothing of its own to replay; or a rebase of its local commits onto the
+// root's current projection.
+enum SyncStatus {
+  SYNC_STATUS_UPTODATE = 0;
+  SYNC_STATUS_REBASED = 1;
+}
+
+message SyncSubtreeRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // The subtree to align.
+  string sub = 2 [(google.api.field_behavior) = REQUIRED];
+  // Empty is the repository's default branch.
+  string branch = 3;
+}
+
+message SyncSubtreeResponse {
+  SyncStatus status = 1 [(google.api.field_behavior) = REQUIRED];
+  // How many local commits were replayed.
+  int32 rebased = 2 [(google.api.field_behavior) = REQUIRED];
+  string head = 3 [(google.api.field_behavior) = REQUIRED];
+  string root_view = 4 [json_name = "rootView"];
+}
+
+// ContentService: reading and writing what a repository holds. Reads answer
+// any authenticated member; PutObjects, CreateCommit and SyncSubtree need
+// push rank on the target branch.
+service ContentService {
+  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
+    name: "Content"
+    description: "Objects, the tree, raw files, changeset commits and subtree sync."
+  };
+  // One directory level of a revision, as structured entries. The lazy walk
+  // a code browser rides.
+  rpc ListTree(ListTreeRequest) returns (ListTreeResponse) {
+    option (google.api.http) = {get: "/api/v1/tree"};
+  }
+  // A file's bytes. The content type follows the file's extension: images
+  // render, everything else downloads as application/octet-stream. The
+  // response carries X-Content-Type-Options: nosniff.
+  rpc GetRawFile(GetRawFileRequest) returns (google.api.HttpBody) {
+    option (google.api.http) = {get: "/api/v1/repos/{repo}/raw/{path=**}"};
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      extensions: { key: "x-banyan-body", value: { string_value: "application/octet-stream" } }
+    };
+  }
+  // Resolve rev:path to the object it names. The first step of reading a
+  // file at a revision: then GetObject with the oid.
+  rpc Resolve(ResolveRequest) returns (ResolveResult) {
+    option (google.api.http) = {
+      post: "/api/v1/resolve"
+      body: "*"
+    };
+  }
+  // One object's bytes. The X-Banyan-Type header names the type: blob,
+  // tree, commit or tag.
+  rpc GetObject(GetObjectRequest) returns (google.api.HttpBody) {
+    option (google.api.http) = {get: "/api/v1/objects"};
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      extensions: { key: "x-banyan-body", value: { string_value: "application/octet-stream" } }
+    };
+  }
+  // Locate many objects at once: which pack and node holds each, and which
+  // are missing.
+  rpc LocateObjects(LocateObjectsRequest) returns (LocateObjectsResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/objects"
+      body: "*"
+    };
+  }
+  // Upload objects. The hashes are verified: an object whose oid does not
+  // match its bytes is refused. With Content-Type
+  // application/x-banyan-objects-1 the body is the CLI's binary frame
+  // instead, which this contract does not describe.
+  rpc PutObjects(PutObjectsRequest) returns (OkResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/objects/content"
+      body: "*"
+    };
+  }
+  // Fetch many objects as one binary frame (application/x-banyan-objects-1).
+  // An object the repository does not hold is simply absent from the frame;
+  // the caller falls back to GetObject for it. The framing is the CLI's and
+  // is not part of this contract (docs/client/cli.md §4.4).
+  rpc FetchObjectBatch(FetchObjectBatchRequest) returns (google.api.HttpBody) {
+    option (google.api.http) = {
+      post: "/api/v1/objects/batch"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      extensions: { key: "x-banyan-body", value: { string_value: "application/x-banyan-objects-1" } }
+    };
+  }
+  // Fetch a revision's trees and blobs. Without have_tree the answer is the
+  // whole view; with it, the difference. Large blobs are listed in pending
+  // instead of inlined. An ETag carries the head.
+  rpc FetchTrees(FetchTreesRequest) returns (FetchTreesResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/fetch-trees"
+      body: "*"
+    };
+  }
+  // Land a changeset on a branch: one commit over the blobs already
+  // uploaded. base is the compare-and-swap: it must equal the head the
+  // client read, or the commit is refused and the client re-reads.
+  rpc CreateCommit(CreateCommitRequest) returns (CreateCommitResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/commit"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "409"
+        value: {
+          description: "CONFLICT_BASE_MOVED: base is not the head. data.head carries the current one."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+    };
+  }
+  // Replay a subtree timeline's local commits onto the root's current
+  // projection (docs/design/data-model.md §12).
+  rpc SyncSubtree(SyncSubtreeRequest) returns (SyncSubtreeResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/sync"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "400"
+        value: {
+          description: "SYNC_UNSUPPORTED: the replay would need a merge, which sync does not do."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+      responses: {
+        key: "409"
+        value: {
+          description: "CONFLICT_SYNC_CONFLICT: a replayed commit conflicts with the projection. data carries commit and paths."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+    };
+  }
+}

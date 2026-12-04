@@ -1,0 +1,292 @@
+syntax = "proto3";
+
+// The operations surface: replica placement, receive hooks, subtree access
+// rules, repacking, the timeline and subtree inventories, storage-node
+// health and the metadata backup. Everything here needs admin rank except
+// the two inventories, which answer any authenticated caller.
+package banyan.v1;
+
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "banyan/v1/common.proto";
+import "protoc-gen-openapiv3/options/annotations.proto";
+
+option go_package = "github.com/banyan-vcs/banyan/api/gen/banyan/v1;banyanv1";
+
+message GetPlacementRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message PlacementResponse {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // The replica target: on how many storage nodes the repository's packs
+  // are kept (docs/storage/ha.md §6).
+  int32 replicas = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message SetPlacementRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  int32 replicas = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListHooksRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// HookInfo is one registered receive hook (docs/gateway/git-compat.md §7):
+// an HTTP callback the serving gateway evaluates at push time. The registry
+// lives in the metadata plane, so every gateway sees the same hooks.
+message HookInfo {
+  // The operator-chosen stable key. A PUT with a known id replaces.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // Scope: empty is the whole repository, "lib" the directory subtree.
+  string dir = 2 [(google.api.field_behavior) = REQUIRED];
+  // pre-receive, update or post-receive; any subset.
+  repeated string events = 3 [(google.api.field_behavior) = REQUIRED];
+  // The callback target. A 2xx answer allows the push.
+  string url = 4 [(google.api.field_behavior) = REQUIRED];
+  // Sent to the callback as X-Banyan-Hook-Secret.
+  string secret = 5;
+  // 0 is the default of 10 seconds.
+  int32 timeout_ms = 6 [json_name = "timeout_ms"];
+}
+
+message ListHooksResponse {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  repeated HookInfo hooks = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// SetHookRequest is one hook. Its fields are HookInfo's: the server stores
+// the body as it is.
+message SetHookRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // The operator-chosen stable key. A PUT with a known id replaces.
+  string id = 2 [(google.api.field_behavior) = REQUIRED];
+  // Scope: empty is the whole repository, "lib" the directory subtree.
+  string dir = 3 [(google.api.field_behavior) = REQUIRED];
+  // pre-receive, update or post-receive; any subset.
+  repeated string events = 4 [(google.api.field_behavior) = REQUIRED];
+  // The callback target. A 2xx answer allows the push.
+  string url = 5 [(google.api.field_behavior) = REQUIRED];
+  // Sent to the callback as X-Banyan-Hook-Secret.
+  string secret = 6;
+  // 0 is the default of 10 seconds.
+  int32 timeout_ms = 7 [json_name = "timeout_ms"];
+}
+
+message DeleteHookRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // The hook's id, as a query parameter.
+  string id = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListSubtreeRulesRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// SubtreeRule restricts fetching and pushing one directory, and everything
+// below it, to the listed users (docs/gateway/authorization.md §8).
+message SubtreeRule {
+  // An anchor path: / for the whole repository, /a/b for a subtree.
+  string path = 1 [(google.api.field_behavior) = REQUIRED];
+  repeated string users = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListSubtreeRulesResponse {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  repeated SubtreeRule rules = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// SetSubtreeRuleRequest is one rule. Its fields are SubtreeRule's.
+message SetSubtreeRuleRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // An anchor path: / for the whole repository, /a/b for a subtree.
+  string path = 2 [(google.api.field_behavior) = REQUIRED];
+  repeated string users = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+message DeleteSubtreeRuleRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // The rule's anchor path, as a query parameter.
+  string path = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message RepackRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // Merge packs below this many bytes; 0 is the server default.
+  int32 threshold = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// RepackResult reports one round's effect. The field names are the server's
+// Go names: this struct predates the JSON conventions.
+message RepackResult {
+  int32 packs_before = 1 [json_name = "PacksBefore"];
+  int32 packs_after = 2 [json_name = "PacksAfter"];
+  int32 objects = 3 [json_name = "Objects"];
+  int64 bytes_before = 4 [json_name = "BytesBefore"];
+  int64 bytes_after = 5 [json_name = "BytesAfter"];
+  // Whether the merged pack is delta-encoded.
+  bool delta = 6 [json_name = "Delta"];
+}
+
+message ListTimelinesRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// TimelineSummary is one anchor/timeline pair the repository stores.
+message TimelineSummary {
+  // The directory the timeline is anchored to; / for the root.
+  string anchor = 1 [(google.api.field_behavior) = REQUIRED];
+  // The branch name, or the full name of an auxiliary ref.
+  string name = 2 [(google.api.field_behavior) = REQUIRED];
+  string head = 3 [(google.api.field_behavior) = REQUIRED];
+  // The ref name as advertised, when the timeline backs one.
+  string ref = 4;
+}
+
+message ListTimelinesResponse {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  repeated TimelineSummary timelines = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListSubtreesRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// SubtreeBranch is one branch head of a directory timeline.
+message SubtreeBranch {
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+  string head = 2 [(google.api.field_behavior) = REQUIRED];
+  // The head commit's subject, author and time; empty when unknown.
+  string subject = 3;
+  string author = 4;
+  int64 when = 5;
+}
+
+// SubtreeSummary aggregates one subtree anchor. `projected` marks the
+// directories the ref-space projection (refs/banyan/tree/) serves.
+message SubtreeSummary {
+  string path = 1 [(google.api.field_behavior) = REQUIRED];
+  repeated SubtreeBranch branches = 2 [(google.api.field_behavior) = REQUIRED];
+  bool projected = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListSubtreesResponse {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  string default_branch = 2 [json_name = "defaultBranch", (google.api.field_behavior) = REQUIRED];
+  repeated SubtreeSummary subtrees = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListClusterNodesRequest {}
+
+// NodeInfo is one storage node as the refs health table sees it.
+message NodeInfo {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // The node's internal listener.
+  string addr = 2 [(google.api.field_behavior) = REQUIRED];
+  string state = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListClusterNodesResponse {
+  // False on a single-node deployment; nodes is then empty.
+  bool cluster = 1 [(google.api.field_behavior) = REQUIRED];
+  repeated NodeInfo nodes = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message BackupMetaRequest {
+  // Where to write the SQLite snapshot. The path is the server's.
+  string path = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message BackupMetaResponse {
+  string status = 1 [(google.api.field_behavior) = REQUIRED];
+  string path = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// AdminService: operations. Admin rank throughout, except the inventories.
+service AdminService {
+  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
+    name: "Admin"
+    description: "Operations: placement, hooks, access rules, repack, inventories, backup."
+  };
+  // The repository's replica target.
+  rpc GetPlacement(GetPlacementRequest) returns (PlacementResponse) {
+    option (google.api.http) = {get: "/api/v1/repos/{repo}/placement"};
+  }
+  // Set the replica target.
+  rpc SetPlacement(SetPlacementRequest) returns (OkResponse) {
+    option (google.api.http) = {
+      put: "/api/v1/repos/{repo}/placement"
+      body: "*"
+    };
+  }
+  // List the repository's receive hooks.
+  rpc ListHooks(ListHooksRequest) returns (ListHooksResponse) {
+    option (google.api.http) = {get: "/api/v1/repos/{repo}/hooks"};
+  }
+  // Register or replace one receive hook.
+  rpc SetHook(SetHookRequest) returns (OkResponse) {
+    option (google.api.http) = {
+      put: "/api/v1/repos/{repo}/hooks"
+      body: "*"
+    };
+  }
+  // Remove a receive hook by id.
+  rpc DeleteHook(DeleteHookRequest) returns (OkResponse) {
+    option (google.api.http) = {delete: "/api/v1/repos/{repo}/hooks"};
+  }
+  // List the repository's subtree access rules. A deployment whose metadata
+  // plane carries no rule store answers 404.
+  rpc ListSubtreeRules(ListSubtreeRulesRequest) returns (ListSubtreeRulesResponse) {
+    option (google.api.http) = {get: "/api/v1/repos/{repo}/subtree-access"};
+  }
+  // Set one subtree access rule.
+  rpc SetSubtreeRule(SetSubtreeRuleRequest) returns (OkResponse) {
+    option (google.api.http) = {
+      put: "/api/v1/repos/{repo}/subtree-access"
+      body: "*"
+    };
+  }
+  // Remove the subtree access rule of one anchor path.
+  rpc DeleteSubtreeRule(DeleteSubtreeRuleRequest) returns (OkResponse) {
+    option (google.api.http) = {delete: "/api/v1/repos/{repo}/subtree-access"};
+  }
+  // Merge a repository's pack fragments
+  // (docs/storage/indexing-packing.md §3.2).
+  rpc Repack(RepackRequest) returns (RepackResult) {
+    option (google.api.http) = {
+      post: "/api/v1/repack"
+      body: "*"
+    };
+  }
+  // The repository's timelines: every anchor and branch the storage holds.
+  // A diagnostic view; ListRefs is what a client should read.
+  rpc ListTimelines(ListTimelinesRequest) returns (ListTimelinesResponse) {
+    option (google.api.http) = {get: "/api/v1/timelines"};
+  }
+  // The repository's directory timelines as a management listing.
+  rpc ListSubtrees(ListSubtreesRequest) returns (ListSubtreesResponse) {
+    option (google.api.http) = {get: "/api/v1/subtrees"};
+  }
+  // The storage nodes' health. Needs admin rank on the deployment.
+  rpc ListClusterNodes(ListClusterNodesRequest) returns (ListClusterNodesResponse) {
+    option (google.api.http) = {get: "/api/v1/cluster/nodes"};
+  }
+  // Write an online snapshot of the SQLite metadata plane. Cluster backends
+  // answer 409: their backups belong to the database's own tooling.
+  rpc BackupMeta(BackupMetaRequest) returns (BackupMetaResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/meta/backup"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "409"
+        value: {
+          description: "The metadata backend is not SQLite; it keeps no in-process backup."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+    };
+  }
+}

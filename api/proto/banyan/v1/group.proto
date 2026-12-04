@@ -1,0 +1,113 @@
+syntax = "proto3";
+
+// Groups: organizational labels with their own member table. A group gates
+// nothing by itself; the members a repository inherits from its group are
+// what it contributes (docs/design/data-model.md §15-§16).
+package banyan.v1;
+
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "banyan/v1/common.proto";
+import "banyan/v1/repo.proto";
+import "protoc-gen-openapiv3/options/annotations.proto";
+
+option go_package = "github.com/banyan-vcs/banyan/api/gen/banyan/v1;banyanv1";
+
+// GroupInfo is one group.
+message GroupInfo {
+  // One path segment, like a repository name.
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+  string description = 2 [(google.api.field_behavior) = REQUIRED];
+  // Who created it.
+  string created_by = 3 [json_name = "createdBy", (google.api.field_behavior) = REQUIRED];
+  // Unix seconds.
+  int64 created_at = 4 [json_name = "createdAt", (google.api.field_behavior) = REQUIRED];
+}
+
+message ListGroupsRequest {}
+
+message ListGroupsResponse {
+  repeated GroupInfo groups = 1 [(google.api.field_behavior) = REQUIRED];
+  // Which group each repository is labelled with.
+  map<string, string> repo_groups = 2 [json_name = "repoGroups", (google.api.field_behavior) = REQUIRED];
+}
+
+message CreateGroupRequest {
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+  string description = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message CreateGroupResponse {
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message DeleteGroupRequest {
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListGroupMembersRequest {
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListGroupMembersResponse {
+  string group = 1 [(google.api.field_behavior) = REQUIRED];
+  repeated Member members = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message SetGroupMemberRequest {
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+  string user = 2 [(google.api.field_behavior) = REQUIRED];
+  // viewer, developer or owner. Empty removes the member.
+  string rank = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GroupMemberResponse {
+  string group = 1 [(google.api.field_behavior) = REQUIRED];
+  string user = 2 [(google.api.field_behavior) = REQUIRED];
+  string rank = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+// GroupService: groups and their members. Reads answer any authenticated
+// member; writes need write rank.
+service GroupService {
+  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
+    name: "Groups"
+    description: "Groups, the repository labels, and group members."
+  };
+  // List every group with the repository labels.
+  rpc ListGroups(ListGroupsRequest) returns (ListGroupsResponse) {
+    option (google.api.http) = {get: "/api/v1/groups"};
+  }
+  // Create a group.
+  rpc CreateGroup(CreateGroupRequest) returns (CreateGroupResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/groups"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "409"
+        value: {
+          description: "CONFLICT_GROUP: a group of that name already exists."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+    };
+  }
+  // Delete a group. Its members and repository labels go with it.
+  rpc DeleteGroup(DeleteGroupRequest) returns (OkResponse) {
+    option (google.api.http) = {delete: "/api/v1/groups/{name}"};
+  }
+  // The group's member table.
+  rpc ListGroupMembers(ListGroupMembersRequest) returns (ListGroupMembersResponse) {
+    option (google.api.http) = {get: "/api/v1/groups/{name}/members"};
+  }
+  // Grant a user a rank in the group, or remove the member with an empty
+  // rank.
+  rpc SetGroupMember(SetGroupMemberRequest) returns (GroupMemberResponse) {
+    option (google.api.http) = {
+      put: "/api/v1/groups/{name}/members"
+      body: "*"
+    };
+  }
+}

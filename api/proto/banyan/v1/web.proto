@@ -1,0 +1,414 @@
+syntax = "proto3";
+
+// The web tier (`banyan web`): the browser-facing service that owns
+// sessions (docs/web/web-layer.md). Its paths are relative to the tier's
+// base path, which is empty on a standalone deployment and /-/banyan behind
+// GitLab. A session rides the HttpOnly banyan-sid cookie; the tier proxies
+// /api/v1 to the gateway with the session's credentials, so the gateway
+// operations are reachable through it unchanged. The git ref advertisement
+// it also proxies is not part of this contract.
+//
+// Errors are flat here: {"error": "<message>"}.
+package banyan.v1;
+
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "google/api/httpbody.proto";
+import "banyan/v1/common.proto";
+import "protoc-gen-openapiv3/options/annotations.proto";
+
+option go_package = "github.com/banyan-vcs/banyan/api/gen/banyan/v1;banyanv1";
+
+// The tier and its session scheme. No info: the document root is
+// meta.proto. The document-level requirement is what every operation of
+// this file gets unless it says security: {}.
+option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_document) = {
+  components: {
+    security_schemes: {
+      key: "session"
+      value: {
+        type: TYPE_API_KEY
+        in: IN_COOKIE
+        name: "banyan-sid"
+        description: "The web tier's session cookie, set by POST /api/login or an OAuth callback."
+      }
+    }
+  }
+  security: { schemes: { key: "session", value: {} } }
+  extensions: { key: "x-banyan-tier", value: { string_value: "web" } }
+};
+
+// WebErrorResponse is the web tier's error envelope: {"error": "<message>"}.
+message WebErrorResponse {
+  string error = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// WebLoginResponse answers the web tier's login. must_change is present
+// only when an administrator reset the password and the account still owes
+// a self-chosen one.
+message WebLoginResponse {
+  string user = 1 [(google.api.field_behavior) = REQUIRED];
+  bool must_change = 2 [json_name = "mustChange"];
+}
+
+message LogoutRequest {}
+
+// Provider is one configured OAuth issuer, as the login page lists it.
+message Provider {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // gitlab or github.
+  string kind = 2 [(google.api.field_behavior) = REQUIRED];
+  // The login page's name for it.
+  string label = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+// WebProfile is the deployment shape. A standalone deployment serves the
+// whole console; behind GitLab it serves banyan's own subtree features.
+enum WebProfile {
+  WEB_PROFILE_STANDALONE = 0;
+  WEB_PROFILE_GITLAB = 1;
+}
+
+// Capabilities is what the console renders in the profile.
+message Capabilities {
+  bool create_repos = 1 [json_name = "createRepos", (google.api.field_behavior) = REQUIRED];
+  bool code = 2 [(google.api.field_behavior) = REQUIRED];
+  bool history = 3 [(google.api.field_behavior) = REQUIRED];
+  bool branches = 4 [(google.api.field_behavior) = REQUIRED];
+  bool subtrees = 5 [(google.api.field_behavior) = REQUIRED];
+  bool settings = 6 [(google.api.field_behavior) = REQUIRED];
+  bool tokens = 7 [(google.api.field_behavior) = REQUIRED];
+  bool ssh_keys = 8 [json_name = "sshKeys", (google.api.field_behavior) = REQUIRED];
+  bool import = 9 [(google.api.field_behavior) = REQUIRED];
+  bool merge_requests = 10 [json_name = "mergeRequests", (google.api.field_behavior) = REQUIRED];
+  bool groups = 11 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetModeRequest {}
+
+message ModeResponse {
+  WebProfile profile = 1 [(google.api.field_behavior) = REQUIRED];
+  // Whether any OAuth provider is configured.
+  bool sso = 2 [(google.api.field_behavior) = REQUIRED];
+  repeated Provider providers = 3 [(google.api.field_behavior) = REQUIRED];
+  Capabilities capabilities = 4 [(google.api.field_behavior) = REQUIRED];
+}
+
+// ProviderRef names the provider a session was opened with.
+message ProviderRef {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // gitlab or github.
+  string kind = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetSessionRequest {}
+
+message SessionResponse {
+  string user = 1 [(google.api.field_behavior) = REQUIRED];
+  // True for an OAuth session.
+  bool sso = 2 [(google.api.field_behavior) = REQUIRED];
+  // Present when an administrator reset the password and the account still
+  // owes a self-chosen one.
+  bool must_change = 3 [json_name = "mustChange"];
+  // Present for an OAuth session.
+  ProviderRef provider = 4;
+}
+
+message GetGitLabNamesRequest {}
+
+// GitLabNamesResponse maps the hashed project id a repository carries under
+// its name, for display only. Empty unless the session is a GitLab one.
+message GitLabNamesResponse {
+  map<string, string> names = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message StartOAuthRequest {
+  // A provider id from GetMode.
+  string provider = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message OAuthCallbackRequest {}
+
+// ImportStatus is where an import job stands.
+enum ImportStatus {
+  IMPORT_STATUS_RUNNING = 0;
+  IMPORT_STATUS_SUCCEEDED = 1;
+  IMPORT_STATUS_FAILED = 2;
+}
+
+// ImportAuth is how the source remote is reached.
+message ImportAuth {
+  // session rides the login provider's token; token uses the pasted one.
+  // A local password is never sent to a source host, so a local session
+  // must paste a token.
+  string mode = 1;
+  string token = 2;
+}
+
+message CreateImportRequest {
+  // The new repository's name. Empty takes the URL's last segment.
+  string name = 1;
+  // An http(s) remote.
+  string url = 2 [(google.api.field_behavior) = REQUIRED];
+  ImportAuth auth = 3;
+}
+
+message CreateImportResponse {
+  // The job's id, for ListImports.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string repo = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListImportsRequest {}
+
+// ImportJob is one import's record. The source credential is deliberately
+// not here: it exists only inside the running call.
+message ImportJob {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string repo = 2 [(google.api.field_behavior) = REQUIRED];
+  string source_url = 3 [json_name = "sourceUrl", (google.api.field_behavior) = REQUIRED];
+  // Who started it.
+  string initiator = 4 [(google.api.field_behavior) = REQUIRED];
+  ImportStatus status = 5 [(google.api.field_behavior) = REQUIRED];
+  // Why it failed.
+  string error = 6;
+  // How many refs were fetched.
+  int64 refs = 7 [(google.api.field_behavior) = REQUIRED];
+  // The remote's HEAD, once the import succeeded.
+  string default_branch = 8 [json_name = "defaultBranch"];
+  // Unix seconds.
+  int64 started_at = 9 [json_name = "startedAt", (google.api.field_behavior) = REQUIRED];
+  // Unix seconds; 0 while running.
+  int64 finished_at = 10 [json_name = "finishedAt", (google.api.field_behavior) = REQUIRED];
+}
+
+message ListImportsResponse {
+  // The caller's jobs.
+  repeated ImportJob imports = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ApproveCliRequest {
+  // The handshake id the CLI shows in its approval URL.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // The device name the CLI asks for; it names the minted session.
+  string label = 2;
+}
+
+message ApproveCliResponse {
+  bool ok = 1 [(google.api.field_behavior) = REQUIRED];
+  string user = 2 [(google.api.field_behavior) = REQUIRED];
+  // Unix seconds.
+  int64 expires = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+message PollCliRequest {
+  // The handshake id the CLI generated.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// PollCliLegacyRequest is the earlier poll's shape: the handshake id rides
+// the query string.
+message PollCliLegacyRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// PollCliResponse is the poll's answer. status is pending until the user
+// approves; granted comes exactly once and carries the session token.
+message PollCliResponse {
+  // pending or granted.
+  string status = 1 [(google.api.field_behavior) = REQUIRED];
+  // A 12-hour, write-scoped session token. Answered once.
+  string token = 2;
+  string user = 3;
+  // Unix seconds.
+  int64 expires = 4;
+}
+
+// SessionService: logging in and out, and what the console needs to render.
+service SessionService {
+  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
+    name: "Web: session"
+    description: "The web tier's login, logout and session."
+  };
+  // Log in with a user name and password. The check is the gateway's; the
+  // web tier keeps the session.
+  rpc Login(LoginRequest) returns (WebLoginResponse) {
+    option (google.api.http) = {
+      post: "/api/login"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      security: {}
+      responses: {
+        key: "401"
+        value: {
+          description: "Wrong user or password."
+          messages: ["banyan.v1.WebErrorResponse"]
+        }
+      }
+      responses: {
+        key: "502"
+        value: {
+          description: "The gateway is unreachable."
+          messages: ["banyan.v1.WebErrorResponse"]
+        }
+      }
+    };
+  }
+  // End the session.
+  rpc Logout(LogoutRequest) returns (OkResponse) {
+    option (google.api.http) = {post: "/api/logout"};
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {security: {}};
+  }
+  // The deployment's profile, its login providers and what the console can
+  // do. Read before logging in.
+  rpc GetMode(GetModeRequest) returns (ModeResponse) {
+    option (google.api.http) = {get: "/api/mode"};
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {security: {}};
+  }
+  // The logged-in user, and whether the account owes a password change.
+  rpc GetSession(GetSessionRequest) returns (SessionResponse) {
+    option (google.api.http) = {get: "/api/session"};
+  }
+  // Display names for repositories imported from a GitLab provider.
+  rpc GetGitLabNames(GetGitLabNamesRequest) returns (GitLabNamesResponse) {
+    option (google.api.http) = {get: "/api/gitlab-names"};
+  }
+  // Start an OAuth login: redirects to the provider's authorization page.
+  // The browser comes back to /auth/callback.
+  rpc StartOAuth(StartOAuthRequest) returns (google.api.HttpBody) {
+    option (google.api.http) = {get: "/api/auth/{provider}"};
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      security: {}
+      responses: {
+        key: "302"
+        value: { description: "To the provider's authorization page." }
+      }
+      responses: {
+        key: "404"
+        value: {
+          description: "No such login provider."
+          messages: ["banyan.v1.WebErrorResponse"]
+        }
+      }
+    };
+  }
+  // Where the provider sends the browser back. On success a session starts
+  // and the browser lands on the console; on failure it lands on the login
+  // page with an error in the query.
+  rpc OAuthCallback(OAuthCallbackRequest) returns (google.api.HttpBody) {
+    option (google.api.http) = {get: "/auth/callback"};
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      security: {}
+      responses: {
+        key: "302"
+        value: { description: "To the console, or to the login page with the error." }
+      }
+    };
+  }
+}
+
+// WebImportService: the web tier's import jobs.
+service WebImportService {
+  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
+    name: "Web: imports"
+    description: "Repository imports as background jobs."
+  };
+  // Start an import. The answer comes at once with a job id; the fetch runs
+  // in the background and ListImports reports how it went. A standalone
+  // capability: the GitLab profile answers 403.
+  rpc CreateImport(CreateImportRequest) returns (CreateImportResponse) {
+    option (google.api.http) = {
+      post: "/api/imports"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "202"
+        value: {
+          description: "The job started."
+          messages: ["banyan.v1.CreateImportResponse"]
+        }
+      }
+      responses: {
+        key: "403"
+        value: {
+          description: "Imports are a standalone-console capability."
+          messages: ["banyan.v1.WebErrorResponse"]
+        }
+      }
+      responses: {
+        key: "400"
+        value: {
+          description: "The URL is not http(s)://, or the auth mode cannot be used with this login."
+          messages: ["banyan.v1.WebErrorResponse"]
+        }
+      }
+    };
+  }
+  // The caller's import jobs.
+  rpc ListImports(ListImportsRequest) returns (ListImportsResponse) {
+    option (google.api.http) = {get: "/api/imports"};
+  }
+}
+
+// CliAuthService: the CLI login's browser side (docs/gateway/authorization.md
+// §8a). A CLI generates a one-time handshake id and points the user at the
+// approval page; the poll carries the handshake id in its body so it never
+// reaches an access log.
+service CliAuthService {
+  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
+    name: "Web: CLI login"
+    description: "Approving a CLI's login from the browser."
+  };
+  // Approve: mints a 12-hour session at the gateway for the logged-in user
+  // and parks it on the handshake id. The CLI's next poll claims it.
+  rpc ApproveCli(ApproveCliRequest) returns (ApproveCliResponse) {
+    option (google.api.http) = {
+      post: "/api/cli/approve"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "400"
+        value: {
+          description: "The handshake id is not the right length."
+          messages: ["banyan.v1.WebErrorResponse"]
+        }
+      }
+    };
+  }
+  // The CLI's side. Unknown and not-yet-approved ids both answer pending:
+  // the id is the only capability and the answer must not say more.
+  rpc PollCli(PollCliRequest) returns (PollCliResponse) {
+    option (google.api.http) = {
+      post: "/api/cli/poll"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      security: {}
+      responses: {
+        key: "400"
+        value: {
+          description: "The handshake id is not the right length."
+          messages: ["banyan.v1.WebErrorResponse"]
+        }
+      }
+    };
+  }
+  // The poll's earlier form, the handshake id in the query. Kept for one
+  // CLI generation; prefer PollCli.
+  rpc PollCliLegacy(PollCliLegacyRequest) returns (PollCliResponse) {
+    option (google.api.http) = {get: "/api/cli/poll"};
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      security: {}
+      responses: {
+        key: "400"
+        value: {
+          description: "The handshake id is not the right length."
+          messages: ["banyan.v1.WebErrorResponse"]
+        }
+      }
+    };
+  }
+}

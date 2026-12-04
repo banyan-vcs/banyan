@@ -1,0 +1,291 @@
+syntax = "proto3";
+
+// The repository registry, the project hierarchy, and what a repository
+// carries besides its content: description, group label and members
+// (docs/gateway/service-api.md §3.1, docs/design/data-model.md §14-§17).
+package banyan.v1;
+
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "banyan/v1/common.proto";
+import "protoc-gen-openapiv3/options/annotations.proto";
+
+option go_package = "github.com/banyan-vcs/banyan/api/gen/banyan/v1;banyanv1";
+
+// RepoSummary is one row of the repository list.
+message RepoSummary {
+  // The repository's name. Names are flat: one path segment, never a
+  // namespace/path.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // The branch an empty branch name resolves to. main unless the
+  // repository was imported with another HEAD.
+  string default_branch = 2 [json_name = "defaultBranch", (google.api.field_behavior) = REQUIRED];
+  // The repository's object hash: sha1 or sha256.
+  string algorithm = 3 [(google.api.field_behavior) = REQUIRED];
+  // The parent repository's name in the project hierarchy; empty for a
+  // root. Organizational metadata only: it changes no clone URL.
+  string parent = 4;
+  // The display one-liner.
+  string description = 5;
+  // The default branch's latest commit time, Unix seconds; 0 for an empty
+  // repository.
+  int64 updated_at = 6 [json_name = "updatedAt"];
+}
+
+message ListReposRequest {}
+
+message ListReposResponse {
+  repeated RepoSummary repos = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message CreateRepoRequest {
+  // One path segment. Slashes are refused.
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+  // An existing repository to nest under. A refused link (unknown parent,
+  // a cycle, more than 16 levels) rolls the creation back.
+  string parent = 2;
+  // An existing group to label the repository with. An unknown group rolls
+  // the creation back.
+  string group = 3;
+  // The display one-liner.
+  string description = 4;
+}
+
+message CreateRepoResponse {
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+  string parent = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetRepoParentRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message RepoParentResponse {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  string parent = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message SetRepoParentRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // The new parent; empty detaches the repository to a root.
+  string parent = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetRepoDescriptionRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message RepoDescriptionResponse {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  string description = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message SetRepoDescriptionRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // The display one-liner; empty clears it.
+  string description = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetRepoGroupRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message RepoGroupResponse {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // The group's name; empty when the repository is ungrouped.
+  string group = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message SetRepoGroupRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // An existing group; empty removes the label.
+  string group = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetRepoSizeRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message RepoSizeResponse {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // Total pack bytes.
+  int64 bytes = 2 [(google.api.field_behavior) = REQUIRED];
+  // Pack fragment count.
+  int32 packs = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+message RenameRepoRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // The new name: one path segment.
+  string to = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message RenameRepoResponse {
+  string from = 1 [(google.api.field_behavior) = REQUIRED];
+  string to = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetForcePushRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ForcePushResponse {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  bool enabled = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message SetForcePushRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // Off (the default) keeps the subtree rollback guard; on lets
+  // rewind-shaped subtree pushes through and rebuilds the woven views
+  // (docs/gateway/git-compat.md §6a).
+  bool enabled = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// MemberRank ranks a member: viewer < developer < owner. A viewer fetches,
+// a developer pushes to ordinary branches, an owner administers.
+enum MemberRank {
+  MEMBER_RANK_VIEWER = 0;
+  MEMBER_RANK_DEVELOPER = 1;
+  MEMBER_RANK_OWNER = 2;
+}
+
+// Member is one row of a group's or a repository's member table.
+message Member {
+  string user = 1 [(google.api.field_behavior) = REQUIRED];
+  MemberRank rank = 2 [(google.api.field_behavior) = REQUIRED];
+  // Who granted the rank.
+  string added_by = 3 [json_name = "addedBy", (google.api.field_behavior) = REQUIRED];
+  // Unix seconds.
+  int64 added_at = 4 [json_name = "addedAt", (google.api.field_behavior) = REQUIRED];
+}
+
+// EffectiveMember is one row of a repository's resolved membership: direct
+// rows plus the rows inherited from the repository's group.
+message EffectiveMember {
+  string user = 1 [(google.api.field_behavior) = REQUIRED];
+  MemberRank rank = 2 [(google.api.field_behavior) = REQUIRED];
+  string added_by = 3 [json_name = "addedBy", (google.api.field_behavior) = REQUIRED];
+  int64 added_at = 4 [json_name = "addedAt", (google.api.field_behavior) = REQUIRED];
+  // The group the row was inherited from; empty for a direct member.
+  string via_group = 5 [json_name = "viaGroup", (google.api.field_behavior) = REQUIRED];
+}
+
+message ListRepoMembersRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListRepoMembersResponse {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // The effective membership: direct rows first, then inherited ones.
+  repeated EffectiveMember members = 2 [(google.api.field_behavior) = REQUIRED];
+  // The direct table alone.
+  repeated Member direct = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+message SetRepoMemberRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  string user = 2 [(google.api.field_behavior) = REQUIRED];
+  // viewer, developer or owner. Empty removes the member, which falls back
+  // to what the group grants. A direct grant must rank strictly above the
+  // inherited one.
+  string rank = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+message RepoMemberResponse {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  string user = 2 [(google.api.field_behavior) = REQUIRED];
+  string rank = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+// RepoService: the registry and each repository's organizational metadata.
+// Reads answer any authenticated member; writes need write rank, and the
+// hierarchy link and the rename need admin.
+service RepoService {
+  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
+    name: "Repos"
+    description: "The repository registry, hierarchy, labels and members."
+  };
+  // List every repository the deployment holds.
+  rpc ListRepos(ListReposRequest) returns (ListReposResponse) {
+    option (google.api.http) = {get: "/api/v1/repos"};
+  }
+  // Create an empty repository, optionally nested under a parent, labelled
+  // with a group and described. Creation is all-or-nothing: a refused link
+  // rolls the new repository back.
+  rpc CreateRepo(CreateRepoRequest) returns (CreateRepoResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/repos"
+      body: "*"
+    };
+  }
+  // The repository's parent in the project hierarchy.
+  rpc GetRepoParent(GetRepoParentRequest) returns (RepoParentResponse) {
+    option (google.api.http) = {get: "/api/v1/repos/{repo}/parent"};
+  }
+  // Move the repository under another parent. Cycles and chains deeper than
+  // 16 levels are refused.
+  rpc SetRepoParent(SetRepoParentRequest) returns (RepoParentResponse) {
+    option (google.api.http) = {
+      put: "/api/v1/repos/{repo}/parent"
+      body: "*"
+    };
+  }
+  // The repository's display one-liner.
+  rpc GetRepoDescription(GetRepoDescriptionRequest) returns (RepoDescriptionResponse) {
+    option (google.api.http) = {get: "/api/v1/repos/{repo}/description"};
+  }
+  // Set the display one-liner.
+  rpc SetRepoDescription(SetRepoDescriptionRequest) returns (RepoDescriptionResponse) {
+    option (google.api.http) = {
+      put: "/api/v1/repos/{repo}/description"
+      body: "*"
+    };
+  }
+  // The repository's group label.
+  rpc GetRepoGroup(GetRepoGroupRequest) returns (RepoGroupResponse) {
+    option (google.api.http) = {get: "/api/v1/repos/{repo}/group"};
+  }
+  // Label the repository with a group, or remove the label with an empty
+  // name.
+  rpc SetRepoGroup(SetRepoGroupRequest) returns (RepoGroupResponse) {
+    option (google.api.http) = {
+      put: "/api/v1/repos/{repo}/group"
+      body: "*"
+    };
+  }
+  // The repository's storage footprint.
+  rpc GetRepoSize(GetRepoSizeRequest) returns (RepoSizeResponse) {
+    option (google.api.http) = {get: "/api/v1/repos/{repo}/size"};
+  }
+  // Rename a repository. Names are flat, so a rename moves no content.
+  rpc RenameRepo(RenameRepoRequest) returns (RenameRepoResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/repos/{repo}/rename"
+      body: "*"
+    };
+  }
+  // The repository's force-push switch.
+  rpc GetForcePush(GetForcePushRequest) returns (ForcePushResponse) {
+    option (google.api.http) = {get: "/api/v1/repos/{repo}/force-push"};
+  }
+  // Turn the force-push switch on or off. Takes effect without a restart.
+  rpc SetForcePush(SetForcePushRequest) returns (OkResponse) {
+    option (google.api.http) = {
+      put: "/api/v1/repos/{repo}/force-push"
+      body: "*"
+    };
+  }
+  // The repository's membership: the effective table and the direct one.
+  rpc ListRepoMembers(ListRepoMembersRequest) returns (ListRepoMembersResponse) {
+    option (google.api.http) = {get: "/api/v1/repos/{repo}/members"};
+  }
+  // Grant a user a direct rank on the repository, or remove the grant with
+  // an empty rank.
+  rpc SetRepoMember(SetRepoMemberRequest) returns (RepoMemberResponse) {
+    option (google.api.http) = {
+      put: "/api/v1/repos/{repo}/members"
+      body: "*"
+    };
+  }
+}

@@ -1,0 +1,92 @@
+syntax = "proto3";
+
+// History reads: the log, a diff and a blame. The diff and the blame
+// answer the bytes git itself produces (docs/gateway/service-api.md §3).
+package banyan.v1;
+
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "google/api/httpbody.proto";
+import "protoc-gen-openapiv3/options/annotations.proto";
+
+option go_package = "github.com/banyan-vcs/banyan/api/gen/banyan/v1;banyanv1";
+
+// LogEntry is one commit of the log. The oids match git's view exactly.
+message LogEntry {
+  string oid = 1 [(google.api.field_behavior) = REQUIRED];
+  string subject = 2 [(google.api.field_behavior) = REQUIRED];
+  // The author as the commit header spells it: `Name <email>`.
+  string author = 3 [(google.api.field_behavior) = REQUIRED];
+  // The commit time, Unix seconds.
+  int64 when = 4 [(google.api.field_behavior) = REQUIRED];
+  int32 parents = 5 [(google.api.field_behavior) = REQUIRED];
+  // The parent oids, first parent first; absent for a root commit.
+  repeated string parent_oids = 6 [json_name = "parentOids"];
+}
+
+message GetLogRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // A branch name or revision to start from. Used only when from is empty.
+  string rev = 2;
+  // Only the commits that touched this path: a file (/lib/a.txt) or a
+  // directory's timeline (/lib). Absolute, no trailing slash.
+  string path = 3;
+  // How many commits to return. 20 by default, 1000 at most.
+  int32 limit = 4;
+  // Start at this commit: the page after the last entry of the previous
+  // answer.
+  string from = 5;
+}
+
+message GetLogResponse {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  string rev = 2;
+  string path = 3;
+  // The commit the walk started from.
+  string from = 4 [(google.api.field_behavior) = REQUIRED];
+  int32 count = 5 [(google.api.field_behavior) = REQUIRED];
+  repeated LogEntry entries = 6 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetDiffRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  string from = 2 [(google.api.field_behavior) = REQUIRED];
+  string to = 3 [(google.api.field_behavior) = REQUIRED];
+  // One file, or a directory prefix ending in a slash. Empty is the whole
+  // diff.
+  string path = 4;
+}
+
+message GetBlameRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // A branch name or revision.
+  string rev = 2 [(google.api.field_behavior) = REQUIRED];
+  string path = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+// HistoryService: reading history.
+service HistoryService {
+  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
+    name: "History"
+    description: "The log, a diff and a blame."
+  };
+  // The commit log of a revision, newest first. Page with from.
+  rpc GetLog(GetLogRequest) returns (GetLogResponse) {
+    option (google.api.http) = {get: "/api/v1/log"};
+  }
+  // The diff between two revisions, as the bytes `git diff` prints.
+  rpc GetDiff(GetDiffRequest) returns (google.api.HttpBody) {
+    option (google.api.http) = {get: "/api/v1/diff"};
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      extensions: { key: "x-banyan-body", value: { string_value: "text/plain" } }
+    };
+  }
+  // The blame of one file at a revision, as the bytes
+  // `git blame --line-porcelain` prints.
+  rpc GetBlame(GetBlameRequest) returns (google.api.HttpBody) {
+    option (google.api.http) = {get: "/api/v1/blame"};
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      extensions: { key: "x-banyan-body", value: { string_value: "text/plain" } }
+    };
+  }
+}

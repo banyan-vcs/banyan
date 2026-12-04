@@ -8,7 +8,6 @@ package banyan.v1;
 import "google/api/annotations.proto";
 import "google/api/field_behavior.proto";
 import "google/api/httpbody.proto";
-import "google/protobuf/struct.proto";
 import "protoc-gen-openapiv3/options/annotations.proto";
 
 option go_package = "github.com/banyan-vcs/banyan/api/gen/banyan/v1;banyanv1";
@@ -16,12 +15,13 @@ option go_package = "github.com/banyan-vcs/banyan/api/gen/banyan/v1;banyanv1";
 // meta.proto is the document root. The generator emits one OpenAPI document
 // per proto file that declares HTTP bindings, so the API-wide info and the
 // gateway tier's security scheme live in a file that has bindings; the
-// normalizer (api/tools/openapinorm) merges the per-file documents.
+// normalizer (api/tools/openapinorm) merges the per-file documents. The
+// shared messages live in common.proto.
 option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_document) = {
   info: {
     title: "Banyan API"
     version: "1.0.0"
-    description: "Banyan is a git-compatible version-control server. This document is generated from the protobuf IDL under api/proto/banyan/v1 and is the public HTTP contract.\n\n**Tiers.** Each path carries x-banyan-tier. gateway paths are served by the storage gateway (banyand serve) under /api/v1 and are what CLIs and other API clients call. web paths are served by the web console tier (banyand web), optionally under a base path such as /-/banyan. A browser session reaches the gateway tier through the web tier's /api/v1 proxy.\n\n**Authentication.** Gateway paths take HTTP Basic where the password is a personal access token (banyan_...) or a 12-hour CLI session token. A token alone is enough: the user name may be empty. Operations carrying an empty security requirement are reachable without credentials. An unauthenticated request answers 401 as text/plain with a WWW-Authenticate: Basic challenge.\n\n**Concurrency.** Writes compare-and-swap on JSON fields, not HTTP headers. commit.base and refs.old carry the head the client read; a moved head answers 409 with CONFLICT_BASE_MOVED or CONFLICT_REF_CAS. The CLI maps the CONFLICT_ prefix to exit code 1 and every other error to 2.\n\n**Errors.** Failed calls answer an ErrorResponse: {\"error\": {\"code\", \"message\", \"data\"}}. The optional data object carries code-specific detail, for example the current head on CONFLICT_BASE_MOVED.\n\n**Encoding.** JSON comes from Go's encoding/json: 64-bit integers are JSON numbers and byte strings are base64. Field naming follows the server's history (snake_case and lowerCamelCase both occur) and is declared per field with json_name."
+    description: "Banyan is a git-compatible version-control server. This document is generated from the protobuf IDL under api/proto/banyan/v1 and is the public HTTP contract.\n\n**Tiers.** Each path carries x-banyan-tier. gateway paths are served by the storage gateway (banyand serve) under /api/v1 and are what CLIs and other API clients call. web paths are served by the web console tier (banyand web), optionally under a base path such as /-/banyan. A browser session reaches the gateway tier through the web tier's /api/v1 proxy.\n\n**Authentication.** Gateway paths take HTTP Basic where the password is a personal access token (banyan_...) or a 12-hour CLI session token. A token alone is enough: the user name may be empty. Operations carrying an empty security requirement are reachable without credentials. An unauthenticated request answers 401 as text/plain with a WWW-Authenticate: Basic challenge.\n\n**Concurrency.** Writes compare-and-swap on JSON fields, not HTTP headers. commit.base and refs.old carry the head the client read; a moved head answers 409 with CONFLICT_BASE_MOVED or CONFLICT_REF_CAS. The CLI maps the CONFLICT_ prefix to exit code 1 and every other error to 2.\n\n**Errors.** Failed calls answer an ErrorResponse: {\"error\": {\"code\", \"message\", \"data\"}}. The optional data object carries code-specific detail, for example the current head on CONFLICT_BASE_MOVED. A write made with a credential that lacks the rank it needs answers 403 FORBIDDEN.\n\n**Encoding.** JSON comes from Go's encoding/json: 64-bit integers are JSON numbers and byte strings are base64. Field naming follows the server's history (snake_case and lowerCamelCase both occur) and is declared per field with json_name."
   }
   components: {
     security_schemes: {
@@ -38,36 +38,6 @@ option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_document) = {
   security: { schemes: { key: "basic", value: {} } }
   extensions: { key: "x-banyan-tier", value: { string_value: "gateway" } }
 };
-
-// ErrorBody is the `error` member of the envelope every JSON endpoint
-// answers on failure. `code` is the machine-readable key a client branches
-// on (CONFLICT_BASE_MOVED, CONFLICT_REF_CAS, CONFLICT_MERGE_REQUEST,
-// INVALID_ARG, NOT_FOUND, FORBIDDEN, UNAUTHORIZED, ...).
-message ErrorBody {
-  // Machine-readable error code.
-  string code = 1 [(google.api.field_behavior) = REQUIRED];
-  // Human-readable explanation.
-  string message = 2 [(google.api.field_behavior) = REQUIRED];
-  // Structured detail whose shape depends on the code, for example
-  // {"head": "<oid>"} on CONFLICT_BASE_MOVED.
-  google.protobuf.Struct data = 3;
-}
-
-// ErrorResponse is the error envelope: {"error": {"code", "message", "data"}}.
-message ErrorResponse {
-  ErrorBody error = 1 [(google.api.field_behavior) = REQUIRED];
-}
-
-// OkResponse is what simple mutations answer.
-message OkResponse {
-  bool ok = 1 [(google.api.field_behavior) = REQUIRED];
-}
-
-// Identity names an author or a committer.
-message Identity {
-  string name = 1 [(google.api.field_behavior) = REQUIRED];
-  string email = 2 [(google.api.field_behavior) = REQUIRED];
-}
 
 // ProtoResponse is the capability broadcast a client reads before it has
 // any credential. `proto` is the wire generation (a server that predates
