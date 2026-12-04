@@ -171,9 +171,9 @@ CLI 是 banyan 自己的客户端，走**专用 API 车道**（`internal/cliprot
 服务端兼容窗：JSON 框架与 v1 帧无限期保留；proto-2 特性按 features 列表增
 量广播，客户端必须把未知 feature 视为可忽略。
 
-### 4.5 认证：短时会话，无永久 token（2026-11-15 落地）
+### 4.5 认证：登录换短时会话，PAT 显式铸造（2026-11-15 落地）
 
-**没有永久 PAT。** CLI 登录只换取**12 小时、write 域、可吊销**的会话凭证
+**登录不换永久 PAT。** CLI 登录只换取**12 小时、write 域、可吊销**的会话凭证
 （docs/gateway/authorization.md §6a），按服务器能力广播（`/api/v1/proto` 的
 `ssh`/`web` 地址）择路：
 
@@ -201,7 +201,8 @@ URL 的 userinfo（`http://alice:demo@host/…`）现在直接作为 Basic 凭�
 （原先被丢弃）。
 
 本节说的是登录与配置存储。agent / CI 的非交互通道另有一途——`BANYAN_TOKEN`
-经环境变量携带个人访问令牌，优先于已存会话，永不写进配置（§5b）。
+经环境变量携带个人访问令牌，优先于已存会话，永不写进配置；令牌本身由
+`banyan token create` 显式铸造，明文只输出一次，默认不过期（§5b）。
 
 ### 4.5a. 多主机与默认主机（gh 式，2026-11-15 落地）
 
@@ -376,6 +377,22 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   `review request-changes` 会挡住合并，直到同一位评审人再批；`resolve` 只对线程头
   生效，回复不是线程头。`diff` 是合并基到源分支头的补丁，与网页上看到的一致。
   退出码：合并门没过是 409（1），其余服务端拒绝是 2。
+- `banyan token ls [--all]` | `create <name> [--scope read|write|admin]
+  [--expires-days N]` | `revoke <hash>`：自己的个人访问令牌。`create` 的
+  stdout 只有令牌明文这一行（`export BANYAN_TOKEN=$(banyan token create ci)`
+  就能接住），名称、域、到期日和哈希在 stderr；明文只出现这一次，清单里只有
+  哈希。scope 缺省 write，0 天即不过期；铸造是 write 级行为，且不得高过调用方
+  自己的域，这两条都由服务端判。`revoke` 收完整哈希，也收清单里唯一的前缀
+  （多个匹配会点名拒绝）。`--all` 列所有人的，要管理员。
+- `banyan ssh-key ls` | `add [key]` | `rm <fingerprint>`：自己的 SSH 公钥。
+  `add` 的参数是一条 authorized_keys 行，`-` 或不带参数则读 stdin；公钥不带
+  域，等于账号的全权，所以添加要 write 级凭证。清单只回 SHA256 指纹，不回
+  钥匙材料；`rm` 收完整指纹，也收唯一前缀（带不带 `SHA256:` 都行）。
+- `banyan user password` | `user reset-password <name>`：改自己的密码要
+  再报一遍当前密码（服务端复核，不信任会话）；`--current`/`--next` 缺哪个
+  就在终端提示哪个，没有终端时两个都必须给。`reset-password` 是管理员的事，
+  随机密码只显示一次，账号下次登录须自选。这两个命令原先只认 `BANYAN_SERVER`
+  与默认主机，现在与其他命令同一条解析链，也接 `--json`。
 
 带 `[repo]` 的子命令把仓库名放位置参数；不带时取 `-R` 或所在工作区。
 `--json` 在命令恰好对应一次调用时打印服务端应答原样；做了筛选或拼接的
