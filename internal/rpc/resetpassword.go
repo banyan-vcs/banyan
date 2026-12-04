@@ -78,14 +78,8 @@ func (s *Server) handleWhoami(w http.ResponseWriter, r *http.Request) {
 	// Without an auth service nobody is behind any credential. The CLI
 	// asks anyway (the author of a commit it makes): the same 501 as
 	// login, not a nil dereference.
-	if s.Auth == nil {
-		writeJSON(w, http.StatusNotImplemented, errEnvelope{Error: errBody{Code: "AUTH_DISABLED", Message: "authorization is off"}})
-		return
-	}
-	id := s.Auth.Identify(r)
-	if id.Anonymous() {
-		w.Header().Set("WWW-Authenticate", `Basic realm="banyan"`)
-		writeJSON(w, http.StatusUnauthorized, errEnvelope{Error: errBody{Code: "UNAUTHORIZED", Message: "authentication required"}})
+	id, ok := s.requireIdentity(w, r)
+	if !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"user": id.User, "mustChange": s.mustChangeOf(r, id.User)})

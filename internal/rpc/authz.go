@@ -67,6 +67,24 @@ func (s *Server) requireWriteRank(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// requireIdentity gates the endpoints that name the account behind the
+// credential: tokens, ssh keys, the password, whoami. authn is a no-op
+// where the server has no auth service, and nobody stands behind any
+// credential there — the 501 of login, not a nil dereference.
+func (s *Server) requireIdentity(w http.ResponseWriter, r *http.Request) (auth.Identity, bool) {
+	if s.Auth == nil {
+		writeJSON(w, http.StatusNotImplemented, errEnvelope{Error: errBody{Code: "AUTH_DISABLED", Message: "authorization is off"}})
+		return auth.Identity{}, false
+	}
+	id := s.Auth.Identify(r)
+	if id.Anonymous() {
+		w.Header().Set("WWW-Authenticate", `Basic realm="banyan"`)
+		writeJSON(w, http.StatusUnauthorized, errEnvelope{Error: errBody{Code: "UNAUTHORIZED", Message: "authentication required"}})
+		return auth.Identity{}, false
+	}
+	return id, true
+}
+
 // tokenRegistry answers the metadata-plane token registry, or nil where the
 // deployment has none (gateway behind an upstream console: the console's
 // own PATs apply, docs/web/console.md §4).
@@ -84,9 +102,8 @@ func (s *Server) handleTokens(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "token layer not available (this deployment fronts another authenticator)"}})
 		return
 	}
-	id := s.Auth.Identify(r)
-	if id.Anonymous() {
-		writeJSON(w, http.StatusUnauthorized, errEnvelope{Error: errBody{Code: "UNAUTHORIZED", Message: "authentication required"}})
+	id, ok := s.requireIdentity(w, r)
+	if !ok {
 		return
 	}
 	rest := strings.TrimPrefix(r.URL.Path, "/api/v1/auth/tokens")
