@@ -120,7 +120,7 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 | file-history | `POST /api/v1/file-history` | History.FileHistory | M2 |
 | blame | `GET /api/v1/blame?repo&rev&path` | History.Blame | **已落地**（2026-11-06；`--line-porcelain` 字节对齐 `git blame`，T81） |
 | cat（非 HEAD rev / 缓存脱靶） | `POST /api/v1/resolve` | Resolve | **已落地**（计划外增补：rev:path → 对象指针） |
-| branch / tag | `GET /api/v1/refs` / `POST /api/v1/refs` | Ref.List / Ref.CAS | **已落地**（POST 限根仓库） |
+| branch / tag | `GET /api/v1/refs` / `POST /api/v1/refs` | Ref.List / Ref.CAS | **已落地**（POST 限根仓库；2026-12-04 起 old 严格对广告头——对已存在的引用再创建、拿陈旧 old 移动/删除答 409 `CONFLICT_REF_CAS` 且 `data.head` 带当前头，T133；进程内写者仍走无条件 `UpdateRef`） |
 | merge requests | `GET|POST /api/v1/repos/{repo}/merge-requests`、`…/{iid}[/approve|merge|close|reopen]` | — | **已落地**（2026-11-20，T99-T104；docs/design/merge-requests.md：服务端三方合并+审批门+保护档） |
 | merge request 讨论/评审 | `GET|POST …/{iid}/comments`、`POST …/{iid}/comments/{id}/resolve`、`POST …/{iid}/review` | — | **已落地**（2026-11-27，T131；§4a：GET=ledger+带时间戳审批事件，POST 锚定评论**服务端盖章** anchor；review verdict approve 同记审批、request-changes 阻塞合并至同人复审） |
 | 头像 | `PUT /api/v1/me/avatar`、`GET /api/v1/users/{name}/avatar` | — | **已落地**（2026-11-27，T131；data:image/ 或 https:、4000 字符上限、空串清除=名字首字符默认） |
@@ -184,7 +184,12 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 ← 409 { "error": { "code": "CONFLICT_BASE_MOVED", "data": { "head": "当前 head" } } }
 
 // POST /api/v1/refs —— CAS：old 零值=创建，new 零值=删除（heads/tags/自定义 ns 同一入口）
+// old 必须等于 GET /api/v1/refs 广告的头：分支广告的是织入根视图 tip，aux ref 是存储头。
+// 对已存在的引用再“创建”、拿陈旧 old 移动或删除 → 409 CONFLICT_REF_CAS，data.head 带当前头。
+// 零值两种写法皆可：空串或全零十六进制。进程内写者（gitaly fork/快照、导入、演示种子）
+// 走无条件的 UpdateRef，不受此约束。
 → { "repo": "demo", "name": "refs/tags/v1.1", "old": "sha…|0", "new": "sha…|0" }
+← 409 { "error": { "code": "CONFLICT_REF_CAS", "data": { "head": "当前头；引用不存在时为空串" } } }
 ```
 
 ## 4. Gitaly gRPC 兼容前端

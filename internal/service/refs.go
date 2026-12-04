@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
+	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
 )
 
@@ -80,7 +82,7 @@ func (s *Service) ListRefs(ctx context.Context, repo string, sub string) ([]Ref,
 	return refs, nil
 }
 
-// RefUpdate is one CAS on a root-repo ref (docs/gateway/service-api.md §3.3): old zero = create,
+// RefUpdate is one ref write on a root-repo timeline: old zero = create,
 // new zero = delete. Branches map to root timelines; auxiliary refs (tags
 // etc.) to their full-name timelines — the same storage as gitwire's
 // receive-pack path, so both frontends stay interchangeable.
@@ -91,10 +93,44 @@ type RefUpdate struct {
 	New  model.OID `json:"new"`
 }
 
+// ErrRefMoved is the checked ref write's conflict: the ref is at Current,
+// not at the Old the client read.
+type ErrRefMoved struct {
+	Ref     string
+	Current model.OID
+}
+
+func (e *ErrRefMoved) Error() string {
+	return fmt.Sprintf("%s: %s is at %s", meta.ErrNonFastForward, e.Ref, e.Current)
+}
+
+// Is keeps the error a ErrNonFastForward for the callers that branch on it.
+func (e *ErrRefMoved) Is(target error) bool { return target == meta.ErrNonFastForward }
+
+// UpdateRef moves a ref unconditionally: an existing timeline is rewritten
+// whatever Old says. It is the system write — the in-process callers (gitaly
+// forks, snapshot restores, imports, the demo seed) already hold the
+// authority and pass no Old.
 func (s *Service) UpdateRef(ctx context.Context, req RefUpdate) error {
+	return s.updateRef(ctx, req, false)
+}
+
+// UpdateRefChecked is the API write: Old must equal the head the client
+// read, which is the value ListRefs advertises. A branch advertises its
+// woven root view while the timeline stores the pre-weave head, so the
+// comparison is against the advertised value and the CAS against the stored
+// one. Zero Old on an existing ref and a stale Old on a delete both answer
+// ErrRefMoved; UpdateRef would have moved or deleted the ref without a word.
+func (s *Service) UpdateRefChecked(ctx context.Context, req RefUpdate) error {
+	return s.updateRef(ctx, req, true)
+}
+
+func (s *Service) updateRef(ctx context.Context, req RefUpdate, checked bool) error {
 	if _, err := s.Meta.GetRepo(ctx, req.Repo); err != nil {
 		return err
 	}
+	// Git writes a zero as all-zero hex; the API also takes the empty string.
+	req.Old, req.New = req.Old.NormalizeZero(), req.New.NormalizeZero()
 	if !strings.HasPrefix(req.Name, "refs/") || !strings.Contains(strings.TrimPrefix(req.Name, "refs/"), "/") {
 		return invalid("ref name %q: want refs/<ns>/<name>", req.Name)
 	}
@@ -111,16 +147,32 @@ func (s *Service) UpdateRef(ctx context.Context, req RefUpdate) error {
 		}
 	}
 	tl := model.Timeline{Repo: req.Repo, Anchor: model.RootAnchor, Name: req.Name}
+	branch := ""
 	if strings.HasPrefix(req.Name, "refs/heads/") {
 		name := strings.TrimPrefix(req.Name, "refs/heads/")
 		if name == "" || strings.Contains(name, "/") {
 			return invalid("branch name %q invalid in this context", req.Name)
 		}
 		tl.Name = name
+		branch = name
 	}
+	// The stored head is read before the advertised one: a writer landing
+	// in between then fails the CAS below instead of being overwritten.
 	expected := req.Old
 	if st, err := s.Meta.Timeline(ctx, tl); err == nil {
 		expected = st.Head // the advertised value maps to the stored head
+	}
+	if checked {
+		advertised := expected
+		if branch != "" {
+			var err error
+			if advertised, err = s.Views.RootTip(ctx, req.Repo, branch); err != nil {
+				return err
+			}
+		}
+		if req.Old != advertised {
+			return &ErrRefMoved{Ref: req.Name, Current: advertised}
+		}
 	}
 	if err := s.Meta.CASHead(ctx, tl, expected, req.New); err != nil {
 		return err

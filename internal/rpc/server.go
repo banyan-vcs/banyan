@@ -608,7 +608,8 @@ func (s *Server) handleRefs(w http.ResponseWriter, r *http.Request) {
 			s.rejectMergeRequestOnly(w, branch)
 			return
 		}
-		if err := s.Svc.UpdateRef(r.Context(), req); err != nil {
+		// The checked write: the API client's Old is the head it read.
+		if err := s.Svc.UpdateRefChecked(r.Context(), req); err != nil {
 			writeServiceErr(w, err)
 			return
 		}

@@ -58,11 +58,14 @@ func invalid(format string, args ...any) error {
 // (docs/gateway/service-api.md §3.2). Frontends translate codes to transport status / exit codes.
 func Translate(err error) (code string, data any) {
 	var base *ErrBaseMoved
+	var moved *ErrRefMoved
 	switch {
 	case err == nil:
 		return "", nil
 	case errors.As(err, &base):
 		return "CONFLICT_BASE_MOVED", map[string]string{"head": string(base.Current)}
+	case errors.As(err, &moved):
+		return "CONFLICT_REF_CAS", map[string]string{"head": string(moved.Current)}
 	case errors.Is(err, meta.ErrNonFastForward):
 		return "CONFLICT_REF_CAS", nil
 	case errors.Is(err, meta.ErrRepoNotFound),
