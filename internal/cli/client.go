@@ -8,9 +8,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/banyan-vcs/banyan/internal/cliproto"
 )
@@ -34,6 +36,9 @@ type client struct {
 	// refreshSSH: the server's SSH address when the credential came from
 	// the banyan-auth exec — a 401 re-mints silently.
 	refreshSSH string
+	// envToken: the credential is BANYAN_TOKEN (docs/client/cli.md §4.5b) —
+	// not re-minted, and a 401 points at the variable, not at login.
+	envToken bool
 	// caps/capsRoot: the cached server capabilities (multi-version
 	// contract, docs/client/cli.md §4.4) — nil caps = unknown server, the
 	// in-protocol fallbacks carry those.
@@ -85,6 +90,15 @@ func newClient(base string) *client {
 			c.refreshSSH = cred.SSHAddr
 		}
 	}
+	// BANYAN_TOKEN rides ahead of a stored session (docs/client/cli.md
+	// §4.5b): the non-interactive lane for agents and CI. It is never
+	// written to the store and never re-minted. The user name is optional —
+	// the server resolves the token on its own; BANYAN_USER only pins that
+	// it must belong to that account.
+	if tok := os.Getenv("BANYAN_TOKEN"); tok != "" {
+		c.authHeader = basicHeaderValue(os.Getenv("BANYAN_USER"), tok)
+		c.refreshSSH, c.envToken = "", true
+	}
 	return c
 }
 
@@ -96,6 +110,7 @@ func (c *client) setBasic(user, pass string) {
 	}
 	c.authHeader = basicHeaderValue(user, pass)
 	c.refreshSSH = ""
+	c.envToken = false
 }
 
 // reauth mints a fresh session over SSH after a 401; false when this
@@ -125,6 +140,11 @@ func (c *client) authorize(req *http.Request) {
 }
 
 func (c *client) do(method, path string, body io.Reader, contentType string) (*http.Response, error) {
+	return c.doWith(method, path, body, contentType, nil)
+}
+
+// doWith is do with extra request headers.
+func (c *client) doWith(method, path string, body io.Reader, contentType string, hdr http.Header) (*http.Response, error) {
 	// Snapshot the body: the 401 reauth retry must re-send it whole
 	// (callers pass in-memory readers — uploads are pre-chunked).
 	var bodyBytes []byte
@@ -142,6 +162,9 @@ func (c *client) do(method, path string, body io.Reader, contentType string) (*h
 		}
 		if contentType != "" {
 			req.Header.Set("Content-Type", contentType)
+		}
+		for k, vs := range hdr {
+			req.Header[k] = vs
 		}
 		c.authorize(req)
 		resp, err := c.http.Do(req)
@@ -163,7 +186,11 @@ func (c *client) do(method, path string, body io.Reader, contentType string) (*h
 // so they never surface here). The raw envelope gives the user no direction.
 func (c *client) hint401(err error) error {
 	if api, ok := err.(*apiError); ok && api.Status == http.StatusUnauthorized && c.refreshSSH == "" && c.authHeader != "" {
-		api.Message += " — re-login: banyan login " + c.base
+		if c.envToken {
+			api.Message += " — BANYAN_TOKEN was rejected: check the token, and BANYAN_USER when it is set"
+		} else {
+			api.Message += " — re-login: banyan login " + c.base
+		}
 	}
 	return err
 }
@@ -239,6 +266,71 @@ func (c *client) getJSON(path string, out any) error {
 	return c.hint401(decodeResp(resp, out))
 }
 
+// response is one answered exchange: the status line, the headers and the
+// body as the server wrote it. --json prints the bytes verbatim;
+// json.Indent only adds whitespace between tokens, so no value is
+// re-encoded.
+type response struct {
+	status int
+	text   string // the status line's text: "200 OK"
+	header http.Header
+	body   []byte
+}
+
+// decode parses a JSON body into out.
+func (r *response) decode(out any) error {
+	return json.Unmarshal(r.body, out)
+}
+
+// call is the lane the API-backed commands ride (docs/client/cli.md §5b):
+// any method, any path, the answer kept raw. in, when not nil, is
+// JSON-encoded as the request body; out, when non-nil, receives a decoded
+// 2xx body. Every other status is an *apiError carrying the envelope's
+// code, so a 409 stays exit 1 and everything else exit 2 through cmdErr.
+func (c *client) call(method, path string, in, out any) (*response, error) {
+	var body io.Reader
+	var contentType string
+	if in != nil {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return nil, err
+		}
+		body, contentType = bytes.NewReader(raw), "application/json"
+	}
+	res, err := c.exchange(method, path, body, contentType, nil)
+	if err != nil {
+		return nil, err
+	}
+	if !res.ok() {
+		return nil, c.hint401(envelopeFrom(res.status, bytes.NewReader(res.body)))
+	}
+	if out != nil {
+		if err := res.decode(out); err != nil {
+			return nil, fmt.Errorf("%s %s: not the JSON the contract declares: %w", method, path, err)
+		}
+	}
+	return res, nil
+}
+
+// ok reports a 2xx.
+func (r *response) ok() bool { return r.status >= 200 && r.status <= 299 }
+
+// exchange sends one request and reads the whole answer, whatever its
+// status: `banyan api` prints failures as received. hdr adds or replaces
+// request headers (Content-Type included).
+func (c *client) exchange(method, path string, body io.Reader, contentType string, hdr http.Header) (*response, error) {
+	resp, err := c.doWith(method, path, body, contentType, hdr)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, &netError{err}
+	}
+	return &response{status: resp.StatusCode, text: resp.Status, header: resp.Header, body: raw}, nil
+}
+
 func (c *client) getBytes(path string) ([]byte, error) {
 	resp, err := c.rawGet(path)
 	if err != nil {
@@ -311,16 +403,29 @@ func decodeResp(resp *http.Response, out any) error {
 }
 
 func envelopeErr(resp *http.Response) error {
+	return envelopeFrom(resp.StatusCode, resp.Body)
+}
+
+// envelopeFrom turns a failure body into an *apiError. A body that is not
+// the gateway's envelope — the plain-text 401 of the auth fence, a proxy's
+// HTML error page — is quoted as the message when it is short enough to be
+// one; the raw text says more than "unexpected response" ever did.
+func envelopeFrom(status int, body io.Reader) error {
+	raw, _ := io.ReadAll(io.LimitReader(body, 4096))
 	var env struct {
 		Error struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&env); err == nil && env.Error.Code != "" {
-		return &apiError{Code: env.Error.Code, Message: env.Error.Message, Status: resp.StatusCode}
+	if json.Unmarshal(raw, &env) == nil && env.Error.Code != "" {
+		return &apiError{Code: env.Error.Code, Message: env.Error.Message, Status: status}
 	}
-	return &apiError{Code: "HTTP_" + resp.Status, Message: "unexpected response", Status: resp.StatusCode}
+	message := "unexpected response"
+	if text := strings.TrimSpace(string(raw)); text != "" && utf8.ValidString(text) && len(text) <= 200 && !strings.ContainsAny(text, "<>\n") {
+		message = text
+	}
+	return &apiError{Code: "HTTP_" + strconv.Itoa(status), Message: message, Status: status}
 }
 
 // --- typed API wrappers ---

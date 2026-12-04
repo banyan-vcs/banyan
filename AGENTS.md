@@ -38,8 +38,9 @@ v4 timeline-first, see `docs/design/data-model.md`).
 
 - HTTP contract: the protobuf IDL under `api/proto/banyan/v1` is the source
   of truth for every `/api/v1` and web-tier operation. Change the IDL first,
-  then `go generate ./api` (buf, protoc-gen-openapiv3, the normalizer) and
-  commit the regenerated `api/gen`; never edit a generated file by hand — CI
+  then `go generate ./api` (buf, protoc-gen-openapiv3, the normalizer,
+  oapi-codegen) and commit the regenerated `api/gen` and
+  `internal/apitypes/types.gen.go`; never edit a generated file by hand — CI
   regenerates and fails on any diff. A breaking change opens `banyan.v2`.
   Conventions: `api/README.md`.
 

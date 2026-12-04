@@ -132,5 +132,6 @@ jobs:
       - name: regenerate
         run: go generate ./api
       - name: diff
-        # A drift means a generated file was edited by hand or not regenerated.
-        run: test -z "$(git status --porcelain -- api)"
+        # A drift means a generated file was edited by hand or not regenerated:
+        # the document under api/gen or the CLI's Go types under internal/apitypes.
+        run: test -z "$(git status --porcelain -- api internal/apitypes)"

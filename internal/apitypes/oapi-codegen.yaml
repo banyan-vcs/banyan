@@ -1,0 +1,10 @@
+# oapi-codegen.yaml — the last step of the generation chain (api/README.md):
+# Go types for the CLI out of the contract's component schemas. Run through
+# go generate ./api; the version is pinned there.
+package: apitypes
+generate:
+  models: true
+output-options:
+  # Every schema is exported: the CLI picks its types by hand, and there are
+  # no generated operations for the pruner to follow.
+  skip-prune: true

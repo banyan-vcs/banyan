@@ -114,9 +114,11 @@ func normalizeLegacyDash(argv []string) []string {
 // hand-rolled parser only accepted them before the subcommand — a superset).
 func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 	wsRoot := "."
+	flags = apiFlags{} // Run builds a tree per invocation; no state may leak between them
 	root := &cobra.Command{
-		Use:   "banyan",
-		Short: "thin client for a banyan server (docs/client/cli.md)",
+		Use:     "banyan",
+		Short:   "thin client for a banyan server (docs/client/cli.md)",
+		Version: currentBuild().Version,
 		Long: `A smart remote control over the JSON API: minimal download (view tree +
 checkout blobs, never the commit closure), history questions answered
 server-side, a content-addressed local cache instead of a .git directory.
@@ -125,6 +127,12 @@ Workspace commands run inside a clone — any subdirectory — or with -C.
 The credential store defaults to ~/conf/banyan.yaml (BANYAN_CONFIG
 overrides; --config wins) and holds every logged-in host plus the default.
 
+--server and -R pick the server and the repository for the commands that
+talk to the REST contract directly (api, whoami; the contract itself is
+served at /api/v1/openapi.json); without them the enclosing workspace
+answers. BANYAN_TOKEN is a credential without a login, and --json / --jq
+take the server's answer instead of prose.
+
 Exit codes: 0 ok · 1 conflict · 2 server/usage error · 3 network`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -132,6 +140,11 @@ Exit codes: 0 ok · 1 conflict · 2 server/usage error · 3 network`,
 	pf := root.PersistentFlags()
 	pf.StringVarP(&wsRoot, "cd", "C", ".", "run as if banyan was started in <dir>")
 	pf.StringVar(&configOverride, "config", "", "credential/config store (default ~/conf/banyan.yaml)")
+	pf.StringVarP(&flags.repo, "repo", "R", "", "repository: a name, or a clone URL that also names the server (default: the workspace's)")
+	pf.StringVar(&flags.server, "server", "", "server URL (default: the workspace's, BANYAN_SERVER, or the default host)")
+	pf.StringVar(&flags.sub, "subtree", "", "subtree view of the repository (default: the workspace's, or the -R URL's)")
+	pf.BoolVar(&flags.json, "json", false, "print the server's answer as JSON instead of text")
+	pf.StringVar(&flags.jq, "jq", "", "filter the answer with a jq expression (a string prints raw, one result per line)")
 
 	root.AddCommand(
 		newCloneCmd(&wsRoot, stdout, stderr),
@@ -154,6 +167,9 @@ Exit codes: 0 ok · 1 conflict · 2 server/usage error · 3 network`,
 		newMergeRequestCmd(&wsRoot, stdout, stderr),
 		newImportCmd(&wsRoot, stdout, stderr),
 		newUserCmd(stdout, stderr),
+		newAPICmd(&wsRoot, stdout, stderr),
+		newWhoamiCmd(&wsRoot, stdout, stderr),
+		newVersionCmd(&wsRoot, stdout, stderr),
 	)
 	return root
 }
