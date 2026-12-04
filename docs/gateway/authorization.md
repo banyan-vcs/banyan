@@ -210,7 +210,9 @@ write 级行为**——read 域凭证在两个铸造端点一律 403，PAT 铸�
 `banyan logout` 在删本地凭证前 **best-effort 自吊销**（明文在手，
 `DELETE /api/v1/auth/tokens/<sha256>` 本户端点；网络失败不阻塞本地登出）。
 服务器经 `/api/v1/proto` 广播 `ssh`（`ssh.advertise`）与 `web`（`web_url`）
-地址——两个都是可选配置，未广告即该路径不可用。CLI 另接受克隆 URL 的
+地址——两个都是可选配置，未广告即该路径不可用；`banyan merge-request open`
+打印的链接落在广播的 `web` 上，没广播时落在所连服务器的源上（demo 的
+`auth-demo.yaml` 配了这一项：网关与 web 控制台是两个源）。CLI 另接受克隆 URL 的
 userinfo 作为 Basic 凭证（静态表/既有 PAT 形态）。
 
 **scope 是上限不是旁路**：`Identity.Scope`（read < write < admin）由

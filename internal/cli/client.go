@@ -257,15 +257,6 @@ func (c *client) postRawOn(hc *http.Client, path string, in any) (*http.Response
 	return resp, c.hint401(err)
 }
 
-func (c *client) getJSON(path string, out any) error {
-	resp, err := c.do(http.MethodGet, path, nil, "")
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	return c.hint401(decodeResp(resp, out))
-}
-
 // response is one answered exchange: the status line, the headers and the
 // body as the server wrote it. --json prints the bytes verbatim;
 // json.Indent only adds whitespace between tokens, so no value is
@@ -587,80 +578,4 @@ func (c *client) sync(repo, sub, branch string) (*syncResponse, error) {
 
 func (c *client) getObject(repo, oid string) ([]byte, error) {
 	return c.getBytes("/api/v1/objects?repo=" + url.QueryEscape(repo) + "&oid=" + url.QueryEscape(oid))
-}
-
-// --- merge requests (docs/design/merge-requests.md) ---
-
-type mergeRequestInfo struct {
-	IID         int64  `json:"iid"`
-	Title       string `json:"title"`
-	Source      string `json:"source"`
-	Target      string `json:"target"`
-	State       string `json:"state"`
-	Author      string `json:"author"`
-	MergeCommit string `json:"merge_commit"`
-	MergedBy    string `json:"merged_by"`
-	URL         string `json:"url"`
-}
-
-type mergeRequestView struct {
-	mergeRequestInfo
-	Mergeable         bool     `json:"mergeable"`
-	Conflicts         []string `json:"conflicts"`
-	Approvals         []string `json:"approvals"`
-	RequiredApprovals int      `json:"required_approvals"`
-	RuleLevel         string   `json:"rule_level"`
-}
-
-func (c *client) mergeRequestList(repo, state string) ([]mergeRequestInfo, error) {
-	q := url.Values{"repo": {repo}}
-	if state != "" {
-		q.Set("state", state)
-	}
-	var out struct {
-		MergeRequests []mergeRequestInfo `json:"merge_requests"`
-	}
-	if err := c.getJSON("/api/v1/repos/"+url.PathEscape(repo)+"/merge-requests?"+q.Encode(), &out); err != nil {
-		return nil, err
-	}
-	return out.MergeRequests, nil
-}
-
-func (c *client) mergeRequestGet(repo string, iid int64) (*mergeRequestView, error) {
-	var out mergeRequestView
-	path := "/api/v1/repos/" + url.PathEscape(repo) + "/merge-requests/" + strconv.FormatInt(iid, 10)
-	if err := c.getJSON(path, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-func (c *client) mergeRequestOpen(repo, source, target, title string) (*mergeRequestInfo, error) {
-	var out mergeRequestInfo
-	body := map[string]string{"source": source, "target": target, "title": title}
-	if err := c.post("/api/v1/repos/"+url.PathEscape(repo)+"/merge-requests", body, &out); err != nil {
-		return nil, err
-	}
-	// The server owns no web origin — the client knows the host it talks
-	// to, so the shareable URL (/r/<repo>/-/merge_requests/<iid>,
-	// docs/design/merge-requests.md §4) is derived here when the response
-	// carries none.
-	if out.URL == "" && out.IID > 0 {
-		out.URL = c.base + "/r/" + url.PathEscape(repo) + "/-/merge_requests/" + strconv.FormatInt(out.IID, 10)
-	}
-	return &out, nil
-}
-
-func (c *client) mergeRequestPostVoid(repo string, iid int64, action string) error {
-	path := "/api/v1/repos/" + url.PathEscape(repo) + "/merge-requests/" + strconv.FormatInt(iid, 10) + "/" + action
-	return c.post(path, map[string]string{}, nil)
-}
-
-func (c *client) mergeRequestMerge(repo string, iid int64, message string) (*mergeRequestInfo, error) {
-	var out mergeRequestInfo
-	path := "/api/v1/repos/" + url.PathEscape(repo) + "/merge-requests/" + strconv.FormatInt(iid, 10) + "/merge"
-	if err := c.post(path, map[string]string{"message": message}, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
 }

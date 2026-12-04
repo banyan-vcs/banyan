@@ -323,6 +323,11 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   `--from` 也接受 tag 名、对象 id 或至少 4 位的缩写 id；名字单段无斜杠（时间线模型）。`rename` 是
   两笔写（先建新再删旧，第二笔失败时第一笔留着并在消息里说明）。默认分支的
   删除要 `--force`：无鉴权服务的服务器并不拒绝这件事，这道闸在 CLI。
+  `rule ls` | `rule set <branch> --level protected|merge-request-only
+  [--approvals N]` | `rule delete <branch>` 是分支保护（docs/design/merge-requests.md）：
+  `protected` 只有 owner 直推，`merge-request-only` 谁都不能直推、变更经 MR 且要
+  N 个审批（不填是 1）。读是成员的事，写要管理员，由服务端判；这里的分支名可以
+  带斜杠。
 - `banyan tag`（裸=ls）| `ls` | `create <name> [-m <message>] [--at <rev>]` |
   `delete <name>`：带 `-m` 是注释标签——tag 对象在本地按仓库算法哈希、经
   `objects/content` 上传，引用指向 tag 对象，git 广告照常剥离（`^{}`）。
@@ -360,6 +365,17 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   `--json` 不改它们；`--jq` 把整段字节当一个字符串处理。
   `log <path>` 现在文件、目录都答得对：服务端原先把文件路径当目录走，答
   出来正好取反（T138）。
+- `banyan merge-request ls [state]` | `open <source> <target> <title...> [-d <text>]` |
+  `show <iid>` | `approve|unapprove <iid>` | `merge <iid> [-m <message>]` |
+  `close|reopen <iid>` | `comments <iid>` | `comment <iid> <body...>` |
+  `review <iid> <approve|request-changes|comment> [body...]` |
+  `resolve|unresolve <iid> <id>` | `diff <iid> [--path <p>]`：原先只认工作区，
+  现在走同一条通道。`ls` 不带 `-R` 时列所有仓库，行首多一个仓名（序号是按仓库
+  发的）。`comment` 可以锚到文件（`--path` 要配 `--side old|new` 和 `--line`）
+  或回复线程（`--reply <线程头 id>`）；正文是位置参数，单独一个 `-` 读 stdin。
+  `review request-changes` 会挡住合并，直到同一位评审人再批；`resolve` 只对线程头
+  生效，回复不是线程头。`diff` 是合并基到源分支头的补丁，与网页上看到的一致。
+  退出码：合并门没过是 409（1），其余服务端拒绝是 2。
 
 带 `[repo]` 的子命令把仓库名放位置参数；不带时取 `-R` 或所在工作区。
 `--json` 在命令恰好对应一次调用时打印服务端应答原样；做了筛选或拼接的
@@ -471,11 +487,17 @@ sync。本地段含 merge 提交 → 400 `SYNC_UNSUPPORTED`（exit 2）。根工
 exit 2。**何时遇到真分歧**：所有顺序入口都有守卫（thin commit 的
 base-moved、子树 push 的投影守卫、root push 的织入尖守卫）——该状态只产生
 于守卫过检后、CAS 落地前的并发窗口；sync 即该窗口的收口工具。
-### 3.10 merge requests（2026-11-20 落地，T105）
+### 3.10 merge requests（2026-11-20 落地，T105；2026-12-04 上 API 通道，T139）
 
-`banyan merge-request ls [state]` / `merge-request open <source> <target> <title...>` / `merge-request show <iid>` /
-`merge-request approve <iid>` / `merge-request merge <iid>` / `merge-request close|reopen <iid>`——对工作区 repo 驱动
-merge request 生命周期（docs/design/merge-requests.md）。合并完全在服务端：三方合并 raw 时间线
-头、审批门计数（作者不可自批）、保护档执法（merge-request-only 分支直推任何人都被拒）。merge
-默认消息服务端生成；409 = 冲突/目标移动/审批不足，`merge-request show` 看冲突路径。
+`banyan merge-request ls [state]` / `merge-request open <source> <target> <title...> [-d <text>]` /
+`merge-request show <iid>` / `approve|unapprove <iid>` / `merge <iid> [-m <message>]` /
+`close|reopen <iid>` / `comments <iid>` / `comment <iid> <body...>` /
+`review <iid> <approve|request-changes|comment> [body...]` / `resolve|unresolve <iid> <id>` /
+`diff <iid> [--path <p>]`——仓库取 `-R` 的或所在工作区的，不需要工作区（§5b）。
+`open` 打印 `!<iid> <url>`：链接落在服务端广播的 web 控制台地址上（配置
+`web_url`，经 `/api/v1/proto`），没广播时落在所连服务器的源上。
+合并完全在服务端：三方合并 raw 时间线头、审批门计数（作者不可自批）、保护档执法
+（merge-request-only 分支直推任何人都被拒）。merge 默认消息服务端生成；
+409 = 冲突/目标移动/审批不足/评审人请求变更，`merge-request show` 看冲突路径、
+审批数和谁在阻塞。
 

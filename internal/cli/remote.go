@@ -178,7 +178,15 @@ func (r *remote) query(extra url.Values) string {
 			q.Add(k, v)
 		}
 	}
-	return "?" + q.Encode()
+	return withQuery("", q)
+}
+
+// withQuery appends a query string when it has one.
+func withQuery(path string, q url.Values) string {
+	if len(q) == 0 {
+		return path
+	}
+	return path + "?" + q.Encode()
 }
 
 // subtree is the repository's subtree view as the request types take it:
