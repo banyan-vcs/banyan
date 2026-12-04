@@ -878,7 +878,7 @@ func (s *SQLMetaStore) ListHooks(ctx context.Context, repo string) ([]HookInfo, 
 }
 
 func (s *SQLMetaStore) SetHook(ctx context.Context, repo string, h HookInfo) error {
-	if err := h.validate(); err != nil {
+	if err := h.Valid(); err != nil {
 		return err
 	}
 	if err := s.ormFenceReject(s.orm.WithContext(ctx), repo); err != nil {

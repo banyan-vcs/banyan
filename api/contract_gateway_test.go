@@ -98,6 +98,43 @@ func TestContractGatewayOperationsReachAHandler(t *testing.T) {
 	}
 }
 
+// TestContractGatewayNeverAnswersInternal asks every gateway operation for
+// names that do not exist, twice: with credentials, and on a server that
+// has no auth service. Whatever a handler answers to that is its own — a
+// 404, a 400, a 409, the 501 of an auth endpoint. 500 INTERNAL is a bug:
+// an error nobody translated, a nil dereference. On the second server the
+// dereference is a panic, caught here as one; on the wire it only ever
+// showed as a dropped connection, which no plane turns into a status.
+func TestContractGatewayNeverAnswersInternal(t *testing.T) {
+	authed, _ := newGateway(t)
+	ms := meta.NewMemoryMetaStore()
+	objects := storage.NewObjectService(ms, storage.NewLocalShardStore(t.TempDir()), []storage.Node{{ID: "t1", Local: true}}, model.SHA1)
+	off := http.NewServeMux()
+	rpc.NewServer(ms, objects, model.SHA1).Register(off) // no Auth: authorization is off
+
+	schemas := schemasOf(loadContract(t))
+	for _, op := range operations(loadContract(t)) {
+		if op.Tier != "gateway" {
+			continue
+		}
+		where := strings.ToUpper(op.Method) + " " + op.Path
+		t.Run(where, func(t *testing.T) {
+			for _, plane := range []struct {
+				name string
+				h    http.Handler
+				user string
+			}{
+				{"with credentials", authed, "alice"},
+				{"authorization off", off, ""},
+			} {
+				var rec *httptest.ResponseRecorder
+				require.NotPanics(t, func() { rec = send(plane.h, requestFor(schemas, op, unknownValues), plane.user, "pw") }, "%s, %s", where, plane.name)
+				require.NotEqual(t, http.StatusInternalServerError, rec.Code, "%s, %s: %s", where, plane.name, rec.Body.String())
+			}
+		})
+	}
+}
+
 // TestContractGatewayCoversTheServer is the reverse angle: what the server
 // registers and dispatches on is in the document. net/http offers no list
 // of a ServeMux's patterns, so the registrations are read from the two
