@@ -113,6 +113,9 @@ the second one fails the first stays, and the message says so.`,
 			}),
 		})
 	}
+	if f.noun == "branch" {
+		parent.AddCommand(newBranchRuleCmd(wsRoot, stdout, stderr))
+	}
 	return parent
 }
 

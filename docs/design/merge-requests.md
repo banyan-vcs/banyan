@@ -66,7 +66,7 @@ advertised OID 为 merge_commit**（可分享链接必须在 fresh clone 里可�
   `?view=split|unified`，view 另存 localStorage、URL 优先）——粘贴链接落在分享时的
   视图；未知 IID 页内 not found。history 的 ref 同轮改为 `?ref=`（`:ref` 路径参数永
   远匹配不到带 `/` 的分支名，旧链接 301 到查询参数形态）。
-- **CLI**：`banyan merge-request ls|open|show|approve|merge|close|reopen`（工作区 repo）。
+- **CLI**：`banyan merge-request ls|open|show|approve|unapprove|merge|close|reopen|comments|comment|review|resolve|unresolve|diff`（`-R` 指仓库，或工作区 repo；docs/client/cli.md §5b）；分支保护是 `banyan branch rule ls|set|delete`。
 
 ## 4a. 评审机制（讨论、锚、结论）
 
