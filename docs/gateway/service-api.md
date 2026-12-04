@@ -145,8 +145,10 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 
 - 鉴权：`Authorization: Basic <user>:<token>`——口令位置放 PAT（`banyan_…`）或 12 小时
   CLI 会话；用户名可为空，只送 token 亦可（docs/gateway/authorization.md §8、§8a）。
-  `/api/v1/proto`、`/api/v1/auth/login` 与契约两端点匿名；其余未认证答 401
-  text/plain 并带 `WWW-Authenticate: Basic`（契约里 `security: [{}]` 即匿名）；
+  `/api/v1/proto`、`/api/v1/auth/login` 与契约端点匿名；其余未认证答 401
+  text/plain 并带 `WWW-Authenticate: Basic`（契约里 `security: [{}]` 即匿名）。
+  `/api/v1/` 下没有任何操作认领的路径答 404 信封 `NOT_FOUND`，任何方法、不要凭证，
+  与嵌入它的进程在 `/` 上挂了什么无关；
 - 缓存：读响应 `ETag: <视图 head OID>`，不可变可缓存；
 - 错误信封（前端翻译 HTTP 状态，CLI 翻译退出码）：
 

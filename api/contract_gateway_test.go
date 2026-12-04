@@ -62,11 +62,14 @@ var unknownValues = map[string]string{
 
 // TestContractGatewayOperationsReachAHandler is the forward angle: each
 // documented method and path is routed. The probe carries names that do
-// not exist, so the handler's own answer is a 404 envelope or a refusal;
-// the mux's own 404 (plain text) and a handler's "want ..." 404 (no such
-// sub-route) both mean the document describes a route the server lacks.
+// not exist, so the handler's own answer is a 404 envelope or a refusal.
+// Three answers mean the document describes a route the server lacks: the
+// mux's own 404 (plain text), the catch-all's for a path no operation owns
+// (an envelope too, told apart by its words) and a handler's "want ..." 404
+// (no such sub-route).
 func TestContractGatewayOperationsReachAHandler(t *testing.T) {
 	mux, _ := newGateway(t)
+	unowned := send(mux, httptest.NewRequest(http.MethodGet, "/api/v1/no/such/route", nil), "", "").Body.String()
 	doc := loadContract(t)
 	schemas := schemasOf(doc)
 	for _, op := range operations(doc) {
@@ -79,6 +82,7 @@ func TestContractGatewayOperationsReachAHandler(t *testing.T) {
 			require.NotEqual(t, http.StatusMethodNotAllowed, rec.Code, "%s answers 405: %s", where, rec.Body.String())
 			if rec.Code == http.StatusNotFound {
 				require.True(t, isEnvelope(rec), "%s: the mux has no route for it: %q", where, rec.Body.String())
+				require.NotEqual(t, unowned, rec.Body.String(), "%s: no handler owns it, the catch-all answered", where)
 				var body map[string]any
 				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 				msg, _ := lookup(body, "error", "message").(string)

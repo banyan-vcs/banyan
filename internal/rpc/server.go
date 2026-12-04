@@ -94,6 +94,16 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/diff", s.authn(s.handleDiff))                         // path diff (docs/project/roadmap.md M2)
 	mux.HandleFunc("/api/v1/blame", s.authn(s.handleBlame))                       // recursive blame (docs/project/roadmap.md M3)
 	s.registerContract(mux)                                                       // /api/v1/openapi.json — the contract, anonymous (api/README.md)
+	// A path under /api/v1 that no operation owns answers the envelope's
+	// NOT_FOUND. Without this the mux fell through to whatever serves "/":
+	// in banyand the root banner, a 200 that `banyan api` took for an answer.
+	mux.HandleFunc("/api/v1/", notFound)
+}
+
+// notFound is what an unknown API path answers, whatever plane embeds the
+// server: a failure a client can branch on.
+func notFound(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "no such endpoint"}})
 }
 
 // authn wraps a handler with the authentication requirement (no-op without
