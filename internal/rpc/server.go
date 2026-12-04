@@ -474,6 +474,18 @@ func (s *Server) handleFetchTrees(w http.ResponseWriter, r *http.Request) {
 	if !res.Head.IsZero() {
 		w.Header().Set("ETag", "\""+string(res.Head)+"\"")
 	}
+	// The contract types these collections as non-null (api/README.md): where
+	// the service has none, every framing carries empty ones. The binary
+	// header is JSON too, and must decode to what the JSON face decodes to.
+	if res.Trees == nil {
+		res.Trees = map[string][]byte{}
+	}
+	if res.Blobs == nil {
+		res.Blobs = map[string][]byte{}
+	}
+	if res.Pending == nil {
+		res.Pending = []string{}
+	}
 	// Binary framing on request ("format":"bin") — the thin CLI's dominant
 	// transfer drops JSON's base64 +33% (docs/operations/performance.md P1-2). JSON stays default.
 	// "binz" is the v2 framing: per-record zlib + delta records (§9 A1+C) —
@@ -593,6 +605,9 @@ func (s *Server) handleRefs(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			writeServiceErr(w, err)
 			return
+		}
+		if refs == nil {
+			refs = []service.Ref{} // JSON null would crash a typed client (the token-layer precedent)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"repo": repo, "refs": refs})
 	case http.MethodPost:
