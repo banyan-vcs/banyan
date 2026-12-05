@@ -164,7 +164,7 @@ type errEnvelope struct {
 
 func statusFor(code string) int {
 	switch code {
-	case "CONFLICT_BASE_MOVED", "CONFLICT_REF_CAS", "CONFLICT_SYNC_CONFLICT", "CONFLICT_MERGE_REQUEST", "CONFLICT_GROUP", "CONFLICT_REPO_NAME":
+	case "CONFLICT_BASE_MOVED", "CONFLICT_REF_CAS", "CONFLICT_SYNC_CONFLICT", "CONFLICT_MERGE_REQUEST", "CONFLICT_GROUP", "CONFLICT_REPO_NAME", "CONFLICT_REPO_RENAMING":
 		return http.StatusConflict
 	case "SYNC_UNSUPPORTED", "FORCE_REQUIRED":
 		return http.StatusBadRequest
@@ -744,9 +744,38 @@ func (s *Server) handleRepos(w http.ResponseWriter, r *http.Request) {
 
 // --- GET/PUT /api/v1/repos/<repo>/placement: per-repo replica target (docs/storage/ha.md §6) ---
 
+// handleRepoDelete removes a repository (docs/storage/storage.md §6): the
+// stored objects first, then the registry row and every row keyed by the
+// name. Management, so admin (docs/gateway/authorization.md §5). An unknown
+// repository answers 404 rather than a second 200: the caller may have
+// misspelled the name.
+func (s *Server) handleRepoDelete(w http.ResponseWriter, r *http.Request, repo string) {
+	if r.Method != http.MethodDelete {
+		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "DELETE"}})
+		return
+	}
+	if !s.requireAdmin(w, r, repo) {
+		return
+	}
+	if _, err := s.Meta.GetRepo(r.Context(), repo); err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	if err := s.Objects.DeleteRepo(r.Context(), repo); err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/api/v1/repos/")
 	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	// The repository itself, with no sub-resource after it.
+	if len(parts) == 1 {
+		s.handleRepoDelete(w, r, parts[0])
+		return
+	}
 	if len(parts) >= 2 && parts[1] == "merge-requests" {
 		s.handleMergeRequests(w, r, parts)
 		return

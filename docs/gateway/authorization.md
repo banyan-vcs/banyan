@@ -241,7 +241,7 @@ upstream console 形态不包裹（console 自有 PAT 体系，网关验签名�
 
 ## 8b. RPC 细粒度授权（同一扩展缝）
 
-管理端点（repack、rename、force-push 开关、placement、hooks、
+管理端点（repack、rename、repo delete、force-push 开关、placement、hooks、
 `cluster/nodes`、`meta/backup`）经 `auth.AdminChecker`——**可选接口**，
 策略实现它才生效，不实现维持原认证门（远端快照网关向后兼容）：
 StaticPolicy=管理员表；UpstreamPolicy=console 快照 Admins；

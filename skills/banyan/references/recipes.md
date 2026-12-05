@@ -194,6 +194,10 @@ banyan group create platform -d "platform tooling"
 banyan -R demo repo edit --group platform
 ```
 
+`repo delete <repo>` removes a repository for good — its refs, merge
+requests, rules, members and stored objects — and only an administrator's
+credential can call it. Ask first, and spell the name back in the question.
+
 ## Which merge requests wait, across every repository
 
 ```sh

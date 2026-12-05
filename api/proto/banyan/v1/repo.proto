@@ -125,6 +125,10 @@ message RenameRepoResponse {
   string to = 2 [(google.api.field_behavior) = REQUIRED];
 }
 
+message DeleteRepoRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
 message GetForcePushRequest {
   string repo = 1 [(google.api.field_behavior) = REQUIRED];
 }
@@ -273,6 +277,22 @@ service RepoService {
     option (google.api.http) = {
       post: "/api/v1/repos/{repo}/rename"
       body: "*"
+    };
+  }
+  // Remove a repository with everything keyed by it: refs, merge requests
+  // and their discussion, branch rules, members, the group label, hooks,
+  // and its stored objects. Admin. An unknown repository answers 404; a
+  // rename still in flight over the name is a conflict, and it passes.
+  rpc DeleteRepo(DeleteRepoRequest) returns (OkResponse) {
+    option (google.api.http) = {delete: "/api/v1/repos/{repo}"};
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "409"
+        value: {
+          description: "CONFLICT_REPO_RENAMING: a rename of the repository is in flight. Retry when it settles."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
     };
   }
   // The repository's force-push switch.

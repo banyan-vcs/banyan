@@ -2792,6 +2792,76 @@
       },
       "x-banyan-tier": "gateway"
     },
+    "/api/v1/repos/{repo}": {
+      "delete": {
+        "operationId": "RepoService_DeleteRepo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            },
+            "description": "OkResponse is what simple mutations answer."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "FORBIDDEN: the credential lacks the rank this write needs, or a branch rule fences the target."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "CONFLICT_REPO_RENAMING: a rename of the repository is in flight. Retry when it settles."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "Remove a repository with everything keyed by it: refs, merge requests and their discussion, branch rules, members, the group label, hooks, and its stored objects. Admin. An unknown repository answers 404; a rename still in flight over the name is a conflict, and it passes.",
+        "tags": [
+          "Repos"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
     "/api/v1/repos/{repo}/branch-rules": {
       "get": {
         "operationId": "BranchRuleService_ListBranchRules",

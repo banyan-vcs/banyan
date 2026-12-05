@@ -65,6 +65,7 @@ required`.
 | `CONFLICT_REF_CAS` | `branch` / `tag` create and delete | the ref is not at the head you listed | `branch ls` again |
 | `CONFLICT_MERGE_REQUEST` | `merge-request merge` | approvals short, a reviewer blocks, the trees conflict, or the target moved | `merge-request show <iid>` |
 | `CONFLICT_REPO_NAME` | `repo create`, `repo rename` | a repository of that name exists, or a rename retired the name | `repo ls`; pick another name — not a retry |
+| `CONFLICT_REPO_RENAMING` | any write, `repo delete` | a rename of the repository is in flight; a fence stands over the name until it settles | wait a moment, then the same call again |
 | `NOT_FOUND` | anything | no such repository, ref, merge request, token or path; `file ls` on an empty repository. From `api`: a path no operation owns | check the names; `repo ls`, `branch ls`; the endpoint against `references/rest.md` |
 | `INVALID_ARG` | anything | malformed input: a bad iid, a reply named where a thread head is wanted, a key or a hook that does not validate, a removal that names no path the branch has | fix the arguments |
 | `FORCE_REQUIRED` | `branch delete`, `POST /api/v1/refs` | the ref is the repository's default branch and the request did not say so with `force` | nothing was deleted; `--force` deletes it, and a clone answers empty from then on |

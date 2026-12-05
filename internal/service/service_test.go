@@ -223,6 +223,13 @@ func TestTranslateTakenRepoName(t *testing.T) {
 	assert.Equal(t, "CONFLICT_REPO_NAME", code)
 }
 
+// A rename fence over the name is a state that passes: the write is a
+// conflict to retry. It answered INTERNAL.
+func TestTranslateRenameFence(t *testing.T) {
+	code, _ := Translate(fmt.Errorf("%w: demo", meta.ErrRepoRenaming))
+	assert.Equal(t, "CONFLICT_REPO_RENAMING", code)
+}
+
 // A removal that names no entry of the base is the caller's mistake. It
 // was dropped in silence, and the commit landed empty.
 func TestCreateCommitRefusesAbsentRemoval(t *testing.T) {

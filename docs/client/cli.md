@@ -77,7 +77,7 @@ pack 协商留给 git 协议面（含 have 减除，docs/storage/indexing-packin
 |---|---|---|
 | `git branch` | `banyan branch`（裸=ls）· `create`/`delete`/`rename` | `/api/v1/refs`；写走引用 CAS（§5b） |
 | `git tag` | `banyan tag`（裸=ls）· `create [-m]`/`delete` | 同上；带 `-m` 是注释标签，对象经 `objects/content` 上传 |
-| 远端建仓 | `banyan repo`（裸=ls）· `create`/`show`/`edit`/`rename`/`members` | `/api/v1/repos` 及子资源 |
+| 远端建仓 | `banyan repo`（裸=ls）· `create`/`show`/`edit`/`delete`/`rename`/`members` | `/api/v1/repos` 及子资源 |
 | —— | `banyan group`· `ls`/`create`/`delete`/`members` | `/api/v1/groups` 及成员 |
 
 ### 3.5 工作流与运维（后续里程碑）
@@ -338,11 +338,12 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   `objects/content` 上传，引用指向 tag 对象，git 广告照常剥离（`^{}`）。
 - `banyan repo`（裸=ls，原先报错）| `ls` | `create <name> [-d <text>]
   [--parent <repo>] [--group <name>]` | `show [repo]` | `edit [repo]` |
-  `rename <old> <new>` | `members [repo]` | `member add|remove [repo] <user>`：
-  仓库没有删除操作，API 上本来就没有。`edit` 给了哪个旗标就发哪次 PUT
-  （`--description`/`--group`/`--parent`），空值即清除。`create` 撞上已有的
-  名字、`rename` 落到已被占用的名字，是服务端的 409 `CONFLICT_REPO_NAME`，
-  退出码 1。
+  `delete [repo]` | `rename <old> <new>` | `members [repo]` | `member add|remove [repo] <user>`：
+  `edit` 给了哪个旗标就发哪次 PUT（`--description`/`--group`/`--parent`），
+  空值即清除。`create` 撞上已有的名字、`rename` 落到已被占用的名字，是服务端
+  的 409 `CONFLICT_REPO_NAME`，退出码 1。`delete` 走 `DELETE /api/v1/repos/<repo>`，
+  不可撤销——仓库连同它的 MR、分支规则、成员、钩子和存储对象一起删；管理员
+  才能调（403），不存在的名字答 404，和 `group delete` 一样不问确认。
 - `banyan group`（裸=ls）| `ls` | `create` | `delete` | `members` | `member add|remove`：组的成员表
   被打了该组标签的仓库继承（`repo members` 里标 `via group`）。`delete` 不问
   确认——非交互是本 CLI 的约定。

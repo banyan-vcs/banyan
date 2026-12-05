@@ -1,9 +1,8 @@
 // repos.go — the repository and group families (docs/client/cli.md §5b):
 // the registry, its labels, hierarchy and membership, all over the REST
 // contract. A bare `banyan repo` or `banyan group` lists (repo used to
-// refuse); the rest is repo create | show | edit | rename | members |
-// member, and group create | delete | members | member. No repository is
-// ever deleted over the API — there is no such operation to wrap.
+// refuse); the rest is repo create | show | edit | delete | rename |
+// members | member, and group create | delete | members | member.
 package cli
 
 import (
@@ -32,10 +31,11 @@ func newRepoCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 	}
 	parent := &cobra.Command{
 		Use:   "repo",
-		Short: "repositories: ls (bare) | create | show | edit | rename | members | member",
+		Short: "repositories: ls (bare) | create | show | edit | delete | rename | members | member",
 		Long: `The repository registry over the REST contract. Bare, or as repo ls, it
-lists every repository the server holds as a tree. A repository is never
-deleted over the API.
+lists every repository the server holds as a tree. repo delete removes a
+repository for good, with everything keyed by its name; it takes an
+administrator and there is no undo.
 
 A subcommand about one repository takes its name as a positional; without
 one it is -R's, or the enclosing workspace's.`,
@@ -47,6 +47,7 @@ one it is -R's, or the enclosing workspace's.`,
 		newRepoCreateCmd(wsRoot, stdout, stderr),
 		newRepoShowCmd(wsRoot, stdout, stderr),
 		newRepoEditCmd(wsRoot, stdout, stderr),
+		newRepoDeleteCmd(wsRoot, stdout, stderr),
 		newRepoRenameCmd(wsRoot, stdout, stderr),
 		newRepoMembersCmd(wsRoot, stdout, stderr),
 		newRepoMemberCmd(wsRoot, stdout, stderr),
@@ -126,6 +127,29 @@ names: --parent "" moves the repository back to the root.`,
 	cmd.Flags().StringVar(&c.group, "group", "", "label it with this group")
 	cmd.Flags().StringVar(&c.parent, "parent", "", "move it under this repository")
 	return cmd
+}
+
+// newRepoDeleteCmd wraps DELETE /api/v1/repos/{repo}. It asks nothing: the
+// server has already answered for the name (404 for one that is not there)
+// and for the rank (403), and a prompt is nothing an agent can answer.
+func newRepoDeleteCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
+	return &cobra.Command{
+		Use:   "delete [repo]",
+		Short: "delete a repository with everything keyed by it (admin; there is no undo)",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
+			r, err := r.scoped(args)
+			if err != nil {
+				return err
+			}
+			_, done, err := r.call(out, http.MethodDelete, "/api/v1/repos/"+url.PathEscape(r.repo), nil, nil)
+			if err != nil || done {
+				return err
+			}
+			fmt.Fprintf(out.stdout, "deleted repository %s\n", r.repo)
+			return nil
+		}),
+	}
 }
 
 func newRepoRenameCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {

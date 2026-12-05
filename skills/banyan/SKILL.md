@@ -162,8 +162,9 @@ them are in `references/json-and-errors.md`.
 
 ## Ask first
 
-Merging a merge request. Closing or reopening one. Deleting a branch or a
-tag (deleting the default branch needs `--force`; that pause is meant).
+Merging a merge request. Closing or reopening one. Deleting a repository.
+Deleting a branch or a tag (deleting the default branch needs `--force`;
+that pause is meant).
 Writing to the default branch, or to any branch with a rule. Changing or
 removing a branch rule. Minting a token with the `admin` scope or without
 an expiry. Revoking a token you did not create. Changing a password. Say
