@@ -107,6 +107,110 @@ func dropAllTables(t *testing.T, s *SQLMetaStore) {
 	}
 }
 
+// seedRepoRows writes one row into every table the optional stores keep by
+// repository name, so a rename and a delete can be held to carrying and
+// dropping all of them. The group eng must exist.
+func seedRepoRows(t *testing.T, m MetaStore, repo string) {
+	t.Helper()
+	ctx := context.Background()
+	if mr, ok := m.(MergeRequestStore); ok {
+		if _, err := mr.CreateMergeRequest(ctx, MergeRequestInfo{Repo: repo, Title: "one", Source: "feat", Target: "main",
+			State: MergeRequestStateOpen, Author: "alice", SourceHead: "a1", CreatedAt: 1, UpdatedAt: 1}); err != nil {
+			t.Fatalf("seed merge request: %v", err)
+		}
+		if err := mr.AddApproval(ctx, repo, 1, "bob", 2); err != nil {
+			t.Fatalf("seed approval: %v", err)
+		}
+	}
+	if cs, ok := m.(MergeRequestCommentStore); ok {
+		if _, err := cs.CreateMergeRequestComment(ctx, MergeRequestComment{Repo: repo, IID: 1, Author: "alice", Kind: CommentKindComment, Body: "first", CreatedAt: 1}); err != nil {
+			t.Fatalf("seed comment: %v", err)
+		}
+	}
+	if br, ok := m.(BranchRuleStore); ok {
+		if err := br.PutBranchRule(ctx, BranchRule{Repo: repo, Branch: "main", Level: RuleProtected, Approvals: 1}); err != nil {
+			t.Fatalf("seed branch rule: %v", err)
+		}
+	}
+	if gs, ok := m.(GroupStore); ok {
+		if err := gs.SetRepoGroup(ctx, repo, "eng"); err != nil {
+			t.Fatalf("seed group label: %v", err)
+		}
+	}
+	if ms, ok := m.(MemberStore); ok {
+		if err := ms.SetRepoMember(ctx, repo, Member{User: "carol", Rank: RankDeveloper, AddedBy: "alice", AddedAt: 1}); err != nil {
+			t.Fatalf("seed member: %v", err)
+		}
+	}
+}
+
+// checkRepoRows reads what seedRepoRows wrote back under repo: every table
+// holds its row and the stored copies name repo — or nothing is left.
+func checkRepoRows(t *testing.T, m MetaStore, repo string, want bool) {
+	t.Helper()
+	ctx := context.Background()
+	wantCount := 0
+	if want {
+		wantCount = 1
+	}
+	// The approval and comment listings answer a missing merge request
+	// with an error; that is how they say none.
+	one := func(table string, n int, err error) {
+		t.Helper()
+		if errors.Is(err, ErrMergeRequestUnknown) {
+			n, err = 0, nil
+		}
+		if err != nil {
+			t.Fatalf("%s under %s: %v", table, repo, err)
+		}
+		if n != wantCount {
+			t.Fatalf("%s under %s: %d rows, want %d", table, repo, n, wantCount)
+		}
+	}
+	named := func(table, name string) {
+		t.Helper()
+		if want && name != repo {
+			t.Fatalf("%s under %s names repository %q", table, repo, name)
+		}
+	}
+	if mr, ok := m.(MergeRequestStore); ok {
+		mrs, err := mr.ListMergeRequests(ctx, repo, "")
+		one("merge requests", len(mrs), err)
+		if len(mrs) == 1 {
+			named("merge request", mrs[0].Repo)
+		}
+		users, err := mr.ListApprovals(ctx, repo, 1)
+		one("approvals", len(users), err)
+	}
+	if cs, ok := m.(MergeRequestCommentStore); ok {
+		comments, err := cs.ListMergeRequestComments(ctx, repo, 1)
+		one("comments", len(comments), err)
+		if len(comments) == 1 {
+			named("comment", comments[0].Repo)
+		}
+	}
+	if br, ok := m.(BranchRuleStore); ok {
+		rules, err := br.BranchRules(ctx, repo)
+		one("branch rules", len(rules), err)
+		if len(rules) == 1 {
+			named("branch rule", rules[0].Repo)
+		}
+	}
+	if gs, ok := m.(GroupStore); ok {
+		labels, err := gs.RepoGroups(ctx)
+		if err != nil {
+			t.Fatalf("group labels: %v", err)
+		}
+		if _, labeled := labels[repo]; labeled != want {
+			t.Fatalf("group label under %s: %v, want %v", repo, labeled, want)
+		}
+	}
+	if ms, ok := m.(MemberStore); ok {
+		members, err := ms.RepoMembers(ctx, repo)
+		one("members", len(members), err)
+	}
+}
+
 func runMetaConformance(t *testing.T, m MetaStore) {
 	t.Helper()
 	ctx := context.Background()
@@ -323,6 +427,13 @@ func runMetaConformance(t *testing.T, m MetaStore) {
 	if err := m.LinkPool(ctx, "r1", "@pools/carry/pool", false); err != nil {
 		t.Fatalf("link before rename: %v", err)
 	}
+	// What the optional stores keep by repository name rides along too.
+	if gs, ok := m.(GroupStore); ok {
+		if err := gs.CreateGroup(ctx, GroupInfo{Name: "eng", CreatedBy: "alice", CreatedAt: 1}); err != nil && !errors.Is(err, ErrGroupExists) {
+			t.Fatalf("create group: %v", err)
+		}
+	}
+	seedRepoRows(t, m, "r1")
 	if err := m.RenameRepo(ctx, "r1", "r2"); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
@@ -335,6 +446,23 @@ func runMetaConformance(t *testing.T, m MetaStore) {
 	if rs, ok := m.(SubtreeRuleStore); ok {
 		if rules, err := rs.SubtreeRules(ctx, "r2"); err != nil || len(rules) != 1 || rules[0].Path != "/secret" {
 			t.Fatalf("subtree rules lost across rename: %v, %v", rules, err)
+		}
+	}
+	checkRepoRows(t, m, "r2", true)
+	checkRepoRows(t, m, "r1", false)
+	// The ID counters moved with the rows: the next ones take the numbers
+	// the old name left off at.
+	if mr, ok := m.(MergeRequestStore); ok {
+		next, err := mr.CreateMergeRequest(ctx, MergeRequestInfo{Repo: "r2", Title: "two", Source: "feat2", Target: "main",
+			State: MergeRequestStateOpen, Author: "bob", SourceHead: "b1", CreatedAt: 2, UpdatedAt: 2})
+		if err != nil || next.IID != 2 {
+			t.Fatalf("merge request after the rename: iid=%d err=%v, want iid 2", next.IID, err)
+		}
+	}
+	if cs, ok := m.(MergeRequestCommentStore); ok {
+		next, err := cs.CreateMergeRequestComment(ctx, MergeRequestComment{Repo: "r2", IID: 1, Author: "bob", Kind: CommentKindComment, Body: "second", CreatedAt: 2})
+		if err != nil || next.ID != 2 {
+			t.Fatalf("comment after the rename: id=%d err=%v, want id 2", next.ID, err)
 		}
 	}
 	if err := m.DeleteRepo(ctx, "r2"); err != nil {
@@ -355,6 +483,23 @@ func runMetaConformance(t *testing.T, m MetaStore) {
 	if rs, ok := m.(SubtreeRuleStore); ok {
 		if rules, err := rs.SubtreeRules(ctx, "r2"); err != nil || len(rules) != 0 {
 			t.Fatalf("deleted subtree rules = %v, %v", rules, err)
+		}
+	}
+	checkRepoRows(t, m, "r2", false)
+	// A repository created under the recycled name inherits nothing: no
+	// rows, and the ID counters start over.
+	if err := m.CreateRepo(ctx, "r2", model.SHA1); err != nil {
+		t.Fatalf("re-create under a deleted name: %v", err)
+	}
+	checkRepoRows(t, m, "r2", false)
+	if mr, ok := m.(MergeRequestStore); ok {
+		first, err := mr.CreateMergeRequest(ctx, MergeRequestInfo{Repo: "r2", Title: "fresh", Source: "feat", Target: "main",
+			State: MergeRequestStateOpen, Author: "alice", SourceHead: "a1", CreatedAt: 1, UpdatedAt: 1})
+		if err != nil || first.IID != 1 {
+			t.Fatalf("merge request under a recycled name: iid=%d err=%v, want iid 1", first.IID, err)
+		}
+		if err := m.DeleteRepo(ctx, "r2"); err != nil {
+			t.Fatalf("delete the re-created repo: %v", err)
 		}
 	}
 	// Deletion is idempotent.

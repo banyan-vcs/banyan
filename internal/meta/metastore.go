@@ -511,6 +511,7 @@ func (m *MemoryMetaStore) RenameRepo(_ context.Context, from, to string) error {
 		m.repoBlobs[to] = b
 		delete(m.repoBlobs, from)
 	}
+	m.moveRepoRows(from, to)
 	// Children follow the renamed parent: the hierarchy link is name-keyed,
 	// so the flip retargets it in the same critical section.
 	for name, info := range m.repos {
@@ -568,6 +569,7 @@ func (m *MemoryMetaStore) DeleteRepo(_ context.Context, repo string) error {
 	delete(m.hooks, repo)
 	delete(m.repoBlobs, repo)
 	delete(m.subtreeRules, repo)
+	m.dropRepoRows(repo)
 	// A deleted repo leaves its pool (as member) and takes its pool records
 	// with it (as pool): members of a vanished pool become unlinked.
 	delete(m.pools, repo)
@@ -585,6 +587,76 @@ func (m *MemoryMetaStore) DeleteRepo(_ context.Context, repo string) error {
 		}
 	}
 	return nil
+}
+
+// moveRepoRows carries what the optional stores keep by repository name:
+// the merge requests with their discussion, approvals and ID counters, the
+// branch rules, the group label and the member table. Callers hold m.mu.
+// The stored copies name their repository and are rewritten: a merge
+// request listed under the new name says so, as it would from SQL.
+func (m *MemoryMetaStore) moveRepoRows(from, to string) {
+	if mrs, ok := m.mergeRequests[from]; ok {
+		for _, mr := range mrs {
+			mr.Repo = to
+		}
+		m.mergeRequests[to] = mrs
+		delete(m.mergeRequests, from)
+	}
+	if n, ok := m.mergeRequestNextIID[from]; ok {
+		m.mergeRequestNextIID[to] = n
+		delete(m.mergeRequestNextIID, from)
+	}
+	if approvals, ok := m.mergeRequestApprovals[from]; ok {
+		m.mergeRequestApprovals[to] = approvals
+		delete(m.mergeRequestApprovals, from)
+	}
+	if threads, ok := m.mergeRequestComments[from]; ok {
+		for _, thread := range threads {
+			for _, c := range thread {
+				c.Repo = to
+			}
+		}
+		m.mergeRequestComments[to] = threads
+		delete(m.mergeRequestComments, from)
+	}
+	for key, n := range m.mergeRequestNextCommentID {
+		if iid, ok := strings.CutPrefix(key, from+"\x00"); ok {
+			m.mergeRequestNextCommentID[to+"\x00"+iid] = n
+			delete(m.mergeRequestNextCommentID, key)
+		}
+	}
+	if rules, ok := m.branchRules[from]; ok {
+		for branch, rule := range rules {
+			rule.Repo = to
+			rules[branch] = rule
+		}
+		m.branchRules[to] = rules
+		delete(m.branchRules, from)
+	}
+	if g, ok := m.repoGroups[from]; ok {
+		m.repoGroups[to] = g
+		delete(m.repoGroups, from)
+	}
+	if members, ok := m.repoMembers[from]; ok {
+		m.repoMembers[to] = members
+		delete(m.repoMembers, from)
+	}
+}
+
+// dropRepoRows removes what moveRepoRows carries. Callers hold m.mu.
+func (m *MemoryMetaStore) dropRepoRows(repo string) {
+	delete(m.mergeRequests, repo)
+	delete(m.mergeRequestNextIID, repo)
+	delete(m.mergeRequestApprovals, repo)
+	delete(m.mergeRequestComments, repo)
+	for key := range m.mergeRequestNextCommentID {
+		if strings.HasPrefix(key, repo+"\x00") {
+			delete(m.mergeRequestNextCommentID, key)
+		}
+	}
+	delete(m.branchRules, repo)
+	delete(m.repoGroups, repo)
+	delete(m.repoMembers, repo)
 }
 
 func (m *MemoryMetaStore) ListRepos(_ context.Context) ([]RepoInfo, error) {

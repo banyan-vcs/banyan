@@ -994,6 +994,19 @@ func (s *SQLMetaStore) ListRepos(ctx context.Context) ([]RepoInfo, error) {
 	return out, nil
 }
 
+// repoKeyedTables are the tables whose rows hang off a repository by its
+// name in a column called repo: a rename moves them to the new name, a
+// delete drops them. The tables that name a repository under another
+// column are handled where they are — repos (the registry row itself),
+// repo_pools (member, pool) and rename_fence (frm, dst).
+// TestRepoKeyedTablesMatchTheSchema holds this list against the schema.
+var repoKeyedTables = []string{
+	"objects", "pack_nodes", "packs", "timelines", "placement", "hooks",
+	"repo_blobs", "subtree_rules",
+	"merge_requests", "merge_request_comments", "merge_request_approvals",
+	"branch_rules", "repo_group_labels", "repo_members",
+}
+
 // RenameRepo moves every repo-keyed row in one transaction (docs/storage/storage.md §6).
 // The storage_id column rides along untouched — hashed addressing keys stay
 // stable across renames by construction.
@@ -1016,7 +1029,7 @@ func (s *SQLMetaStore) RenameRepo(ctx context.Context, from, to string) error {
 		}
 		// The per-table moves are bulk statements over admin-paced tables —
 		// plain Exec through the transaction; builder-shaped SQL adds nothing.
-		for _, table := range []string{"timelines", "packs", "pack_nodes", "objects", "placement", "hooks", "repo_blobs", "subtree_rules"} {
+		for _, table := range repoKeyedTables {
 			if err := txq(tx).Exec("UPDATE "+table+" SET repo = ? WHERE repo = ?", to, from).Error; err != nil {
 				return err
 			}
@@ -1068,7 +1081,7 @@ func (s *SQLMetaStore) DeleteRepo(ctx context.Context, repo string) error {
 			Where("name = ?", repo).Limit(1).Row().Scan(&orphanTo); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		for _, table := range []string{"objects", "pack_nodes", "packs", "timelines", "placement", "hooks", "repo_blobs", "subtree_rules"} {
+		for _, table := range repoKeyedTables {
 			if err := txq(tx).Exec("DELETE FROM "+table+" WHERE repo = ?", repo).Error; err != nil {
 				return err
 			}
