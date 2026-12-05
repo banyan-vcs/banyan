@@ -461,7 +461,9 @@ func stackDrop(wsRoot string, id int, stdout, stderr io.Writer) int {
 // The changeset is path-level replay: the server assembles onto whatever head
 // it holds, so a moved base fails the first landing with CONFLICT_BASE_MOVED
 // — "pull, retry" then lands everything on the fresh base. Landed entries are
-// consumed; untouched ones survive the failure verbatim.
+// consumed; untouched ones survive the failure verbatim. A removal the base
+// no longer has was done upstream and is not sent (the server refuses one
+// that names nothing); an entry left with nothing to land is consumed.
 func stackCommit(wsRoot string, wantID int, stdout, stderr io.Writer) int {
 	ws, err := loadWorkspace(wsRoot)
 	if err != nil {
@@ -504,8 +506,13 @@ func stackCommit(wsRoot string, wantID int, stdout, stderr io.Writer) int {
 		var uploads []cliproto.ObjectRecord
 		uploaded := map[string]bool{}
 		blobs := map[string][]byte{}
+		var gone []string // removals the base no longer has: done upstream
 		for _, ch := range e.Changes {
 			if ch.Delete {
+				if _, there := ws.man.Files[ch.Path]; !there {
+					gone = append(gone, ch.Path)
+					continue
+				}
 				changes = append(changes, map[string]any{"path": ch.Path, "delete": true})
 				continue
 			}
@@ -524,6 +531,15 @@ func stackCommit(wsRoot string, wantID int, stdout, stderr io.Writer) int {
 			if err := c.putObjects(ws.cfg.Repo, uploads); err != nil {
 				return cmdErr(stderr, err)
 			}
+		}
+		if len(changes) == 0 && len(gone) > 0 {
+			// The entry was removals only, and the base has none of them
+			// left: consumed, as a landed one is.
+			if i := doc.byID(e.ID); i >= 0 {
+				doc.Entries = append(doc.Entries[:i], doc.Entries[i+1:]...)
+			}
+			fmt.Fprintf(stdout, "spent #%d %q — removed upstream: %s\n", e.ID, e.Message, strings.Join(gone, ", "))
+			continue
 		}
 		res, cerr := c.commit(ws.cfg.Repo, ws.cfg.Sub, ws.cfg.Branch, ws.man.Commit, e.Message, name, email, changes)
 		if cerr != nil {

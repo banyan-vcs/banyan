@@ -222,3 +222,36 @@ func TestTranslateTakenRepoName(t *testing.T) {
 	code, _ = Translate(fmt.Errorf("%w: old was renamed to new", meta.ErrRepoRenamedAway))
 	assert.Equal(t, "CONFLICT_REPO_NAME", code)
 }
+
+// A removal that names no entry of the base is the caller's mistake. It
+// was dropped in silence, and the commit landed empty.
+func TestCreateCommitRefusesAbsentRemoval(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	head1, _ := commitRoot(t, s, "r5", map[string]string{"README": "v1", "lib/a.txt": "a", "lib/nested/s.txt": "s"})
+
+	for _, path := range []string{"nope", "lib/nope", "lib/a.txt/under", "lib/nested/s.txt/deeper.txt"} {
+		_, err := s.CreateCommit(ctx, CommitRequest{
+			Repo: "r5", Base: head1, Message: "rm " + path,
+			Changes: []Change{{Path: path, Delete: true}},
+		})
+		var bad *ErrInvalidArg
+		require.ErrorAs(t, err, &bad, "%s", path)
+		assert.Equal(t, "change "+path+": no such path", bad.Reason)
+		code, _ := Translate(err)
+		assert.Equal(t, "INVALID_ARG", code)
+	}
+
+	// Nothing landed: no commit was published over the one that stands.
+	tip, err := s.Views.RootTip(ctx, "r5", "main")
+	require.NoError(t, err)
+	assert.Equal(t, head1, tip)
+
+	// What is there goes: a file, a directory with it, and a nested one.
+	head2, err := s.CreateCommit(ctx, CommitRequest{
+		Repo: "r5", Base: head1, Message: "real removals",
+		Changes: []Change{{Path: "lib/nested", Delete: true}, {Path: "README", Delete: true}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"lib/a.txt": "a"}, treeFiles(t, s, "r5", head2.Tree))
+}
