@@ -2,7 +2,7 @@
 
 > 2026-12-05 设计稿。参考 GitHub 的分支保护，取代 [merge-requests.md](merge-requests.md) §3
 > 的"分支保护三档"。设计对过三轮，取舍已定（§10）；尚未实现，实现按 §11 的切片逐个
-> 进行。
+> 进行。子仓的分支面与 merge request 见 [subtree-parity.md](subtree-parity.md)。
 
 merge request 落地时带进来的分支保护只有两档：`protected` 是一条记录，没有执法点；
 `merge-request-only` 才真拦人。部署级清单 `auth.protected_branches` 又在策略层另行
@@ -72,9 +72,9 @@ merge request 落地时带进来的分支保护只有两档：`protected` 是一
 `approvals` 对所有合入该分支的 merge request 生效，与 `direct_push` 无关。分支名按
 全名精确匹配，没有通配。
 
-子仓上没有删除这条路径，也没有 merge request，`delete` 与 `approvals` 在那里无事
-可管：非根锚点的规则里 `delete` 只能是 `none`、`approvals` 只能是 0，设成别的值就拒
-（`INVALID_ARG`）。有效的只有 `direct_push` 与 `force_push`。
+非根锚点的规则四个字段都有效：子仓有自己的分支、删除和 merge request
+（[subtree-parity.md](subtree-parity.md)）。其中 `delete` 只管子仓的本地分支，
+共享分支本来就不能从子仓删。
 
 旧两档迁移时这样对应：`merge-request-only` 变成 `none` / `none` / `false` / 原有的
 N；`protected` 变成四个缺省值。`level` 列回填后删除。
@@ -97,8 +97,8 @@ main 上推一笔，根仓 main 在 clone 里看到的内容就变了；主仓�
 
 子仓有两处与根仓不同：
 
-- 子仓没有 merge request（merge-requests.md §6 的边界）。开发者被挡住之后没有第二条
-  路，只能请库 owner 推，或者由 owner 调整规则。这是已知的缺口，见 §12。
+- 子仓的分支面与 merge request 按 subtree-parity.md 补齐，那份设计先于本文件第 4 片
+  与第 6 片实现。在那之前规则不要落到非根锚点上，否则开发者被挡住之后没有第二条路。
 - 回滚闸今天就在：子树时间线的内容前向闸，加仓库级开关
   （[git-compat.md](../gateway/git-compat.md) §6a）。
 
@@ -131,12 +131,15 @@ main 上推一笔，根仓 main 在 clone 里看到的内容就变了；主仓�
 - 根仓今天的 force push 是落地的，但织入视图单调，被回滚的提交在 clone 里照样可见
   （T43）。所以规则下的 `force_push` 两头都要做实：为假时拒绝并给出明确的消息，不再
   悄悄吞掉；为真时回滚落地并重置该分支的织入家族，让视图跟上新的历史，做法与仓库级
-  开关相同（T44）。后半截是根仓今天没有的能力，T158 钉住。
+  开关相同（T44）。后半截是根仓今天没有的能力，T165 钉住。
 - 规则里的 `force_push` 为真，是该分支在这一档上的显式放行，不再要求仓库级开关。
   没有规则的子树分支仍由开关管。
 - 默认分支的 `force`（service 的 `ErrForceRequired`）不是规则，是防 HEAD 悬空的显式
   声明，对服务管理员一样有效。git 面今天可以直接删默认分支；wire 上表达不了 force，
   所以改成一律拒绝，消息指向 `banyan branch delete --force`。
+- 子仓的写入口（子仓 clone 的推送、新建与删除本地分支、子树 merge request 的合并）
+  都过这张表，规则按目录及其各级祖先锚点叠加（§3）。共享分支不能从子仓删是结构性
+  的，与规则无关。
 - dev 模式没开鉴权，没有身份：写入者一律按开发者算，规则照常生效，与今天
   merge-request-only 的做法一致。
 - 进程内的系统写不经判定：`UpdateRef`、导入、种子、gitaly 的操作。
@@ -145,10 +148,10 @@ main 上推一笔，根仓 main 在 clone 里看到的内容就变了；主仓�
 
 | 位置 | 做什么 |
 |---|---|
-| git receive-pack，含 SSH 与 `refs/banyan/tree/<dir>` 投影推送 | 每条 ref 过判定：快进与否、删除与否 |
-| `POST /api/v1/refs` | `UpdateRefChecked` 过同一判定 |
+| git receive-pack（根仓与子仓 clone），含 SSH 与 `refs/banyan/tree/<dir>` 投影推送 | 每条 ref 过判定：新建、快进与否、删除与否 |
+| `POST /api/v1/refs`，含子仓的建分支与删分支 | `UpdateRefChecked` 过同一判定 |
 | `POST /api/v1/commit`、`POST /api/v1/sync` | 只查"谁可以直推"：commit 只会快进，sync 在子仓 |
-| `POST …/merge-requests/{iid}/merge` | 门槛是开发者档位加 `approvals`，对所有规则生效 |
+| `POST …/merge-requests/{iid}/merge`，根仓与子仓 | 门槛是开发者档位加 `approvals`，对所有规则生效 |
 
 判定函数是一份纯函数，放在 `meta` 的 `BranchRule` 旁：输入是叠加后的规则、动作和
 写入者的档位，输出是放行或拒绝的原因。四个执法点都调它。今天 `mergeRequestOnly` 在
@@ -230,7 +233,7 @@ banyan repo edit --owner <user>                      # 转让库 owner
 
 `branch rename` 把旧分支在各级锚点上的规则带到新名下，再删旧分支。否则缺省的禁删会
 让第二笔写失败，留下两个分支。带规则的分支因此只有库 owner 和服务管理员能改名，
-CLI 在动手之前就判。
+CLI 在动手之前就判。子仓的分支命令（`--sub`）在 subtree-parity.md §5。
 
 Web 的分支保护页：加规则按缺省建；规则表每行四个独立的控件，保存时整体 `PUT`；
 仓库级 force-push 开关那一段注明它管的是没有规则的子树分支。merge request 页把目标
@@ -265,36 +268,40 @@ request"。仓库设置页显示 owner；转让先走 CLI 或 API。
 | D4 | git 面删默认分支 | 一律拒绝，提示走 `banyan branch delete --force`（§4） |
 
 同样属于设计的两项：主仓与子仓对同一分支都设了规则时取严（§3）；成员与组员表的写
-门槛收紧（§1）。
+门槛收紧（§1）。子仓的分支面与 merge request 另成一份设计（subtree-parity.md），
+非根锚点的 `delete` 与 `approvals` 因它而有效。
 
 ## 11. 实现切片
 
 每一片独立可构建、测试通过，按序进行。测试号暂定，落到
-`docs/operations/testing.md`。
+`docs/operations/testing.md`；号从 T160 起，前面 T153–T159 留给子仓对齐
+（subtree-parity.md §9）。
+
+子仓对齐建议先做：第 4 片的统一判定要覆盖子仓的写入口，入口先存在，判定只写
+一次；第 6 片排在对齐之后。先做分支保护也可行，第 4 片补一次子仓入口。
 
 | 片 | 内容 | 主要改动面 | 验收 |
 |---|---|---|---|
-| 1 | 规则模型与存储：字段、锚点键、迁移与回填、内存存储 | internal/meta | T153：四后端一致性，迁移前后等价 |
-| 2 | 档位：仓库记录的 owner 字段与各建仓路径，策略栈的"是不是库 owner"接口，`RemoteMeta` 的 RPC | internal/meta、internal/auth、internal/rpc、internal/gitwire、cmd/banyand | T154：三种拓扑下的档位矩阵 |
-| 3 | 成员与组员写门槛收紧 | internal/rpc、CLI、Web 成员页 | T155 |
-| 4 | 判定函数与"谁可以推"：四个执法点换上统一判定，`approvals` 对所有规则生效，git 面拒删默认分支 | internal/meta、gitwire、rpc、service | T156 判定函数表驱动；T157 真 git 与 API |
-| 5 | `force_push`：根仓的快进判定与拒绝，放行时的回滚落地与视图重织，API 面上服务管理员要带 `force` | gitwire、rpc、view | T158；动手前先验证根仓回滚后重织可行，不行则退回"落地、视图不动"并写明 |
-| 6 | 主子仓：锚点级规则、叠加，子仓的回滚归规则 | gitwire、rpc | T159 |
-| 7 | 契约与 CLI：proto、`PATCH`、`BRANCH_PROTECTED`、`rule set/edit/ls`、`rename` 带规则、`repo edit --owner`、skill 引用重生成 | api、internal/apitypes、internal/cli、skills | T160，CI 的 api job |
-| 8 | Web：分支保护页、merge request 页、提交框，设置页显示 owner | web | T161 |
-| 9 | 退役：`protected_branches`、T152 例外、演示配置与种子、文档 | internal/auth、internal/config、demo、docs | T162，演示栈实测 |
-| 10 | console 清单转换与快照清理 | internal/console、internal/auth | T163 |
+| 1 | 规则模型与存储：字段、锚点键、迁移与回填、内存存储 | internal/meta | T160：四后端一致性，迁移前后等价 |
+| 2 | 档位：仓库记录的 owner 字段与各建仓路径，策略栈的"是不是库 owner"接口，`RemoteMeta` 的 RPC | internal/meta、internal/auth、internal/rpc、internal/gitwire、cmd/banyand | T161：三种拓扑下的档位矩阵 |
+| 3 | 成员与组员写门槛收紧 | internal/rpc、CLI、Web 成员页 | T162 |
+| 4 | 判定函数与"谁可以推"：各执法点换上统一判定（含子仓的写入口），`approvals` 对所有规则生效，git 面拒删默认分支 | internal/meta、gitwire、rpc、service | T163 判定函数表驱动；T164 真 git 与 API |
+| 5 | `force_push`：根仓的快进判定与拒绝，放行时的回滚落地与视图重织，API 面上服务管理员要带 `force` | gitwire、rpc、view | T165；动手前先验证根仓回滚后重织可行，不行则退回"落地、视图不动"并写明 |
+| 6 | 主子仓：锚点级规则、叠加，子仓的回滚归规则 | gitwire、rpc | T166 |
+| 7 | 契约与 CLI：proto、`PATCH`、`BRANCH_PROTECTED`、`rule set/edit/ls`、`rename` 带规则、`repo edit --owner`、skill 引用重生成 | api、internal/apitypes、internal/cli、skills | T167，CI 的 api job |
+| 8 | Web：分支保护页、merge request 页、提交框，设置页显示 owner | web | T168 |
+| 9 | 退役：`protected_branches`、T152 例外、演示配置与种子、文档 | internal/auth、internal/config、demo、docs | T169，演示栈实测 |
+| 10 | console 清单转换与快照清理 | internal/console、internal/auth | T170 |
 
 依赖：1 → 4 → 5 → 6；2、3 在 4 之前；7、8 在 4 之后；9 在 4 与 7 之后，先有规则和
-CLI 再撤旧清单，演示仓的保护不出现空窗；10 最后。
+CLI 再撤旧清单，演示仓的保护不出现空窗；10 最后。按建议的顺序，第 4 片在子仓
+对齐之后。
 
 每片都改 `docs/operations/testing.md`；7、8、9 另改 service-api.md、cli.md、
 authorization.md、git-compat.md、merge-requests.md §3 与 skill 的 SKILL.md。
 
 ## 12. 边界与后续
 
-- 子仓的 merge request。主仓的规则向下生效之后，缺省规则下开发者推不了任何一级
-  子仓的 main，而子仓没有 merge request 这条路。这个缺口的优先级比以前高。
 - 通配模式与"所有分支"；tag 规则。
 - 状态检查、必须线性历史、签名提交：仓库里还没有 CI。
 - 组级默认规则（GitHub 的 organization ruleset），以及部署级的默认。
