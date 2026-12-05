@@ -339,8 +339,8 @@ export const zh: Record<string, string> = {
   disabled: "已禁用",
   "Branch Protection": "分支保护",
   "Rules": "规则",
-  "{0} keeps the direct-push semantics (owner rank); {1} accepts no direct push at all — merge requests with the approval count are the only way in.":
-    "{0} 保持直推语义（owner 级）；{1} 完全不接受直推——达到审批数的合并请求是唯一入口。",
+  "{0} is a record that owners push directly — who may push is the deployment's policy, not this rule; {1} accepts no direct push at all — merge requests with the approval count are the only way in.":
+    "{0} 只是记下 owner 可直推——谁能推由部署自己的策略决定，不是这条规则；{1} 完全不接受直推——达到审批数的合并请求是唯一入口。",
   level: "级别",
   clear: "清除",
   "branch…": "分支…",

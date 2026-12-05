@@ -160,7 +160,9 @@ them are in `references/json-and-errors.md`.
    without a rule of its own: the server may protect every `main` (a
    repository's first commit excepted, rule 4).
    `merge-request-only` means the change has to arrive as a merge request
-   with its approvals, from anyone, administrators included.
+   with its approvals, from anyone, administrators included. `protected`
+   is a record only: whether owners push directly is the deployment's
+   policy, not the rule.
 
 ## Ask first
 

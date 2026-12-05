@@ -47,7 +47,7 @@ advertised OID 为 merge_commit**（可分享链接必须在 fresh clone 里可�
 | level | 直推 | merge request 合并 |
 |---|---|---|
 | （无规则） | 按策略（developer+；快照 protected 则 owner+） | 分支感知 CanPush（同直推语义） |
-| `protected` | 快照语义：owner+（规则面列出以便一屏可读） | owner+ |
+| `protected` | 记录档，不单独执法：谁能直推由策略层定——快照的 per-repo 清单（console 项目的保护分支设置）owner+，static 的全局清单仅 admin（空仓首笔除外），都不在则任何写者 | 同直推（策略层裁决） |
 | `merge-request-only` | **任何人拒——含 admin**（git/receive-pack、ref CAS、commit API 三执法点） | developer+，且 approvals ≥ N（默认 1）；**merge-request-only 在合并路径上超越快照保护**（否则默认 protected ["main"] 下形同虚设） |
 
 ## 4. API 与 URL
@@ -116,5 +116,11 @@ line, side, anchor_oid, resolved, resolved_by, created_at)`——ID 每 merge re
 - 过时锚不按锚重算位置（新鲜才内联 + 原位过时章，见 §4a）。
 - 合并记录 advertised OID（§2 织入事实）。
 - merge-request-only 规则不参与快照 v2——执法点即数据点，都在 gateway。
+- `protected` 档没有自己的执法点：三个执法点只认 merge-request-only，直推与合并
+  受不受保护、谁能推由策略层决定——console 快照的 per-repo 清单（项目设置里的
+  保护分支，owner+）、static 的全局清单（仅 admin，空仓首笔除外，
+  docs/gateway/authorization.md §2b）——规则行只是一条记录，不进快照，也不改
+  策略。让它在 static 拓扑按"owner+ 直推"生效，还是维持记录档，待定
+  （2026-12-05 核对后记入）。
 - 预留-定稿间进程崩溃会留下 state=merged 而 merge_commit 为空的 merge request（诚实窗口，
   文档记录；恢复=手工 reopen）。
