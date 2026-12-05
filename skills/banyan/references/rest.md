@@ -41,9 +41,15 @@ Create, move or delete one ref by compare-and-swap. old must equal the head List
 
 Body: `UpdateRefRequest`. Answers: `200` → `OkResponse`, `400` → `ErrorResponse`, `401`, `403` → `ErrorResponse`, `409` → `ErrorResponse`, `default` → `ErrorResponse`.
 
-## Repos (14)
+## Repos (15)
 
 The repository registry, hierarchy, labels and members.
+
+### `DELETE /api/v1/repos/{repo}` — DeleteRepo
+
+Remove a repository with everything keyed by it: refs, merge requests and their discussion, branch rules, members, the group label, hooks, and its stored objects. Admin. An unknown repository answers 404; a rename still in flight over the name is a conflict, and it passes.
+
+Parameters: `repo`* (path). Answers: `200` → `OkResponse`, `401`, `403` → `ErrorResponse`, `409` → `ErrorResponse`, `default` → `ErrorResponse`.
 
 ### `GET /api/v1/repos` — ListRepos
 
@@ -633,4 +639,4 @@ Parameters: `repo`* (path), `branch`* (path). Body: `SetBranchRuleRequest`. Answ
 
 ---
 
-91 operations.
+92 operations.

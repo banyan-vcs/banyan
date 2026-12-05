@@ -241,6 +241,30 @@ func TestCLIRefsReposGroups(t *testing.T) {
 	assert.Equal(t, 1, code, "a rename onto a taken name is a conflict: %s", errb)
 	assert.Contains(t, errb, "CONFLICT_REPO_NAME")
 
+	// Delete: what the registry gives, it takes back, the rows keyed by the
+	// name included. A repository created under the same name starts clean,
+	// and a name that is not there is the server's 404.
+	_, errb, code = runCLI(t, "repo", "create", "temp", "--parent", "demo")
+	require.Zero(t, code, errb)
+	_, errb, code = runCLI(t, "repo", "member", "add", "temp", "alice")
+	require.Zero(t, code, errb)
+	out, errb, code = runCLI(t, "repo", "delete", "temp")
+	require.Zero(t, code, errb)
+	assert.Equal(t, "deleted repository temp\n", out)
+	_, errb, code = runCLI(t, "repo", "show", "temp")
+	assert.Equal(t, 2, code, errb)
+	assert.Contains(t, errb, "not registered")
+	_, errb, code = runCLI(t, "repo", "delete", "temp")
+	assert.Equal(t, 2, code, errb)
+	assert.Contains(t, errb, "error: NOT_FOUND: repo not found: temp")
+	_, errb, code = runCLI(t, "repo", "create", "temp")
+	require.Zero(t, code, errb)
+	out, _, code = runCLI(t, "repo", "members", "temp")
+	require.Zero(t, code)
+	assert.Empty(t, out, "nothing survived the deletion")
+	_, errb, code = runCLI(t, "repo", "delete", "temp")
+	require.Zero(t, code, errb)
+
 	// --- membership ---
 	out, errb, code = runCLI(t, "repo", "members", "demo")
 	require.Zero(t, code, errb)

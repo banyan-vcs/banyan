@@ -605,16 +605,17 @@ server tree-diff increment
 
 `banyan repo`
 
-repositories: ls (bare) | create | show | edit | rename | members | member
+repositories: ls (bare) | create | show | edit | delete | rename | members | member
 
 The repository registry over the REST contract. Bare, or as repo ls, it
-lists every repository the server holds as a tree. A repository is never
-deleted over the API.
+lists every repository the server holds as a tree. repo delete removes a
+repository for good, with everything keyed by its name; it takes an
+administrator and there is no undo.
 
 A subcommand about one repository takes its name as a positional; without
 one it is -R's, or the enclosing workspace's.
 
-Subcommands: create, edit, ls, member, members, rename, show.
+Subcommands: create, delete, edit, ls, member, members, rename, show.
 
 ## banyan repo create
 
@@ -629,6 +630,12 @@ Flags:
 | `-d, --description` | string |  | the display one-liner |
 | `--group` | string |  | label it with this group |
 | `--parent` | string |  | nest under this repository |
+
+## banyan repo delete
+
+`banyan repo delete [repo]`
+
+delete a repository with everything keyed by it (admin; there is no undo)
 
 ## banyan repo edit
 

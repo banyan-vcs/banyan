@@ -90,6 +90,10 @@ func Translate(err error) (code string, data any) {
 		// picked by the caller. It answered INTERNAL until the CLI drove
 		// the route.
 		return "CONFLICT_REPO_NAME", nil
+	case errors.Is(err, meta.ErrRepoRenaming):
+		// A rename fence stands over the name: the write waits until it
+		// lifts. A state that passes read as a server fault.
+		return "CONFLICT_REPO_RENAMING", nil
 	case errors.Is(err, meta.ErrMergeRequestState):
 		return "CONFLICT_MERGE_REQUEST", nil
 	case errors.Is(err, meta.ErrRepoCycle),

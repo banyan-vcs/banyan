@@ -128,6 +128,7 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 | repo create/ls | `GET/POST /api/v1/repos` | Repo.List/Create | **已落地**（GET 列表含层级 `parent` 字段；POST body `{name, parent?}`——带 parent 即建子项目，link 失败回滚建仓、write-rank 门；名字已被占用、或被改名退役，答 409 `CONFLICT_REPO_NAME`，此前是 500，T146）|
 | 项目层级 | `GET/PUT /api/v1/repos/<repo>/parent` | Repo.Parent | **已落地**（2026-11-15，docs/design/data-model.md §14：GET `{repo,parent}`；PUT body `{parent}`——空串摘根；环/深度（≤16 级）由存储校验，INVALID_ARG；改挂为 admin 门）|
 | repo rename | `POST /api/v1/repos/<repo>/rename` | Repo.Rename | **已落地**（docs/storage/storage.md §6；目标名已被占用答 409 `CONFLICT_REPO_NAME`，T146；合并请求与讨论、审批、分支规则、组标签、成员表随仓迁走，此前留在旧名下，T147） |
+| repo delete | `DELETE /api/v1/repos/<repo>` | Repo.Delete | **已落地**（2026-12-05，T151：删除不可撤销——先删存储字节（named 寻址下各持有节点的目录），再删注册表行与全部按仓键的行（T147 的清单）；管理员；不存在的名字答 404；改名围栏立着时答 409 `CONFLICT_REPO_RENAMING`，稍后重试） |
 | 副本数 | `GET/PUT /api/v1/repos/<repo>/placement` | Admin.Placement | **已落地**（docs/storage/ha.md §6） |
 | force-push 开关 | `GET/PUT /api/v1/repos/<repo>/force-push` | Repo.ForcePush | **已落地**（docs/gateway/git-compat.md §6a；PUT body `{"enabled":bool}`，运行时生效无需重启） |
 | 仓库规模 | `GET /api/v1/repos/<repo>/size` | Repo.Size | **已落地**（docs/operations/performance.md §6；返回 `{bytes, packs}`，全 clone 预算同源） |
@@ -161,6 +162,7 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 | OK | 200 | 0 |
 | CONFLICT_BASE_MOVED / CONFLICT_REF_CAS | 409 | 1 |
 | CONFLICT_REPO_NAME | 409 | 1 |
+| CONFLICT_REPO_RENAMING | 409 | 1 |
 | FORCE_REQUIRED | 400 | 2 |
 | INVALID_ARG / NOT_FOUND | 400 / 404 | 2 |
 | UNAUTHORIZED / FORBIDDEN | 401 / 403 | 2 |

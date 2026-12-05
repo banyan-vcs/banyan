@@ -449,6 +449,15 @@ func TestContractGatewayAnswersWhatTheIDLDeclares(t *testing.T) {
 	f.call("delete", "/api/v1/repos/{repo}/branch-rules/{branch}", nil, "boss", map[string]string{"branch": "release/v2"})
 	f.call("post", "/api/v1/groups", map[string]any{"name": "temp"}, "boss", nil)
 	f.call("delete", "/api/v1/groups/{name}", nil, "boss", map[string]string{"name": "temp"})
+	f.call("post", "/api/v1/repos", map[string]any{"name": "scratch"}, "boss", nil)
+	f.call("delete", "/api/v1/repos/{repo}", nil, "boss", map[string]string{"repo": "scratch"})
+	// Under a rename fence the deletion is a conflict that passes, and says
+	// so — not a server fault.
+	f.call("post", "/api/v1/repos", map[string]any{"name": "fenced"}, "boss", nil)
+	require.NoError(t, f.ms.BeginRename(t.Context(), "fenced", "fenced2"))
+	blocked := send(f.mux, requestWithBody("DELETE", "/api/v1/repos/fenced", nil), "boss", "pw")
+	require.Equal(t, http.StatusConflict, blocked.Code, blocked.Body.String())
+	f.checkError(f.ops["delete /api/v1/repos/{repo}"], "409", blocked, "a deletion under a rename fence")
 
 	// The values the seeded data carries, for the reads below.
 	f.vals["hash"] = token["hash"].(string)
