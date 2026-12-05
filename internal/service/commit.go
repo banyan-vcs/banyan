@@ -3,9 +3,11 @@ package service
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"time"
 
+	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/storage"
 )
@@ -63,6 +65,17 @@ func (s *Service) CreateCommit(ctx context.Context, req CommitRequest) (*CommitR
 		if branch, err = s.defaultBranchOf(ctx, req.Repo); err != nil {
 			return nil, err
 		}
+	}
+	// The timeline the publish advances, and its stored head as it stands
+	// now. The CAS at the end compares against this reading, not one taken
+	// after the tree is built: a push that lands in between beats one of
+	// the two writes, and it must be this one. A second reading let this
+	// commit parent the head it saw and land on top of a push it never
+	// saw, which fell off the branch.
+	tl := model.Timeline{Repo: req.Repo, Anchor: sub, Name: branch}
+	stored, known, err := s.storedHead(ctx, tl)
+	if err != nil {
+		return nil, err
 	}
 	head, baseTree, rootLocal, err := s.viewHead(ctx, req.Repo, sub, branch)
 	if err != nil {
@@ -144,30 +157,43 @@ func (s *Service) CreateCommit(ctx context.Context, req CommitRequest) (*CommitR
 		return nil, err
 	}
 
-	// Publish: the single directory-timeline CAS (v5 write path).
-	if sub.IsRoot() {
-		tl := model.Timeline{Repo: req.Repo, Anchor: model.RootAnchor, Name: branch}
-		expected := req.Base
-		if st, terr := s.Meta.Timeline(ctx, tl); terr == nil {
-			expected = st.Head
-		}
-		if err := s.Meta.CASHead(ctx, tl, expected, commitOID); err != nil {
+	// Publish: the single directory-timeline CAS (v5 write path), against
+	// the head read before the tree was built.
+	if !known && !sub.IsRoot() {
+		// A subtree's first local commit forks its timeline off the view.
+		if err := s.Meta.EnsureTimeline(ctx, tl, head, rootLocal); err != nil {
 			return nil, err
 		}
-		return &CommitResult{Head: commitOID, RootView: commitOID, Tree: newTree}, nil
+		stored = head
 	}
-	localTL := model.Timeline{Repo: req.Repo, Anchor: sub, Name: branch}
-	expected := head
-	if st, terr := s.Meta.Timeline(ctx, localTL); terr == nil {
-		expected = st.Head
-	} else if terr := s.Meta.EnsureTimeline(ctx, localTL, head, rootLocal); terr != nil {
-		return nil, terr
-	}
-	if err := s.Meta.CASHead(ctx, localTL, expected, commitOID); err != nil {
+	if err := s.Meta.CASHead(ctx, tl, stored, commitOID); err != nil {
+		if errors.Is(err, meta.ErrNonFastForward) {
+			// A push won the race. The caller gets what a request arriving
+			// now would: the base moved, and to where.
+			if now, _, _, rerr := s.viewHead(ctx, req.Repo, sub, branch); rerr == nil {
+				return nil, &ErrBaseMoved{Current: now}
+			}
+		}
 		return nil, err
 	}
-	rootView, _ := s.Views.RootTip(ctx, req.Repo, branch) // best-effort: weave materializes on read
+	rootView := commitOID
+	if !sub.IsRoot() {
+		rootView, _ = s.Views.RootTip(ctx, req.Repo, branch) // best-effort: weave materializes on read
+	}
 	return &CommitResult{Head: commitOID, RootView: rootView, Tree: newTree}, nil
+}
+
+// storedHead reads a timeline's stored head; known is false when the
+// timeline has no entry yet — its first commit creates it.
+func (s *Service) storedHead(ctx context.Context, tl model.Timeline) (head model.OID, known bool, err error) {
+	st, err := s.Meta.Timeline(ctx, tl)
+	if errors.Is(err, meta.ErrTimelineUnknown) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return st.Head, true, nil
 }
 
 // --- tree rebuild (git index semantics: touched paths allocate new trees) ---
