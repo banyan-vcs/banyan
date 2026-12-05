@@ -37,9 +37,9 @@ Parameters: `repo`* (query), `sub` (query). Answers: `200` → `ListRefsResponse
 
 ### `POST /api/v1/refs` — UpdateRef
 
-Create, move or delete one ref by compare-and-swap. old must equal the head ListRefs last answered; a moved ref is a conflict, never a silent overwrite. Creating a branch needs no commit of its own: point it at a commit the repository already holds.
+Create, move or delete one ref by compare-and-swap. old must equal the head ListRefs last answered; a moved ref is a conflict, never a silent overwrite. Creating a branch needs no commit of its own: point it at a commit the repository already holds. Deleting the default branch takes force.
 
-Body: `UpdateRefRequest`. Answers: `200` → `OkResponse`, `401`, `403` → `ErrorResponse`, `409` → `ErrorResponse`, `default` → `ErrorResponse`.
+Body: `UpdateRefRequest`. Answers: `200` → `OkResponse`, `400` → `ErrorResponse`, `401`, `403` → `ErrorResponse`, `409` → `ErrorResponse`, `default` → `ErrorResponse`.
 
 ## Repos (14)
 

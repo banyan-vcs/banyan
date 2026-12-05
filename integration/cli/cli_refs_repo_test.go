@@ -130,13 +130,22 @@ func TestCLIRefsReposGroups(t *testing.T) {
 	assert.Equal(t, "deleted refs/heads/other (was "+moved[:8]+")\n", out)
 	_, ok2 := lsRemote()["refs/heads/other"]
 	assert.False(t, ok2)
-	// The default branch needs --force. A server without an auth service
-	// does not refuse the deletion itself (it did on the first run of this
-	// test), so the refusal is the CLI's.
+	// The default branch needs --force. The server says so — with an auth
+	// service or without; the CLI only hands the flag on. (On the first run
+	// of this test the CLI's own check was all that stood there.)
 	_, errb, code = onDemo("branch", "delete", "main")
 	assert.Equal(t, 2, code, errb)
 	assert.Contains(t, errb, "is the default branch")
 	assert.Contains(t, lsRemote(), "refs/heads/main")
+	_, errb, code = onDemo("api", "-X", "POST", "refs", "-f", "repo=demo", "-f", "name=refs/heads/main", "-f", "old="+head, "-f", "new=")
+	assert.Equal(t, 2, code, "a request without force: %s", errb)
+	assert.Contains(t, errb, "error: FORCE_REQUIRED: refs/heads/main is the default branch of demo")
+	assert.Contains(t, lsRemote(), "refs/heads/main")
+	// A rename of it is refused before the new branch is created.
+	_, errb, code = onDemo("branch", "rename", "main", "main2")
+	assert.Equal(t, 2, code, errb)
+	assert.Contains(t, errb, "cannot be renamed")
+	assert.NotContains(t, lsRemote(), "refs/heads/main2")
 
 	// The JSON view is the family's refs as an array.
 	out, errb, code = onDemo("branch", "ls", "--json")

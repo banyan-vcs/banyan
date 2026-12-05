@@ -118,8 +118,10 @@ banyan -R demo tag ls
 banyan -R demo branch delete fix-typo              # once its merge request is merged
 ```
 
-`rename` is two writes, the new branch first. Deleting the default branch
-needs `--force`: ask whoever owns the repository first.
+`rename` is two writes, the new branch first. The default branch cannot be
+renamed — its name is the repository's HEAD. Deleting it needs `--force`,
+which the server insists on whatever its authorization setup: ask whoever
+owns the repository first.
 
 ## Open a merge request and watch it
 

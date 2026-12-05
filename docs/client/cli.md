@@ -325,7 +325,9 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   CAS——`old` 取刚列出的广告头，期间头动了是 409（退出码 1），不是静默覆盖。
   `--from` 也接受 tag 名、对象 id 或至少 4 位的缩写 id；名字单段无斜杠（时间线模型）。`rename` 是
   两笔写（先建新再删旧，第二笔失败时第一笔留着并在消息里说明）。默认分支的
-  删除要 `--force`：无鉴权服务的服务器并不拒绝这件事，这道闸在 CLI。
+  删除要 `--force`——服务端把关，没开鉴权服务的服务器也一样，不带答 400
+  `FORCE_REQUIRED`（退出码 2）。默认分支也不能 `rename`：它的名字就是仓库的
+  HEAD，CLI 在建新分支之前就拒绝。
   `rule ls` | `rule set <branch> --level protected|merge-request-only
   [--approvals N]` | `rule delete <branch>` 是分支保护（docs/design/merge-requests.md）：
   `protected` 只有 owner 直推，`merge-request-only` 谁都不能直推、变更经 MR 且要
