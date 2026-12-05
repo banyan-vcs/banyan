@@ -372,10 +372,10 @@ func (s *Server) writeRefAdvertisement(ctx context.Context, out *bufWriter, vr V
 
 // defaultBranch returns the repo's default branch name (symref target), falling back to main when unknown.
 func (s *Server) defaultBranch(ctx context.Context, repo string) string {
-	if info, err := s.Meta.GetRepo(ctx, repo); err == nil && info.DefaultBranch != "" {
-		return info.DefaultBranch
+	if info, err := s.Meta.GetRepo(ctx, repo); err == nil {
+		return info.DefaultBranchName()
 	}
-	return "main"
+	return model.DefaultBranch
 }
 
 // capabilities returns the capability advertisement string (docs/gateway/git-compat.md §2 capability table).

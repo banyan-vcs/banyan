@@ -194,11 +194,10 @@ func projectionRefPath(ref string) (string, bool) {
 // subtreeBranchName is the timeline branch a projection push lands on: the
 // subtree view's default — the same branch the /tree/<dir> face pushes.
 func (s *Server) subtreeBranchName(ctx context.Context, repo string) string {
-	info, err := s.Meta.GetRepo(ctx, repo)
-	if err != nil || info.DefaultBranch == "" {
-		return "main"
+	if info, err := s.Meta.GetRepo(ctx, repo); err == nil {
+		return info.DefaultBranchName()
 	}
-	return info.DefaultBranch
+	return model.DefaultBranch
 }
 
 // ResolveRefs' subtree branch: the subtree timeline view (docs/design/data-model.md §12,

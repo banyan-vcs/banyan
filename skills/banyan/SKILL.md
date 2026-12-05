@@ -137,8 +137,9 @@ them are in `references/json-and-errors.md`.
 4. Every write names its branch with `-b`. A `file` write without `-b`
    lands on the default branch, which is often protected and answers
    `FORBIDDEN`. `-b` creates the branch at the default head when it does
-   not exist yet; on a repository without commits the first commit is the
-   default branch's, whoever makes it.
+   not exist yet. A repository without commits is the exception: its first
+   commit lands on the default branch, any writer may make it, and the
+   branch is protected again from then on.
 5. A commit is authored as the account behind the token
    (`alice <alice@banyan.local>`), not as the user logged in on the
    machine. `--name` and `--email` on the write say otherwise.
@@ -156,7 +157,8 @@ them are in `references/json-and-errors.md`.
    request changes on it; a second account has to.
 9. Protection is the server's. `branch rule ls` before writing to a branch
    you did not create, and expect the default branch to be protected even
-   without a rule of its own: the server may protect every `main`.
+   without a rule of its own: the server may protect every `main` (a
+   repository's first commit excepted, rule 4).
    `merge-request-only` means the change has to arrive as a merge request
    with its approvals, from anyone, administrators included.
 

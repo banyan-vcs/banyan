@@ -329,6 +329,12 @@ func runAllInOne(ctx context.Context, cfg *config.Config) {
 				bootstrapAdminAccount(ctx, ms)
 			}
 		}
+		// The repository state opens the protected-branch rule's first-push
+		// exception (docs/gateway/authorization.md §2b): an empty repository
+		// takes its first commit from any writer, main included.
+		if rs, ok := ms.(meta.RepoStateReader); ok {
+			policy.RepoState = rs
+		}
 		if cfg.Demo {
 			// One-command demonstration seeding (internal/demoseed): the
 			// populated world a fresh demo boots into. Rides the service
