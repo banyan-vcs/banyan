@@ -225,6 +225,17 @@ type TimelineStore interface {
 	ListAllTimelines(ctx context.Context, repo string) ([]model.Timeline, error)
 }
 
+// RepoStateReader is the read-only repository state the authorization policy
+// consults for the protected-branch rule's first-push exception
+// (docs/gateway/authorization.md §2b): the repo row names the default
+// branch, and a repository with no timeline yet has no commit to protect.
+// Consumers type-assert, the way they do for UserStore and MemberStore; a
+// metadata plane without it keeps the rule admin-only.
+type RepoStateReader interface {
+	GetRepo(ctx context.Context, repo string) (RepoInfo, error)
+	ListAllTimelines(ctx context.Context, repo string) ([]model.Timeline, error)
+}
+
 // ObjectLocation is one global-index location record.
 type ObjectLocation struct {
 	PackOID model.OID `json:"pack"`
@@ -258,6 +269,15 @@ type RepoInfo struct {
 	// Description is the free-form one-liner the repository list shows
 	// (truncated in the UI). Pure display metadata, never parsed.
 	Description string `json:"description,omitempty"`
+}
+
+// DefaultBranchName answers the advertised default branch: the row's own
+// name, or model.DefaultBranch when it never set one.
+func (r RepoInfo) DefaultBranchName() string {
+	if r.DefaultBranch == "" {
+		return model.DefaultBranch
+	}
+	return r.DefaultBranch
 }
 
 // ErrNonFastForward mirrors git push non-fast-forward (docs/design/data-model.md §4.3).

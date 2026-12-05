@@ -64,7 +64,7 @@ nil Service = 授权关闭（**仅 dev 模式下能启动到这一步**，§0；
 |---|---|---|
 | 仓库 | 认证用户 | 认证用户 |
 | 目录（子树虚拟仓库） | `subtree_access` 名单 | 同仓库规则（vr.Sub 参与） |
-| 分支 | 可见才可取（want 覆盖） | 个人命名空间仅本人；`protected_branches`（main）仅 admin |
+| 分支 | 可见才可取（want 覆盖） | 个人命名空间仅本人；`protected_branches`（main）仅 admin，空仓默认分支的首笔除外（§2b） |
 
 ### 2a. 服务端管理的账号与密码自助（2026-11-21，docs/design/data-model.md §18）
 
@@ -103,6 +103,30 @@ reset-password {user}`（admin）把一个表账号的密码换成**新随机值
 - 用户自助改密（`current` = 随机密码）即付清栅栏并清除标志，admin 旗
   标不动。
 
+### 2b. 空仓的首笔提交（2026-12-05）
+
+`protected_branches` 是部署级的清单：列在里面的分支名在每个仓库里都只有
+管理员能推，与仓库成员无关。开发者自己建了仓，首笔提交却得等管理员来
+做——而仓库还没有任何提交时，这条规则没有东西可保护。static 策略自此在
+判定受保护分支时多看一眼元数据面（`meta.RepoStateReader`，banyand 接
+线）：仓库一条时间线都还没有、推的又是它的默认分支（`repos.default_branch`，
+缺省 `main`），任何已经走到这一步的写者都可以推。首笔落下之后分支照旧
+仅管理员。
+
+- 只放开默认分支那一个名字：清单里的别的名字（如 `release`）在空仓里
+  也仅管理员；
+- "空"指该仓没有任何时间线：先推了别的分支再推 main，不算首笔；
+- 判定在策略层直接读元数据面，没有缓存窗口；读不到一律按仅管理员处理
+  ——仓不存在、元数据面出错、没有接线都是。集群网关走策略快照
+  （`RemotePolicy`），快照里没有仓库状态，那里的受保护分支语义不变；
+- git push、`POST /api/v1/commit`、ref CAS 与 MR 合并走同一条
+  `CanPush`，规则一处生效。令牌域与成员门的叠加不变：read 域令牌、
+  受管仓的非成员照旧推不进。
+
+受保护分支"谁能推"在各拓扑下并不一致——console 快照拓扑是 owner+，
+static 拓扑是仅 admin（加上这一条例外）。2026-12-05 核对后没有把 static
+改成 owner 模型，见 §5。
+
 ## 3. 个人分支命名空间：monorepo 分支过多解法
 
 约定 `refs/heads/<user>/<name>`（首段命中用户表即为个人分支）：
@@ -130,6 +154,11 @@ reset-password {user}`（admin）把一个表账号的密码换成**新随机值
   CanPush；只读端点维持认证门；
 - 密码表现明存储于配置（demo 定位）；~~token 认证为 M5 下一项~~
   **已落地**（§8：元数据面 PAT，read/write/admin scope）；
+- 受保护分支在 static 拓扑下不认 owner：`protected_branches` 是部署级的
+  清单、仅 admin，仓库的 owner 级成员也不例外（console 快照拓扑是
+  owner+）。2026-12-05 核对时取舍过——让 owner 可推、并把建仓者记为
+  owner 会使新建的仓自动成为受管仓——最后只放开了空仓的首笔提交
+  （§2b），owner 模型未采纳；
 - Web 会话为进程内存（重启即登出）；生产需持久会话存储。
 
 ## 6. Web 演示（web/，TypeScript 零运行时依赖）

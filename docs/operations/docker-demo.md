@@ -60,7 +60,7 @@ docker compose up -d        # 首次构建约 1-2 分钟
 | 规则 | 配置 | 效果 |
 |---|---|---|
 | 匿名一律拒绝 | — | git 面 401 + Basic challenge；RPC 面 401 |
-| `main` 仅 admin 可推 | `protected_branches` | 其他人 push 收 `ng permission denied` |
+| `main` 仅 admin 可推 | `protected_branches` | 其他人 push 收 `ng permission denied`；仓库还没有提交时，默认分支的首笔谁都能推（docs/gateway/authorization.md §2b） |
 | `/secret` 子树仅 admin 可取 | `subtree_access` | 其他人 clone/fetch 被拒（upload-pack permission denied） |
 | `refs/heads/<user>/*` 个人分支 | 约定（docs/gateway/authorization.md §3） | 仅本人 + admin 可见/可推 |
 | 其余 | — | 认证用户可读可推；首次 push 自动建仓（门禁 = push 权） |

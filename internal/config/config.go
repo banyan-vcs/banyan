@@ -83,7 +83,9 @@ type Config struct {
 		// against this static table; absent = authorization off.
 		Users  map[string]string `yaml:"users"`
 		Admins []string          `yaml:"admins"`
-		// ProtectedBranches are admin-push-only (e.g. main).
+		// ProtectedBranches are admin-push-only (e.g. main); a repository with
+		// no commit yet takes its default branch's first push from any writer
+		// (docs/gateway/authorization.md §2b).
 		ProtectedBranches []string `yaml:"protected_branches"`
 		// SubtreeAccess restricts fetch of subtree virtual repos to listed
 		// users (directory granularity).

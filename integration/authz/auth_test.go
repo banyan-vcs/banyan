@@ -26,16 +26,19 @@ import (
 
 // newAuthServer boots the stack with the demo static policy wired into the
 // git wire layer (docs/gateway/authorization.md §2): alice/bob are developers, admin owns the
-// protected main, /secret is an admin-only subtree.
+// protected main, /secret is an admin-only subtree. The metadata plane sits
+// behind the policy the way banyand wires it, so the first-push exception
+// (§2b) is in effect.
 func newAuthServer(t *testing.T) (*support.Server, *auth.StaticPolicy) {
 	t.Helper()
+	ms := meta.NewMemoryMetaStore()
 	policy := &auth.StaticPolicy{
 		Users:             map[string]string{"alice": "a", "bob": "b", "admin": "x"},
 		Admins:            []string{"admin"},
 		ProtectedBranches: []string{"main"},
 		SubtreeAccess:     map[string][]string{"/secret": {"admin"}},
+		RepoState:         ms,
 	}
-	ms := meta.NewMemoryMetaStore()
 	local := storage.NewLocalShardStore(support.TempDirQuiet(t))
 	objects := storage.NewObjectService(ms, local, []storage.Node{{ID: "t1", Local: true}}, model.SHA1)
 	mux := http.NewServeMux()
@@ -62,7 +65,8 @@ func TestAuthorizationWire(t *testing.T) {
 	alice := func(p string) string { return credURL(s, "alice", "a", p) }
 	bob := func(p string) string { return credURL(s, "bob", "b", p) }
 
-	// Seed as admin: main is protected, only admin may push it.
+	// Seed as admin: main is protected, and stays admin-only from this
+	// first commit on.
 	src := t.TempDir()
 	support.Git(t, src, "init", "-q", "-b", "main", ".")
 	support.Write(t, filepath.Join(src, "README.md"), "readme\n")
@@ -195,8 +199,8 @@ func TestAuthorizationRPC(t *testing.T) {
 	support.Write(t, filepath.Join(src, "a.txt"), "a\n")
 	support.Git(t, src, "add", "-A")
 	support.Git(t, src, "commit", "-qm", "first")
-	// main is protected: the admin seeds it (the developer path is covered
-	// by the wire test above).
+	// main is protected from its first commit on: the admin seeds it (the
+	// developer's first commit is TestProtectedBranchFirstPush's).
 	support.Git(t, src, "push", "-q", credURL(s, "admin", "x", "/r/t38b.git"), "main")
 	fresh := support.CloneRepo(t, s, credURL(s, "bob", "b", "/r/t38b.git"))
 	assert.Equal(t, "a\n", support.ReadFile(t, filepath.Join(fresh, "a.txt")))

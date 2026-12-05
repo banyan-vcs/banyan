@@ -54,6 +54,11 @@ func (p AnchorPath) JoinPath(rel string) AnchorPath {
 	return AnchorPath(strings.TrimSuffix(string(p), "/") + "/" + strings.TrimPrefix(rel, "/"))
 }
 
+// DefaultBranch is the advertised default branch of a repository whose row
+// never named one — the fallback every layer agrees on (gitwire's symref,
+// the service's commit lane, the authorization policy's first-push rule).
+const DefaultBranch = "main"
+
 // Timeline identifies a commit timeline: (repo, anchor, name) (docs/design/data-model.md §2).
 // The root timeline (anchor="/") is semantically a git branch; a directory
 // timeline is the history of "that subdirectory as an independent repo".

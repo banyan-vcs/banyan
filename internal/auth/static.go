@@ -20,6 +20,13 @@ type StaticPolicy struct {
 	Users             map[string]string // user → password (demo-grade; plaintext by design)
 	Admins            []string          // see and do everything (protected branches, all personal refs)
 	ProtectedBranches []string          // push restricted to admins (e.g. main)
+	// RepoState, when set, is the metadata plane's repository state
+	// (meta.RepoStateReader). It opens the one exception to that rule: a
+	// repository with no timeline yet takes the first push to its default
+	// branch from anyone admitted this far (docs/gateway/authorization.md §2b).
+	// Unwired, the rule is admin-only — and the store never rides the
+	// cluster's policy snapshot.
+	RepoState meta.RepoStateReader `json:"-"`
 	// SubtreeAccess restricts fetch of a subtree virtual repo to the listed
 	// users (directory granularity). Paths absent from the map are open to
 	// every authenticated user.
@@ -166,9 +173,11 @@ func (p *StaticPolicy) CanFetch(id Identity, _, sub string) bool {
 }
 
 // CanPush: anonymous denied; personal branches only by their owner (and
-// admins); protected branches only by admins; everything else by any
-// authenticated user.
-func (p *StaticPolicy) CanPush(id Identity, _, _, branch string) bool {
+// admins); protected branches by admins — with one exception, a repository
+// that has no commit yet takes the first push to its default branch from
+// anyone admitted this far (unborn); everything else by any authenticated
+// user.
+func (p *StaticPolicy) CanPush(id Identity, repo, _, branch string) bool {
 	if id.Anonymous() {
 		return false
 	}
@@ -176,9 +185,30 @@ func (p *StaticPolicy) CanPush(id Identity, _, _, branch string) bool {
 		return owner == id.User || p.isAdmin(id.User)
 	}
 	if p.isProtected(branch) {
-		return p.isAdmin(id.User)
+		return p.isAdmin(id.User) || p.unborn(repo, branch)
 	}
 	return true
+}
+
+// unborn reports the protected-branch rule's one exception
+// (docs/gateway/authorization.md §2b): repo has no timeline yet and branch
+// is the default branch it will be born on. There is nothing to protect in
+// a repository without a commit, and a deployment that lists main would
+// otherwise need an administrator for every new repository's first push. A
+// listed name that is not the default branch stays admin-only, and so does
+// everything once any timeline exists. An unwired store, an unknown
+// repository and a read that fails all answer false — the rule is
+// admin-only before it is ever open.
+func (p *StaticPolicy) unborn(repo, branch string) bool {
+	if p.RepoState == nil {
+		return false
+	}
+	info, err := p.RepoState.GetRepo(context.Background(), repo)
+	if err != nil || branch != info.DefaultBranchName() {
+		return false
+	}
+	timelines, err := p.RepoState.ListAllTimelines(context.Background(), repo)
+	return err == nil && len(timelines) == 0
 }
 
 // CanAdmin (auth.AdminChecker): the static admins manage everything —

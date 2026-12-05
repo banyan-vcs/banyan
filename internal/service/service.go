@@ -158,10 +158,7 @@ func (s *Service) defaultBranchOf(ctx context.Context, repo string) (string, err
 	if err != nil {
 		return "", err
 	}
-	if info.DefaultBranch == "" {
-		return "main", nil
-	}
-	return info.DefaultBranch, nil
+	return info.DefaultBranchName(), nil
 }
 
 // viewHead resolves the (virtual) repo's current view head and its tree
