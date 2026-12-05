@@ -570,12 +570,13 @@ func (s *Server) handleCommit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The same push rule the git wire enforces: "" resolves to the repo's
-	// default branch so protected-branch policy sees the real name.
+	// default branch so protected-branch policy sees the real name. The
+	// commit is given that name too — the gate and the write name one
+	// branch, resolved once.
 	branch := req.Branch
 	if branch == "" {
-		if info, err := s.Meta.GetRepo(r.Context(), req.Repo); err == nil && info.DefaultBranch != "" {
-			branch = info.DefaultBranch
-		}
+		branch, _ = s.Svc.DefaultBranch(r.Context(), req.Repo)
+		req.Branch = branch
 	}
 	if !s.requirePush(w, r, req.Repo, req.Sub, branch) {
 		return
@@ -604,9 +605,8 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	}
 	branch := req.Branch
 	if branch == "" {
-		if info, err := s.Meta.GetRepo(r.Context(), req.Repo); err == nil && info.DefaultBranch != "" {
-			branch = info.DefaultBranch
-		}
+		branch, _ = s.Svc.DefaultBranch(r.Context(), req.Repo)
+		req.Branch = branch
 	}
 	if !s.requirePush(w, r, req.Repo, req.Sub, branch) {
 		return
