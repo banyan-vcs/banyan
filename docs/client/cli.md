@@ -359,6 +359,8 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   就是那个账号的提交，而不是键盘前那个人的，服务器说不出账号时才退到 `$USER`。
   注释标签的 tagger 同理。`cat` 的字节原样输出；`ls` 一行一项：mode、类型、
   对象 id、大小（目录是 `-`）、名字。带 `--subtree` 时路径都从那个目录算起。
+  删除指向基里没有的路径是服务端的 400 `INVALID_ARG`（`change <path>: no such
+  path`，退出码 2），不再落一笔空提交。
 - `banyan log [path] [-n N] [--rev <branch>]`、`banyan show [<rev>]`、
   `banyan diff <from>..<to> | <from> <to> | <rev> [--path <p>]`、
   `banyan blame <path> [--rev <branch>] [--raw]`、`banyan cat [rev:]<path>`：
@@ -478,7 +480,9 @@ banyan stack commit [<id>]               # 逐条落台（默认全部，oldest-
 已在栈里）。commit 经普通 `/api/v1/commit` 逐条落台并**把内容写回工作树**
 （checkout 与 manifest 一起前进，runCommit 同款契约）；changeset 是路径级重
 放，服务端在当前头上重组——基被动过时首条即 `CONFLICT_BASE_MOVED`（exit 1，
-未落地条目原样保留），`pull` 后重试即在新基上全部落地，无需 rebase。
+未落地条目原样保留），`pull` 后重试即在新基上全部落地，无需 rebase。同伴已经
+删掉的路径不再重放：队列里的删除在当前 manifest 里找不到就不发（服务端拒收
+指向不存在路径的删除），一条只剩这种删除的条目直接出栈（stdout 一行 `spent`）。
 
 顺带补齐了"部分提交"：`stack push -m x -- path` 即按路径分片暂存，落台时机自
 选。边界：pop 在受影响路径当前有改动时拒绝（exit 1）；无 ignore 机制（见

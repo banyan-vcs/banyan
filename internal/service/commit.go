@@ -272,10 +272,14 @@ func (s *Service) rebuildTree(ctx context.Context, repo string, base model.OID, 
 		}
 		name := op.segs[0]
 		if op.ch.Delete {
-			if i, ok := idx[name]; ok {
-				entries = append(entries[:i], entries[i+1:]...)
-				reindex(entries, idx)
+			// A removal names an entry that is there. Absent, it was
+			// dropped in silence and the commit landed empty.
+			i, ok := idx[name]
+			if !ok {
+				return "", false, invalid("change %s: no such path", op.ch.Path)
 			}
+			entries = append(entries[:i], entries[i+1:]...)
+			reindex(entries, idx)
 			continue
 		}
 		mode := op.ch.Mode

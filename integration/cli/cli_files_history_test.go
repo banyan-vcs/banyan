@@ -117,10 +117,14 @@ func TestCLIFilesAndHistory(t *testing.T) {
 	assert.Equal(t, 2, code, errb)
 	assert.Contains(t, errb, "is a directory")
 
-	// Removing what is not there is the server's business: it accepts it,
-	// and the commit is empty.
-	out, _, code = on("file", "commit", "-m", "nothing happened", "--rm", "missing.txt")
-	require.Zero(t, code)
+	// Removing what is not there is refused — as `git rm` refuses. The
+	// commit used to land, empty, with the message.
+	_, before := cloned()
+	_, errb, code = on("file", "commit", "-m", "nothing happened", "--rm", "missing.txt")
+	assert.Equal(t, 2, code, errb)
+	assert.Contains(t, errb, "error: INVALID_ARG: change missing.txt: no such path")
+	_, after := cloned()
+	assert.Equal(t, before, after, "nothing landed")
 
 	// The usage errors go no further than the client.
 	_, errb, code = on("file", "put", "x.txt="+aFile)

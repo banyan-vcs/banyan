@@ -76,7 +76,9 @@ banyan -R demo file mv config/settings.go=config/settings_test.go -m "the test b
 ```
 
 A move copies the blob to the new path and deletes the old one, so it moves
-a file only. To move a directory, move its files.
+a file only. To move a directory, move its files. A removal that names a
+path the branch does not have is refused — 400 `INVALID_ARG`, exit code 2 —
+so `file ls` first when in doubt; nothing lands on a refusal.
 
 ## Read history
 

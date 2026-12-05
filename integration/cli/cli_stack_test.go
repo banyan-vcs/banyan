@@ -113,4 +113,31 @@ func TestCLIStack(t *testing.T) {
 	assert.Equal(t, "readme-local\n", support.ReadFile(t, filepath.Join(g2, "README.md")))
 	require.Equal(t, 5, support.CountCommits(t, g2))
 	support.FsckClean(t, g2)
+
+	// ⑨ a removal the peer did first. The queued delete is not sent against
+	// a base that no longer has the path — the server refuses a removal that
+	// names nothing — and the entry is consumed as done.
+	require.NoError(t, os.Remove(filepath.Join(ws, "top.txt")))
+	out, errOut, code = runCLI(t, "-C", ws, "stack", "push", "-m", "step four: drop top")
+	require.Zero(t, code, "push step four 失败\nstdout:%s\nstderr:%s", out, errOut)
+	assert.FileExists(t, filepath.Join(ws, "top.txt"), "the captured removal is reverted locally")
+	support.Git(t, seed, "pull", "--rebase", "-q", s.RepoURL("stk"), "main")
+	require.NoError(t, os.Remove(filepath.Join(seed, "top.txt")))
+	support.Git(t, seed, "add", "-A")
+	support.Git(t, seed, "commit", "-qm", "peer: drop top")
+	support.Git(t, seed, "push", "-q", s.RepoURL("stk"), "main")
+	out, errOut, code = runCLI(t, "-C", ws, "pull")
+	require.Zero(t, code, "pull 失败\nstdout:%s\nstderr:%s", out, errOut)
+	assert.NoFileExists(t, filepath.Join(ws, "top.txt"))
+	out, errOut, code = runCLI(t, "-C", ws, "stack", "commit")
+	require.Zero(t, code, "a removal done upstream must not fail the landing\nstdout:%s\nstderr:%s", out, errOut)
+	assert.Contains(t, out, `spent #5 "step four: drop top" — removed upstream: top.txt`)
+	assert.Contains(t, out, "removed upstream: top.txt")
+	assert.Contains(t, out, "stack: 0 left")
+	g3 := support.CloneRepo(t, s, s.RepoURL("stk"))
+	assert.NoFileExists(t, filepath.Join(g3, "top.txt"))
+	require.Equal(t, 6, support.CountCommits(t, g3), "no commit was made for the spent entry")
+	support.FsckClean(t, g3)
+	out, _, _ = runCLI(t, "-C", ws, "status")
+	assert.Contains(t, out, "clean")
 }
