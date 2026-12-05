@@ -159,6 +159,11 @@ static 拓扑是仅 admin（加上这一条例外）。2026-12-05 核对后没�
   owner+）。2026-12-05 核对时取舍过——让 owner 可推、并把建仓者记为
   owner 会使新建的仓自动成为受管仓——最后只放开了空仓的首笔提交
   （§2b），owner 模型未采纳；
+- 仓级分支规则的 `protected` 档没有自己的执法点（只有
+  `merge-request-only` 有三个）：直推与合并受不受保护、谁能推由策略层
+  决定——static 的全局清单、快照里 console 项目的保护分支清单——规则行只是
+  一条记录。让这一档在 static 拓扑按"owner+ 直推"生效还是维持记录档，待
+  定，记在 docs/design/merge-requests.md §6；
 - Web 会话为进程内存（重启即登出）；生产需持久会话存储。
 
 ## 6. Web 演示（web/，TypeScript 零运行时依赖）

@@ -330,7 +330,9 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   HEAD，CLI 在建新分支之前就拒绝。
   `rule ls` | `rule set <branch> --level protected|merge-request-only
   [--approvals N]` | `rule delete <branch>` 是分支保护（docs/design/merge-requests.md）：
-  `protected` 只有 owner 直推，`merge-request-only` 谁都不能直推、变更经 MR 且要
+  `protected` 只是记下"owner 直推"这一档、本身不执法，谁能推由部署自己的策略决定
+  （console 项目的保护分支设置，或 `protected_branches`）；`merge-request-only` 谁都
+  不能直推、变更经 MR 且要
   N 个审批（不填是 1）。读是成员的事，写要管理员，由服务端判；这里的分支名可以
   带斜杠。
 - `banyan tag`（裸=ls）| `ls` | `create <name> [-m <message>] [--at <rev>]` |

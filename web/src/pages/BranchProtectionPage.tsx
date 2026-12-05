@@ -86,7 +86,7 @@ export function BranchProtectionPage(): ReactNode {
         <h2>{t("Rules")}</h2>
         <p className="muted">
           {t(
-            "{0} keeps the direct-push semantics (owner rank); {1} accepts no direct push at all — merge requests with the approval count are the only way in.",
+            "{0} is a record that owners push directly — who may push is the deployment's policy, not this rule; {1} accepts no direct push at all — merge requests with the approval count are the only way in.",
             <code>protected</code>,
             <code>merge-request-only</code>
           )}

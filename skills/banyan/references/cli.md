@@ -118,7 +118,9 @@ the second one fails the first stays, and the message says so.
 branch protection: ls | set | delete
 
 A branch rule is a branch's protection level and the approvals a merge
-into it needs. protected: only owners push to it directly.
+into it needs. protected: a record that owners push to the branch
+directly; who actually may push is the deployment's policy (the console
+project's protected branches, or auth protected_branches), not this rule.
 merge-request-only: nobody does; changes arrive through a merge request
 with the approvals, and one is the default.
 
