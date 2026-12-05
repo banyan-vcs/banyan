@@ -294,6 +294,10 @@ repack 采用 **git 几何打包策略**（`--geometric=2`，builtin/repack.c �
 SQLite，老库打开时自动 ALTER+回填）；hashed 键 = 它的哈希 fanout，
 因此 **rename 后键不变**，新旧名共享同一存储树。元数据行（timelines/
 packs/objects/placement…）仍按名字键控，rename 为单事务全表改名。
+2026-12-05 起这张表收拢成一份清单 `repoKeyedTables`，改名与删除都走它；
+此前合并请求及其评论、审批、分支保护规则、组标签、成员表六张不在清单上，
+改名后留在旧名下——仓库改一次名，`main` 的保护规则失效、MR 列表清空。
+清单由测试对着 live schema 守住（T147）。
 
 **rename 语义**（`POST /api/v1/repos/<repo>/rename`，docs/gateway/authorization.md §5 认证门）：
 - hashed：refs 注册表一次翻转；
