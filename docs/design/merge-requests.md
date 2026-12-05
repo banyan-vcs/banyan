@@ -50,6 +50,9 @@ advertised OID 为 merge_commit**（可分享链接必须在 fresh clone 里可�
 | `protected` | 记录档，不单独执法：谁能直推由策略层定——快照的 per-repo 清单（console 项目的保护分支设置）owner+，static 的全局清单仅 admin（空仓首笔除外），都不在则任何写者 | 同直推（策略层裁决） |
 | `merge-request-only` | **任何人拒——含 admin**（git/receive-pack、ref CAS、commit API 三执法点） | developer+，且 approvals ≥ N（默认 1）；**merge-request-only 在合并路径上超越快照保护**（否则默认 protected ["main"] 下形同虚设） |
 
+分支保护的重设计见 [branch-protection.md](branch-protection.md)：规则取代这两档，
+连带库 owner、主子仓与旧清单的退役。那份设计尚未实现，本节描述的仍是现行行为。
+
 ## 4. API 与 URL
 
 - `GET|POST /api/v1/repos/{repo}/merge-requests[?state=]`；`GET …/{iid}`（活算
