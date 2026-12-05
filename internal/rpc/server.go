@@ -164,7 +164,7 @@ type errEnvelope struct {
 
 func statusFor(code string) int {
 	switch code {
-	case "CONFLICT_BASE_MOVED", "CONFLICT_REF_CAS", "CONFLICT_SYNC_CONFLICT", "CONFLICT_MERGE_REQUEST", "CONFLICT_GROUP":
+	case "CONFLICT_BASE_MOVED", "CONFLICT_REF_CAS", "CONFLICT_SYNC_CONFLICT", "CONFLICT_MERGE_REQUEST", "CONFLICT_GROUP", "CONFLICT_REPO_NAME":
 		return http.StatusConflict
 	case "SYNC_UNSUPPORTED":
 		return http.StatusBadRequest

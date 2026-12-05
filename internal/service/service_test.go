@@ -213,3 +213,12 @@ func TestTranslateCommentUnknown(t *testing.T) {
 	code, _ := Translate(fmt.Errorf("%w: demo!1 c3", meta.ErrCommentUnknown))
 	assert.Equal(t, "INVALID_ARG", code)
 }
+
+// A repository name that is taken, or one a rename retired, was picked by
+// the caller. It answered INTERNAL — as plain text no table knew.
+func TestTranslateTakenRepoName(t *testing.T) {
+	code, _ := Translate(fmt.Errorf("%w: demo", meta.ErrRepoExists))
+	assert.Equal(t, "CONFLICT_REPO_NAME", code)
+	code, _ = Translate(fmt.Errorf("%w: old was renamed to new", meta.ErrRepoRenamedAway))
+	assert.Equal(t, "CONFLICT_REPO_NAME", code)
+}

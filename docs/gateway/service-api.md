@@ -125,9 +125,9 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 | merge request 讨论/评审 | `GET|POST …/{iid}/comments`、`POST …/{iid}/comments/{id}/resolve`、`POST …/{iid}/review` | — | **已落地**（2026-11-27，T131；§4a：GET=ledger+带时间戳审批事件，POST 锚定评论**服务端盖章** anchor；review verdict approve 同记审批、request-changes 阻塞合并至同人复审） |
 | 头像 | `PUT /api/v1/me/avatar`、`GET /api/v1/users/{name}/avatar` | — | **已落地**（2026-11-27，T131；data:image/ 或 https:、4000 字符上限、空串清除=名字首字符默认） |
 | branch rules | `GET /api/v1/repos/{repo}/branch-rules[/{branch}]` | — | **已落地**（protected / merge-request-only 两档，admin 写；merge-request-only 三执法点拦直推；branch 段可含 `/`——尾段整体即分支名，如 `release/v2`） |
-| repo create/ls | `GET/POST /api/v1/repos` | Repo.List/Create | **已落地**（GET 列表含层级 `parent` 字段；POST body `{name, parent?}`——带 parent 即建子项目，link 失败回滚建仓、write-rank 门）|
+| repo create/ls | `GET/POST /api/v1/repos` | Repo.List/Create | **已落地**（GET 列表含层级 `parent` 字段；POST body `{name, parent?}`——带 parent 即建子项目，link 失败回滚建仓、write-rank 门；名字已被占用、或被改名退役，答 409 `CONFLICT_REPO_NAME`，此前是 500，T146）|
 | 项目层级 | `GET/PUT /api/v1/repos/<repo>/parent` | Repo.Parent | **已落地**（2026-11-15，docs/design/data-model.md §14：GET `{repo,parent}`；PUT body `{parent}`——空串摘根；环/深度（≤16 级）由存储校验，INVALID_ARG；改挂为 admin 门）|
-| repo rename | `POST /api/v1/repos/<repo>/rename` | Repo.Rename | **已落地**（docs/storage/storage.md §6） |
+| repo rename | `POST /api/v1/repos/<repo>/rename` | Repo.Rename | **已落地**（docs/storage/storage.md §6；目标名已被占用答 409 `CONFLICT_REPO_NAME`，T146） |
 | 副本数 | `GET/PUT /api/v1/repos/<repo>/placement` | Admin.Placement | **已落地**（docs/storage/ha.md §6） |
 | force-push 开关 | `GET/PUT /api/v1/repos/<repo>/force-push` | Repo.ForcePush | **已落地**（docs/gateway/git-compat.md §6a；PUT body `{"enabled":bool}`，运行时生效无需重启） |
 | 仓库规模 | `GET /api/v1/repos/<repo>/size` | Repo.Size | **已落地**（docs/operations/performance.md §6；返回 `{bytes, packs}`，全 clone 预算同源） |
@@ -160,6 +160,7 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 |---|---|---|
 | OK | 200 | 0 |
 | CONFLICT_BASE_MOVED / CONFLICT_REF_CAS | 409 | 1 |
+| CONFLICT_REPO_NAME | 409 | 1 |
 | INVALID_ARG / NOT_FOUND | 400 / 404 | 2 |
 | UNAUTHORIZED / FORBIDDEN | 401 / 403 | 2 |
 | INTERNAL / UNAVAILABLE | 500 / 503 | 2 |

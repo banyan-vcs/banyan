@@ -82,6 +82,11 @@ func Translate(err error) (code string, data any) {
 		return "NOT_FOUND", nil
 	case errors.Is(err, meta.ErrGroupExists):
 		return "CONFLICT_GROUP", nil
+	case errors.Is(err, meta.ErrRepoExists), errors.Is(err, meta.ErrRepoRenamedAway):
+		// A repository name that is taken, or retired by a rename, was
+		// picked by the caller. It answered INTERNAL until the CLI drove
+		// the route.
+		return "CONFLICT_REPO_NAME", nil
 	case errors.Is(err, meta.ErrMergeRequestState):
 		return "CONFLICT_MERGE_REQUEST", nil
 	case errors.Is(err, meta.ErrRepoCycle),

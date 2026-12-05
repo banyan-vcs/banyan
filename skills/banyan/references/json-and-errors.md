@@ -64,6 +64,7 @@ required`.
 | `CONFLICT_BASE_MOVED` | a `file` write | the branch head moved since it was read | `log -n 3`, redo the change on the new head |
 | `CONFLICT_REF_CAS` | `branch` / `tag` create and delete | the ref is not at the head you listed | `branch ls` again |
 | `CONFLICT_MERGE_REQUEST` | `merge-request merge` | approvals short, a reviewer blocks, the trees conflict, or the target moved | `merge-request show <iid>` |
+| `CONFLICT_REPO_NAME` | `repo create`, `repo rename` | a repository of that name exists, or a rename retired the name | `repo ls`; pick another name — not a retry |
 | `NOT_FOUND` | anything | no such repository, ref, merge request, token or path; `file ls` on an empty repository. From `api`: a path no operation owns | check the names; `repo ls`, `branch ls`; the endpoint against `references/rest.md` |
 | `INVALID_ARG` | anything | malformed input: a bad iid, a reply named where a thread head is wanted, a key or a hook that does not validate | fix the arguments |
 | `FORBIDDEN` | a write | the credential lacks the rank or the scope | `whoami`; ask for a token with more scope |

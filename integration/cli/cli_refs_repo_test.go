@@ -192,6 +192,10 @@ func TestCLIRefsReposGroups(t *testing.T) {
 	out, errb, code = runCLI(t, "repo", "create", "app", "-d", "the app", "--parent", "demo", "--group", "platform")
 	require.Zero(t, code, errb)
 	assert.Equal(t, "created app under demo\n", out)
+	// A name that is taken is a conflict (exit 1), not a server fault.
+	_, errb, code = runCLI(t, "repo", "create", "app")
+	assert.Equal(t, 1, code, errb)
+	assert.Contains(t, errb, "error: CONFLICT_REPO_NAME: repo already exists: app")
 	out, _, code = runCLI(t, "repo", "ls")
 	require.Zero(t, code)
 	assert.Equal(t, "demo\tmain (sha1)\n  app\tmain (sha1)\n", out)
@@ -224,6 +228,9 @@ func TestCLIRefsReposGroups(t *testing.T) {
 	assert.Equal(t, "renamed app -> app2\n", out)
 	_, errb, code = runCLI(t, "repo", "rename", "app", "app3")
 	assert.Equal(t, 2, code, "a rename of a missing repository fails: %s", errb)
+	_, errb, code = runCLI(t, "repo", "rename", "demo", "app2")
+	assert.Equal(t, 1, code, "a rename onto a taken name is a conflict: %s", errb)
+	assert.Contains(t, errb, "CONFLICT_REPO_NAME")
 
 	// --- membership ---
 	out, errb, code = runCLI(t, "repo", "members", "demo")

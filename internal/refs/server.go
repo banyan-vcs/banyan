@@ -200,6 +200,10 @@ func writeErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, meta.ErrNonFastForward):
 		code, status = "NON_FAST_FORWARD", http.StatusConflict
+	case errors.Is(err, meta.ErrRepoExists):
+		code, status = "REPO_EXISTS", http.StatusConflict
+	case errors.Is(err, meta.ErrRepoRenamedAway):
+		code, status = "REPO_RENAMED_AWAY", http.StatusConflict
 	case errors.Is(err, meta.ErrRepoNotFound):
 		code, status = "REPO_NOT_FOUND", http.StatusNotFound
 	case errors.Is(err, meta.ErrTimelineUnknown):

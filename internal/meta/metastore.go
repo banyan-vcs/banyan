@@ -265,7 +265,10 @@ var ErrNonFastForward = fmt.Errorf("non-fast-forward: timeline head moved")
 
 // ErrRepoNotFound / ErrTimelineUnknown / ErrPackNotFound / ErrRepoRenaming.
 var (
-	ErrRepoNotFound    = fmt.Errorf("repo not found")
+	ErrRepoNotFound = fmt.Errorf("repo not found")
+	// ErrRepoExists: the name is taken — by a repository, or by a rename
+	// that has it as its target.
+	ErrRepoExists      = fmt.Errorf("repo already exists")
 	ErrTimelineUnknown = fmt.Errorf("timeline unknown")
 	ErrPackNotFound    = fmt.Errorf("pack not found")
 	// ErrRepoRenaming: a rename fence covers this name (docs/storage/storage.md §6b) — the
@@ -418,7 +421,7 @@ func (m *MemoryMetaStore) CreateRepo(_ context.Context, repo string, algo model.
 		return fmt.Errorf("%w: %s was renamed to %s", ErrRepoRenamedAway, repo, to)
 	}
 	if _, exists := m.repos[repo]; exists {
-		return fmt.Errorf("repo %s already exists", repo)
+		return fmt.Errorf("%w: %s", ErrRepoExists, repo)
 	}
 	m.repos[repo] = RepoInfo{ID: repo, Algo: algo, DefaultBranch: "main", StorageID: NewStorageID()}
 	return nil
@@ -434,7 +437,7 @@ func (m *MemoryMetaStore) BeginRename(_ context.Context, from, to string) error 
 		return fmt.Errorf("%w: %s", ErrRepoNotFound, from)
 	}
 	if _, exists := m.repos[to]; exists {
-		return fmt.Errorf("repo %s already exists", to)
+		return fmt.Errorf("%w: %s", ErrRepoExists, to)
 	}
 	// Idempotent re-install of the SAME fence (rename re-run after a crash);
 	// only a DIFFERENT overlapping rename is refused.
@@ -480,7 +483,7 @@ func (m *MemoryMetaStore) RenameRepo(_ context.Context, from, to string) error {
 		return fmt.Errorf("%w: %s", ErrRepoNotFound, from)
 	}
 	if _, exists := m.repos[to]; exists {
-		return fmt.Errorf("repo %s already exists", to)
+		return fmt.Errorf("%w: %s", ErrRepoExists, to)
 	}
 	delete(m.repos, from)
 	m.repos[to] = info
