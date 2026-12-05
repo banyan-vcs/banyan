@@ -60,6 +60,7 @@ func invalid(format string, args ...any) error {
 func Translate(err error) (code string, data any) {
 	var base *ErrBaseMoved
 	var moved *ErrRefMoved
+	var force *ErrForceRequired
 	switch {
 	case err == nil:
 		return "", nil
@@ -67,6 +68,8 @@ func Translate(err error) (code string, data any) {
 		return "CONFLICT_BASE_MOVED", map[string]string{"head": string(base.Current)}
 	case errors.As(err, &moved):
 		return "CONFLICT_REF_CAS", map[string]string{"head": string(moved.Current)}
+	case errors.As(err, &force):
+		return "FORCE_REQUIRED", map[string]string{"repo": force.Repo, "ref": force.Ref}
 	case errors.Is(err, meta.ErrNonFastForward):
 		return "CONFLICT_REF_CAS", nil
 	case errors.Is(err, meta.ErrRepoNotFound),

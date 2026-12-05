@@ -134,3 +134,46 @@ func TestErrRefMovedIsNonFastForward(t *testing.T) {
 	require.ErrorIs(t, err, meta.ErrNonFastForward)
 	require.False(t, errors.Is(err, meta.ErrTimelineUnknown))
 }
+
+// TestUpdateRefCheckedNeedsForceForDefault: the API write deletes the
+// repository's default branch only with Force. The CLI's own check was all
+// that stood there — a request made any other way went through, and a clone
+// of the repository answered empty from then on.
+func TestUpdateRefCheckedNeedsForceForDefault(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	h1, _ := commitRoot(t, s, "r", map[string]string{"README": "one"})
+	require.NoError(t, s.UpdateRefChecked(ctx, RefUpdate{Repo: "r", Name: "refs/heads/dev", New: h1}))
+
+	err := s.UpdateRefChecked(ctx, RefUpdate{Repo: "r", Name: "refs/heads/main", Old: h1})
+	var force *ErrForceRequired
+	require.ErrorAs(t, err, &force)
+	require.Equal(t, "r", force.Repo)
+	require.Equal(t, "refs/heads/main", force.Ref)
+	code, data := Translate(err)
+	require.Equal(t, "FORCE_REQUIRED", code)
+	require.Equal(t, map[string]string{"repo": "r", "ref": "refs/heads/main"}, data)
+	require.Contains(t, refsOf(t, s, "r"), "refs/heads/main", "nothing was deleted")
+
+	// Another branch goes without it.
+	require.NoError(t, s.UpdateRefChecked(ctx, RefUpdate{Repo: "r", Name: "refs/heads/dev", Old: h1}))
+	_, has := refsOf(t, s, "r")["refs/heads/dev"]
+	require.False(t, has)
+
+	// Whichever branch the repository calls its default is the one that
+	// needs it; the name main is nothing special.
+	require.NoError(t, s.UpdateRef(ctx, RefUpdate{Repo: "r", Name: "refs/heads/dev", New: h1}))
+	require.NoError(t, s.Meta.SetDefaultBranch(ctx, "r", "dev"))
+	require.NoError(t, s.UpdateRefChecked(ctx, RefUpdate{Repo: "r", Name: "refs/heads/main", Old: h1}))
+	_, has = refsOf(t, s, "r")["refs/heads/main"]
+	require.False(t, has)
+	require.ErrorAs(t, s.UpdateRefChecked(ctx, RefUpdate{Repo: "r", Name: "refs/heads/dev", Old: h1}), &force)
+	require.Equal(t, "refs/heads/dev", force.Ref)
+
+	// Force deletes it, and the system write needs none.
+	require.NoError(t, s.UpdateRefChecked(ctx, RefUpdate{Repo: "r", Name: "refs/heads/dev", Old: h1, Force: true}))
+	require.Empty(t, refsOf(t, s, "r"))
+	require.NoError(t, s.UpdateRef(ctx, RefUpdate{Repo: "r", Name: "refs/heads/dev", New: h1}))
+	require.NoError(t, s.UpdateRef(ctx, RefUpdate{Repo: "r", Name: "refs/heads/dev", Old: h1}))
+	require.Empty(t, refsOf(t, s, "r"))
+}

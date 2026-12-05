@@ -91,6 +91,20 @@ type RefUpdate struct {
 	Name string    `json:"name"`
 	Old  model.OID `json:"old"`
 	New  model.OID `json:"new"`
+	// Force lets the checked write delete the repository's default branch.
+	Force bool `json:"force,omitempty"`
+}
+
+// ErrForceRequired is the checked write's refusal to delete the
+// repository's default branch: a clone would answer an empty repository
+// from there on. Only Force lifts it — rank does not.
+type ErrForceRequired struct {
+	Repo string
+	Ref  string
+}
+
+func (e *ErrForceRequired) Error() string {
+	return fmt.Sprintf("%s is the default branch of %s", e.Ref, e.Repo)
 }
 
 // ErrRefMoved is the checked ref write's conflict: the ref is at Current,
@@ -121,6 +135,7 @@ func (s *Service) UpdateRef(ctx context.Context, req RefUpdate) error {
 // comparison is against the advertised value and the CAS against the stored
 // one. Zero Old on an existing ref and a stale Old on a delete both answer
 // ErrRefMoved; UpdateRef would have moved or deleted the ref without a word.
+// Deleting the default branch takes Force.
 func (s *Service) UpdateRefChecked(ctx context.Context, req RefUpdate) error {
 	return s.updateRef(ctx, req, true)
 }
@@ -172,6 +187,19 @@ func (s *Service) updateRef(ctx context.Context, req RefUpdate, checked bool) er
 		}
 		if req.Old != advertised {
 			return &ErrRefMoved{Ref: req.Name, Current: advertised}
+		}
+		// The default branch goes only with Force, on any deployment: the
+		// ref is the repository's HEAD, and with it gone a clone answers
+		// an empty repository. The guard is the checked write's; the system
+		// write holds the authority already.
+		if req.New.IsZero() && branch != "" && !expected.IsZero() && !req.Force {
+			def, err := s.defaultBranchOf(ctx, req.Repo)
+			if err != nil {
+				return err
+			}
+			if def == branch {
+				return &ErrForceRequired{Repo: req.Repo, Ref: req.Name}
+			}
 		}
 	}
 	if err := s.Meta.CASHead(ctx, tl, expected, req.New); err != nil {

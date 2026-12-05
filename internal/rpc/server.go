@@ -166,7 +166,7 @@ func statusFor(code string) int {
 	switch code {
 	case "CONFLICT_BASE_MOVED", "CONFLICT_REF_CAS", "CONFLICT_SYNC_CONFLICT", "CONFLICT_MERGE_REQUEST", "CONFLICT_GROUP", "CONFLICT_REPO_NAME":
 		return http.StatusConflict
-	case "SYNC_UNSUPPORTED":
+	case "SYNC_UNSUPPORTED", "FORCE_REQUIRED":
 		return http.StatusBadRequest
 	case "NOT_FOUND":
 		return http.StatusNotFound

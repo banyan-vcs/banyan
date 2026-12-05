@@ -48,6 +48,9 @@ message UpdateRefRequest {
   // The new head. The object must already exist in the repository. Zero
   // deletes the ref.
   string new = 4 [(google.api.field_behavior) = REQUIRED];
+  // Lets a deletion remove the repository's default branch. Without it
+  // that one deletion is refused, whatever the caller's rank.
+  bool force = 5;
 }
 
 // RefService: refs.
@@ -64,13 +67,21 @@ service RefService {
   // Create, move or delete one ref by compare-and-swap. old must equal the
   // head ListRefs last answered; a moved ref is a conflict, never a silent
   // overwrite. Creating a branch needs no commit of its own: point it at a
-  // commit the repository already holds.
+  // commit the repository already holds. Deleting the default branch takes
+  // force.
   rpc UpdateRef(UpdateRefRequest) returns (OkResponse) {
     option (google.api.http) = {
       post: "/api/v1/refs"
       body: "*"
     };
     option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "400"
+        value: {
+          description: "FORCE_REQUIRED: new is zero, the ref is the repository's default branch and force is false. data names the repository and the ref."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
       responses: {
         key: "409"
         value: {

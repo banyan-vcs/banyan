@@ -225,8 +225,8 @@ func resolveAdvertised(refs []apitypes.Ref, rev string) string {
 
 // deleteRefFamily deletes by the advertised head: the CAS turns a head
 // that moved into a 409 instead of removing what someone else just pushed.
-// The default branch needs --force: a server without an auth service does
-// not refuse its deletion, and nothing lands anywhere once it is gone.
+// The default branch takes --force, and the server is the one that says so
+// — on a deployment with an auth service or without one.
 func deleteRefFamily(r *remote, out output, f refFamily, name string, force bool) error {
 	if err := checkRefName(f, name); err != nil {
 		return err
@@ -240,21 +240,14 @@ func deleteRefFamily(r *remote, out output, f refFamily, name string, force bool
 	if head == "" {
 		return &usageError{fmt.Sprintf("%s does not exist in %s", full, r.repo)}
 	}
-	if f.noun == "branch" && !force {
-		// Not skipped when the registry cannot be read: an unknown default
-		// branch is no licence to delete.
-		summary, err := r.summary()
-		if err != nil {
-			return err
-		}
-		if summary.DefaultBranch == name {
-			return &usageError{fmt.Sprintf("%s is the default branch of %s: pass --force to delete it", full, r.repo)}
-		}
+	req := apitypes.UpdateRefRequest{Repo: r.repo, Name: full, Old: head, New: ""}
+	if force {
+		req.Force = &force
 	}
-	_, done, err := r.call(out, http.MethodPost, "/api/v1/refs", apitypes.UpdateRefRequest{
-		Repo: r.repo, Name: full, Old: head, New: "",
-	}, nil)
-	if err != nil || done {
+	if _, done, err := r.call(out, http.MethodPost, "/api/v1/refs", req, nil); err != nil || done {
+		if api, ok := err.(*apiError); ok && api.Code == "FORCE_REQUIRED" {
+			return &usageError{api.Message + ": pass --force to delete it"}
+		}
 		return err
 	}
 	fmt.Fprintf(out.stdout, "deleted %s (was %s)\n", full, short(head))
@@ -263,7 +256,9 @@ func deleteRefFamily(r *remote, out output, f refFamily, name string, force bool
 
 // renameBranch is two writes: the new branch at the old one's head, then
 // the old one deleted by that same head. A name that exists already is
-// the server's 409 on the first write.
+// the server's 409 on the first write. The default branch is refused before
+// either: its name is the repository's HEAD, the server refuses the
+// deletion that would finish the rename, and the new branch would stay.
 func renameBranch(r *remote, out output, oldName, newName string) error {
 	for _, name := range []string{oldName, newName} {
 		if err := checkRefName(branchFamily, name); err != nil {
@@ -280,6 +275,15 @@ func renameBranch(r *remote, out output, oldName, newName string) error {
 	head := headOf(refs.Refs, headsPrefix+oldName)
 	if head == "" {
 		return &usageError{fmt.Sprintf("%s%s does not exist in %s", headsPrefix, oldName, r.repo)}
+	}
+	// Not skipped when the registry cannot be read: an unknown default
+	// branch is no licence to leave the repository's HEAD in the air.
+	summary, err := r.summary()
+	if err != nil {
+		return err
+	}
+	if summary.DefaultBranch == oldName {
+		return &usageError{fmt.Sprintf("%s%s is the default branch of %s and cannot be renamed", headsPrefix, oldName, r.repo)}
 	}
 	if _, err := r.client.call(http.MethodPost, "/api/v1/refs", apitypes.UpdateRefRequest{
 		Repo: r.repo, Name: headsPrefix + newName, Old: "", New: head,

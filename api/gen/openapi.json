@@ -2569,6 +2569,16 @@
             },
             "description": "OkResponse is what simple mutations answer."
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "FORCE_REQUIRED: new is zero, the ref is the repository's default branch and force is false. data names the repository and the ref."
+          },
           "401": {
             "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
           },
@@ -2608,7 +2618,7 @@
             "basic": []
           }
         ],
-        "summary": "Create, move or delete one ref by compare-and-swap. old must equal the head ListRefs last answered; a moved ref is a conflict, never a silent overwrite. Creating a branch needs no commit of its own: point it at a commit the repository already holds.",
+        "summary": "Create, move or delete one ref by compare-and-swap. old must equal the head ListRefs last answered; a moved ref is a conflict, never a silent overwrite. Creating a branch needs no commit of its own: point it at a commit the repository already holds. Deleting the default branch takes force.",
         "tags": [
           "Refs"
         ]
@@ -8345,6 +8355,10 @@
       },
       "UpdateRefRequest": {
         "properties": {
+          "force": {
+            "description": "Lets a deletion remove the repository's default branch. Without it that one deletion is refused, whatever the caller's rank.",
+            "type": "boolean"
+          },
           "name": {
             "description": "refs/heads/\u003cbranch\u003e, refs/tags/\u003ctag\u003e or refs/\u003cns\u003e/\u003cname\u003e. A branch name is a single segment: refs/heads/release/v2 is refused here. The refs/banyan/ namespace is reserved for the subtree projection.",
             "type": "string"

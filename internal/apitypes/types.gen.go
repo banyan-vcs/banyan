@@ -1404,6 +1404,9 @@ type TreeEntry struct {
 
 // UpdateRefRequest defines model for UpdateRefRequest.
 type UpdateRefRequest struct {
+	// Force Lets a deletion remove the repository's default branch. Without it that one deletion is refused, whatever the caller's rank.
+	Force *bool `json:"force,omitempty"`
+
 	// Name refs/heads/<branch>, refs/tags/<tag> or refs/<ns>/<name>. A branch name is a single segment: refs/heads/release/v2 is refused here. The refs/banyan/ namespace is reserved for the subtree projection.
 	Name string `json:"name"`
 
