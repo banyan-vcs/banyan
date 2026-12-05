@@ -338,7 +338,9 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   [--parent <repo>] [--group <name>]` | `show [repo]` | `edit [repo]` |
   `rename <old> <new>` | `members [repo]` | `member add|remove [repo] <user>`：
   仓库没有删除操作，API 上本来就没有。`edit` 给了哪个旗标就发哪次 PUT
-  （`--description`/`--group`/`--parent`），空值即清除。
+  （`--description`/`--group`/`--parent`），空值即清除。`create` 撞上已有的
+  名字、`rename` 落到已被占用的名字，是服务端的 409 `CONFLICT_REPO_NAME`，
+  退出码 1。
 - `banyan group`（裸=ls）| `ls` | `create` | `delete` | `members` | `member add|remove`：组的成员表
   被打了该组标签的仓库继承（`repo members` 里标 `via group`）。`delete` 不问
   确认——非交互是本 CLI 的约定。

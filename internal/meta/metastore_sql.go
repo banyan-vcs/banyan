@@ -673,7 +673,7 @@ func (s *SQLMetaStore) CreateRepo(ctx context.Context, repo string, algo model.H
 	}
 	err = orm.Create(&repoRow{Name: repo, Algo: int(algo), DefaultBranch: "main", StorageID: NewStorageID()}).Error
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
-		return fmt.Errorf("repo %s already exists", repo)
+		return fmt.Errorf("%w: %s", ErrRepoExists, repo)
 	}
 	return err
 }
@@ -692,7 +692,7 @@ func (s *SQLMetaStore) BeginRename(ctx context.Context, from, to string) error {
 		}
 		switch err := txq(tx).Model(&repoRow{}).Select("1").Where("name = ?", to).Limit(1).Row().Scan(&one); {
 		case err == nil:
-			return fmt.Errorf("repo %s already exists", to)
+			return fmt.Errorf("%w: %s", ErrRepoExists, to)
 		case errors.Is(err, sql.ErrNoRows):
 			// target free
 		default:
@@ -1008,7 +1008,7 @@ func (s *SQLMetaStore) RenameRepo(ctx context.Context, from, to string) error {
 		}
 		switch err := txq(tx).Model(&repoRow{}).Select("1").Where("name = ?", to).Limit(1).Row().Scan(&one); {
 		case err == nil:
-			return fmt.Errorf("repo %s already exists", to)
+			return fmt.Errorf("%w: %s", ErrRepoExists, to)
 		case errors.Is(err, sql.ErrNoRows):
 			// target free
 		default:

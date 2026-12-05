@@ -89,9 +89,9 @@ Parameters: `repo`* (path). Answers: `200` → `RepoSizeResponse`, `401`, `defau
 
 ### `POST /api/v1/repos` — CreateRepo
 
-Create an empty repository, optionally nested under a parent, labelled with a group and described. Creation is all-or-nothing: a refused link rolls the new repository back.
+Create an empty repository, optionally nested under a parent, labelled with a group and described. Creation is all-or-nothing: a refused link rolls the new repository back. A name that is taken, or one a rename retired, is a conflict.
 
-Body: `CreateRepoRequest`. Answers: `200` → `CreateRepoResponse`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
+Body: `CreateRepoRequest`. Answers: `200` → `CreateRepoResponse`, `401`, `403` → `ErrorResponse`, `409` → `ErrorResponse`, `default` → `ErrorResponse`.
 
 ### `POST /api/v1/repos/{repo}/rename` — RenameRepo
 

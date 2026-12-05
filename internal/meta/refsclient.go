@@ -48,6 +48,10 @@ func mapCode(code, message string) error {
 	switch code {
 	case "NON_FAST_FORWARD":
 		return fmt.Errorf("%w: %s", ErrNonFastForward, message)
+	case "REPO_EXISTS":
+		return fmt.Errorf("%w: %s", ErrRepoExists, message)
+	case "REPO_RENAMED_AWAY":
+		return fmt.Errorf("%w: %s", ErrRepoRenamedAway, message)
 	case "REPO_NOT_FOUND":
 		return fmt.Errorf("%w: %s", ErrRepoNotFound, message)
 	case "TIMELINE_UNKNOWN":

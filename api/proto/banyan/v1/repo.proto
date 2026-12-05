@@ -212,11 +212,21 @@ service RepoService {
   }
   // Create an empty repository, optionally nested under a parent, labelled
   // with a group and described. Creation is all-or-nothing: a refused link
-  // rolls the new repository back.
+  // rolls the new repository back. A name that is taken, or one a rename
+  // retired, is a conflict.
   rpc CreateRepo(CreateRepoRequest) returns (CreateRepoResponse) {
     option (google.api.http) = {
       post: "/api/v1/repos"
       body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "409"
+        value: {
+          description: "CONFLICT_REPO_NAME: a repository of that name exists, or a rename retired the name."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
     };
   }
   // The repository's parent in the project hierarchy.
