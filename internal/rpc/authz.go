@@ -67,6 +67,79 @@ func (s *Server) requireWriteRank(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// requireRepoOwner gates the writes that shape a repository's membership to
+// the repository owner and the service administrators
+// (docs/design/branch-protection.md §1): its member table, and its group
+// label, since the label decides whose members the repository inherits. An
+// owner rank carries the power to protect branches, so it is not something
+// any developer can hand out; a repository without an owner is the
+// administrators' alone. The credential's write-scope ceiling applies in
+// front of it.
+//
+// The gate needs both optional questions. A policy that answers only the
+// admin one admits nobody but administrators — owners cannot be told apart
+// — and one that answers only the owner question (the cluster gateway's
+// RemotePolicy) has no way to admit an administrator, so there the
+// authenticated behavior stands, as it does behind a policy with neither.
+func (s *Server) requireRepoOwner(w http.ResponseWriter, r *http.Request, repo string) bool {
+	if !s.requireWriteRank(w, r) {
+		return false
+	}
+	ac, _ := s.Auth.(auth.AdminChecker)
+	oc, _ := s.Auth.(auth.OwnerChecker)
+	if ac == nil {
+		return true
+	}
+	id := s.Auth.Identify(r)
+	if ac.CanAdmin(id, repo) || (oc != nil && oc.RepoOwner(id, repo)) {
+		return true
+	}
+	writeJSON(w, http.StatusForbidden, errEnvelope{Error: errBody{
+		Code: "FORBIDDEN", Message: "the repository owner or an administrator manages membership"}})
+	return false
+}
+
+// requireGroupOwner is the group's own gate for its member table: the
+// group's creator holds it the way a repository's owner holds theirs, and
+// the service administrators stand above. A group whose record names no
+// creator — made on the dev plane, or by a forwarding service — is the
+// administrators' alone. A group that is not there passes on to the store,
+// which answers NOT_FOUND.
+func (s *Server) requireGroupOwner(w http.ResponseWriter, r *http.Request, group string) bool {
+	if !s.requireWriteRank(w, r) {
+		return false
+	}
+	ac, _ := s.Auth.(auth.AdminChecker)
+	if ac == nil {
+		return true
+	}
+	id := s.Auth.Identify(r)
+	if ac.CanAdmin(id, "") {
+		return true
+	}
+	if gs := s.groupStore(); gs != nil {
+		groups, err := gs.ListGroups(r.Context())
+		if err != nil {
+			writeServiceErr(w, err)
+			return false
+		}
+		for _, g := range groups {
+			if g.Name == group {
+				if g.CreatedBy != "" && g.CreatedBy == id.User {
+					return true
+				}
+				writeJSON(w, http.StatusForbidden, errEnvelope{Error: errBody{
+					Code: "FORBIDDEN", Message: "the group's creator or an administrator manages membership"}})
+				return false
+			}
+		}
+		return true
+	}
+	writeJSON(w, http.StatusForbidden, errEnvelope{Error: errBody{
+		Code: "FORBIDDEN", Message: "the group's creator or an administrator manages membership"}})
+	return false
+}
+
 // requireIdentity gates the endpoints that name the account behind the
 // credential: tokens, ssh keys, the password, whoami. authn is a no-op
 // where the server has no auth service, and nobody stands behind any

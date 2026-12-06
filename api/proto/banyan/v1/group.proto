@@ -68,7 +68,8 @@ message GroupMemberResponse {
 }
 
 // GroupService: groups and their members. Reads answer any authenticated
-// member; writes need write rank.
+// member; creating and deleting a group need write rank, and the member
+// table is the group's creator's or a service administrator's to change.
 service GroupService {
   option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
     name: "Groups"
@@ -103,7 +104,9 @@ service GroupService {
     option (google.api.http) = {get: "/api/v1/groups/{name}/members"};
   }
   // Grant a user a rank in the group, or remove the member with an empty
-  // rank.
+  // rank. The call takes the group's creator or a service administrator:
+  // every repository labelled with the group inherits this table, so an
+  // owner rank here is an owner rank there. An unknown group answers 404.
   rpc SetGroupMember(SetGroupMemberRequest) returns (GroupMemberResponse) {
     option (google.api.http) = {
       put: "/api/v1/groups/{name}/members"

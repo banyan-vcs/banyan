@@ -3,8 +3,11 @@
 // /api/v1/groups/<name> (delete). The per-repo label lives with the repo
 // surface at /api/v1/repos/<repo>/group (handled in server.go's repo sub).
 // Groups are organizational metadata only — they rename nothing and gate
-// nothing — so creation and the label move ride the repo-creation gate
-// (write rank), and reads answer any authenticated member.
+// nothing — so creation and deletion ride the repo-creation gate (write
+// rank), and reads answer any authenticated member. Moving a repository's
+// label is a membership write in effect — the label decides whose members
+// the repository inherits — so it takes the repository owner or a service
+// administrator (docs/design/branch-protection.md §1).
 package rpc
 
 import (
@@ -74,6 +77,7 @@ func (s *Server) handleGroups(w http.ResponseWriter, r *http.Request) {
 // handleRepoGroup serves GET/PUT /api/v1/repos/<repo>/group — the repo's
 // group label. The repo must exist (404 otherwise); PUT's group must exist
 // too (NOT_FOUND via the store's ErrGroupUnknown) and "" clears the label.
+// PUT is the repository owner's or an administrator's.
 func (s *Server) handleRepoGroup(w http.ResponseWriter, r *http.Request, repo string) {
 	gs := s.groupStore()
 	if gs == nil {
@@ -99,11 +103,11 @@ func (s *Server) handleRepoGroup(w http.ResponseWriter, r *http.Request, repo st
 		if !decodeBody(w, r, &req) {
 			return
 		}
-		if !s.requireWriteRank(w, r) {
-			return
-		}
 		if _, err := s.Meta.GetRepo(r.Context(), repo); err != nil {
 			writeServiceErr(w, err)
+			return
+		}
+		if !s.requireRepoOwner(w, r, repo) {
 			return
 		}
 		if err := gs.SetRepoGroup(r.Context(), repo, req.Group); err != nil {

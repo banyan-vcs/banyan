@@ -101,6 +101,12 @@ Repositories, groups, credentials:
 | SSH keys | `banyan ssh-key ls`, `ssh-key add [key]`, `ssh-key rm <fingerprint>` |
 | Passwords | `banyan user password`, `user reset-password <name>` (an administrator's) |
 
+A member table is not any writer's to change. `repo member` and
+`repo edit --group` take the repository's owner — whoever created it, or a
+member of owner rank — or a service administrator; `group member` takes the
+group's creator or a service administrator. Anyone else gets `FORBIDDEN`,
+and so does an owner on a `read` token.
+
 Every command with its flags is in `references/cli.md`; worked sequences
 are in `references/recipes.md`.
 

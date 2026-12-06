@@ -25,8 +25,7 @@ export function SettingsPage(): ReactNode {
   const [note, setNote] = useState("");
   const [desc, setDesc] = useState<string | null>(null);
 
-  // The display one-liner (the repository list truncates it): write rank,
-  // the group-label precedent.
+  // The display one-liner (the repository list truncates it): write rank.
   const descQuery = useQuery({
     queryKey: ["repo-desc", repo],
     queryFn: () => api<{ repo: string; description: string }>(`/api/v1/repos/${encodeURIComponent(repo)}/description`),
@@ -48,8 +47,11 @@ export function SettingsPage(): ReactNode {
     queryFn: () => api<{ repo: string; bytes: number; packs: number }>(`/api/v1/repos/${encodeURIComponent(repo)}/size`),
     retry: false,
   });
-  // The group label (organizational only — docs/design/data-model.md §15):
-  // read the current label, offer every group, PUT the choice.
+  // The group label (docs/design/data-model.md §15): read the current
+  // label, offer every group, PUT the choice. The label decides whose
+  // members the repository inherits, so the write is the repository owner's
+  // or a service administrator's (docs/design/branch-protection.md §1) and
+  // answers 403 to the rest.
   const label = useQuery({
     queryKey: ["repo-group", repo],
     queryFn: () => api<{ repo: string; group: string }>(`/api/v1/repos/${encodeURIComponent(repo)}/group`),

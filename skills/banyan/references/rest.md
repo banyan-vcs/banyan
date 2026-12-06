@@ -119,13 +119,13 @@ Parameters: `repo`* (path). Body: `SetForcePushRequest`. Answers: `200` → `OkR
 
 ### `PUT /api/v1/repos/{repo}/group` — SetRepoGroup
 
-Label the repository with a group, or remove the label with an empty name.
+Label the repository with a group, or remove the label with an empty name. The label decides whose members the repository inherits, so the call takes the repository owner or a service administrator. An unknown repository answers 404, and so does an unknown group.
 
 Parameters: `repo`* (path). Body: `SetRepoGroupRequest`. Answers: `200` → `RepoGroupResponse`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
 
 ### `PUT /api/v1/repos/{repo}/members` — SetRepoMember
 
-Grant a user a direct rank on the repository, or remove the grant with an empty rank.
+Grant a user a direct rank on the repository, or remove the grant with an empty rank. The call takes the repository owner (the one on the record, or a member of owner rank, direct or inherited) or a service administrator. A repository that names no owner is the administrators' alone.
 
 Parameters: `repo`* (path). Body: `SetRepoMemberRequest`. Answers: `200` → `RepoMemberResponse`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
 
@@ -497,7 +497,7 @@ Body: `CreateGroupRequest`. Answers: `200` → `CreateGroupResponse`, `401`, `40
 
 ### `PUT /api/v1/groups/{name}/members` — SetGroupMember
 
-Grant a user a rank in the group, or remove the member with an empty rank.
+Grant a user a rank in the group, or remove the member with an empty rank. The call takes the group's creator or a service administrator: every repository labelled with the group inherits this table, so an owner rank here is an owner rank there. An unknown group answers 404.
 
 Parameters: `name`* (path). Body: `SetGroupMemberRequest`. Answers: `200` → `GroupMemberResponse`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
 

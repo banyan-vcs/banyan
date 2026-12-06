@@ -1,9 +1,11 @@
 // MembersPage.tsx — the repository's member table as a first-class
 // destination (/r/<repo>/members, the sidebar's Members item — lifted out
 // of the settings page): the effective table (inherited rows marked with
-// their group, direct rows removable) over the direct one; writes are
-// write-rank and the store bounces direct grants not strictly above the
-// inherited rank (docs/design/data-model.md §16).
+// their group, direct rows removable) over the direct one. Writes are the
+// repository owner's or a service administrator's — the server answers 403
+// to everyone else, and the page shows that message — and the store bounces
+// direct grants not strictly above the inherited rank
+// (docs/design/data-model.md §16).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useState, type ReactNode } from "react";

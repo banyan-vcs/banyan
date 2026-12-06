@@ -203,8 +203,9 @@ message RepoMemberResponse {
 }
 
 // RepoService: the registry and each repository's organizational metadata.
-// Reads answer any authenticated member; writes need write rank, and the
-// hierarchy link and the rename need admin.
+// Reads answer any authenticated member; writes need write rank, the member
+// table and the group label are the repository owner's or a service
+// administrator's, and the hierarchy link and the rename need admin.
 service RepoService {
   option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
     name: "Repos"
@@ -261,7 +262,9 @@ service RepoService {
     option (google.api.http) = {get: "/api/v1/repos/{repo}/group"};
   }
   // Label the repository with a group, or remove the label with an empty
-  // name.
+  // name. The label decides whose members the repository inherits, so the
+  // call takes the repository owner or a service administrator. An unknown
+  // repository answers 404, and so does an unknown group.
   rpc SetRepoGroup(SetRepoGroupRequest) returns (RepoGroupResponse) {
     option (google.api.http) = {
       put: "/api/v1/repos/{repo}/group"
@@ -311,7 +314,10 @@ service RepoService {
     option (google.api.http) = {get: "/api/v1/repos/{repo}/members"};
   }
   // Grant a user a direct rank on the repository, or remove the grant with
-  // an empty rank.
+  // an empty rank. The call takes the repository owner (the one on the
+  // record, or a member of owner rank, direct or inherited) or a service
+  // administrator. A repository that names no owner is the administrators'
+  // alone.
   rpc SetRepoMember(SetRepoMemberRequest) returns (RepoMemberResponse) {
     option (google.api.http) = {
       put: "/api/v1/repos/{repo}/members"

@@ -362,6 +362,15 @@ console 同步）。数据源是 meta 面的 `MemberStore`（组员表 + 仓库�
   的叠加方向一致：外层定生死，内层定形状。
 - 语义与表结构、继承解析（有效 rank=max(直接,继承)、直接授权必须严格高于
   继承）、API 面见 data-model §16；测试 T116/T117/T118。
+- **成员表的写门槛**（2026-12-06 起，docs/design/branch-protection.md §1，T162）：
+  仓库成员表与仓库的组标签归库 owner 或服务管理员，组员表归组的创建者或
+  服务管理员——owner 档能保护分支，不能再让任何开发者随手授予。执法点不翻
+  账本：`auth.OwnerChecker` 是策略栈的第二个可选问题（AdminChecker 先例），
+  装饰器向内透传，MemberPolicy 读账本的 owner 档（直系或经组继承）再读仓库
+  记录上的 owner，StaticPolicy 只读记录，UpstreamPolicy 读快照根锚点的
+  owner 角色，RemotePolicy 问 refs 服务。门槛要两个问题都在：只答得出 owner
+  的策略（RemotePolicy 没有管理员问题）不设门，认证即可写；答得出管理员、
+  答不出 owner 的策略下只有管理员能动仓库成员表。令牌域上限在门前。
 
 **导入 API 的授权**（同一扩展缝）：`POST /api/v1/imports` 走
 `requireWriteRank`（建仓同级门）；目标仓必须不存在（409，导入只落新名）；

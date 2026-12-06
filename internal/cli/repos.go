@@ -112,7 +112,10 @@ func newRepoEditCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 		Use:   "edit [repo] [--description <text>] [--group <name>] [--parent <repo>]",
 		Short: "change a repository's description, group label or parent",
 		Long: `Each flag given is one change, and an empty value clears what it
-names: --parent "" moves the repository back to the root.`,
+names: --parent "" moves the repository back to the root. --group takes the
+repository's owner or a service administrator, and --parent an
+administrator. The changes land one after another, so a refused one leaves
+the ones before it applied.`,
 		Args: cobra.MaximumNArgs(1),
 	}
 	// RunE is set apart: it reads the flags off the command it belongs to.
@@ -227,7 +230,13 @@ func newRepoMemberCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 			return setRepoMember(r, out, user, "")
 		}),
 	}
-	member := &cobra.Command{Use: "member", Short: "membership: add | remove"}
+	member := &cobra.Command{
+		Use:   "member",
+		Short: "membership: add | remove",
+		Long: `The repository's member table is the repository owner's to change — the
+one named when it was created, or a member of owner rank, direct or
+inherited — or a service administrator's. Anybody else answers FORBIDDEN.`,
+	}
 	member.AddCommand(add, remove)
 	return member
 }
@@ -555,7 +564,12 @@ asked.`,
 			return setGroupMember(r, out, args[0], args[1], "")
 		}),
 	}
-	member := &cobra.Command{Use: "member", Short: "membership: add | remove"}
+	member := &cobra.Command{
+		Use:   "member",
+		Short: "membership: add | remove",
+		Long: `The group's member table is the group's creator to change, or a service
+administrator's. Every repository labelled with the group inherits it.`,
+	}
 	member.AddCommand(add, remove)
 	parent.AddCommand(member)
 	return parent

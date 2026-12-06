@@ -342,12 +342,17 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   [--parent <repo>] [--group <name>]` | `show [repo]` | `edit [repo]` |
   `delete [repo]` | `rename <old> <new>` | `members [repo]` | `member add|remove [repo] <user>`：
   `edit` 给了哪个旗标就发哪次 PUT（`--description`/`--group`/`--parent`），
-  空值即清除。`create` 撞上已有的名字、`rename` 落到已被占用的名字，是服务端
+  空值即清除。`--description` 有写权限级即可；`--group` 要库 owner 或服务管理员
+  （标签决定仓库继承谁的成员，别人是 403），`--parent` 要管理员——几次 PUT 依次
+  落地，被拒那次之前的已经生效。`member add|remove` 同样要库 owner（建仓的人，
+  或 owner 档的成员）或服务管理员，`members` 任何成员都能读。
+  `create` 撞上已有的名字、`rename` 落到已被占用的名字，是服务端
   的 409 `CONFLICT_REPO_NAME`，退出码 1。`delete` 走 `DELETE /api/v1/repos/<repo>`，
   不可撤销——仓库连同它的 MR、分支规则、成员、钩子和存储对象一起删；管理员
   才能调（403），不存在的名字答 404，和 `group delete` 一样不问确认。
 - `banyan group`（裸=ls）| `ls` | `create` | `delete` | `members` | `member add|remove`：组的成员表
-  被打了该组标签的仓库继承（`repo members` 里标 `via group`）。`delete` 不问
+  被打了该组标签的仓库继承（`repo members` 里标 `via group`）。`member add|remove`
+  要组的创建者或服务管理员（403），`members` 任何成员都能读。`delete` 不问
   确认——非交互是本 CLI 的约定。
 - `banyan file ls [path] [--rev <branch>]` | `cat <path> [--rev <branch>]` |
   `put <path>=<local>... -m <message>` | `rm <path>... -m <message>` |

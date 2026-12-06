@@ -2,8 +2,8 @@ package rpc
 
 // The groups API face (docs/design/data-model.md §15): create with the
 // repo-creation rank, the list carrying the assignment table, the label
-// endpoints (write rank — organizational metadata only), and delete
-// clearing assignments.
+// endpoints (the repository owner's or a service administrator's), and
+// delete clearing assignments.
 import (
 	"encoding/json"
 	"net/http"
@@ -58,13 +58,18 @@ func TestGroupEndpoints(t *testing.T) {
 	assert.Equal(t, []string{"eng"}, names)
 	assert.Equal(t, "eng", repoGroups["svc"])
 
-	// The label move is write rank (organizational metadata only): a member
-	// can set and clear it; an unknown repo 404s, an unknown group 404s.
+	// The label move is the repository owner's — boss, by the record — or
+	// a service administrator's: alice, a member and no owner, is refused
+	// and the label stays; an unknown repo 404s, an unknown group 404s.
 	resp = apiAs(t, hs.URL, http.MethodPut, "/api/v1/repos/svc/group", "alice", map[string]string{"group": ""})
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "a member who is no owner does not move the label")
+	_, repoGroups = getGroups(t, hs.URL, "boss")
+	assert.Equal(t, "eng", repoGroups["svc"], "the refused move changed nothing")
+	resp = apiAs(t, hs.URL, http.MethodPut, "/api/v1/repos/svc/group", "boss", map[string]string{"group": ""})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	_, repoGroups = getGroups(t, hs.URL, "boss")
 	assert.NotContains(t, repoGroups, "svc")
-	resp = apiAs(t, hs.URL, http.MethodPut, "/api/v1/repos/svc/group", "alice", map[string]string{"group": "eng"})
+	resp = apiAs(t, hs.URL, http.MethodPut, "/api/v1/repos/svc/group", "boss", map[string]string{"group": "eng"})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	resp = apiAs(t, hs.URL, http.MethodGet, "/api/v1/repos/svc/group", "alice", nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -76,6 +81,8 @@ func TestGroupEndpoints(t *testing.T) {
 	assert.Equal(t, "eng", label.Group)
 	resp = apiAs(t, hs.URL, http.MethodPut, "/api/v1/repos/no-such/group", "boss", map[string]string{"group": "eng"})
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	resp = apiAs(t, hs.URL, http.MethodPut, "/api/v1/repos/no-such/group", "alice", map[string]string{"group": "eng"})
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode, "existence answers before ownership")
 	resp = apiAs(t, hs.URL, http.MethodPut, "/api/v1/repos/svc/group", "boss", map[string]string{"group": "missing"})
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 

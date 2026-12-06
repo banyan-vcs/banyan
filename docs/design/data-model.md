@@ -352,7 +352,7 @@ v2 的全部协议修复（协商终态 ACK、delete-refs、ng 行格式、竞�
 层级链接（§14）把项目挂进项目树；**组**补上另一维：不占名字的纯容器。组只是仓库列表的文件夹——不持代码、不带任何权限语义、不改仓库物理名与 `/api/v1/repos/<name>` 寻址（与 §14 同一条纪律：组织元数据永不进名字空间）。
 
 - **数据**：meta 面两张表——`repo_groups(name, description, created_by, created_at)` 与 `repo_group_labels(repo, group_name)`（一仓至多一个标签；表名列名全部拼全——`GROUPS` 是 MySQL 8+ 保留字、`GROUP` 历来如此）。自然键、无自增，三方言同构；GroupStore 走 MergeRequestStore 先例（不在 MetaStore 复合接口里，消费方 type-assert，remote-meta 网关零改动编译）。
-- **API**：`GET/POST /api/v1/groups`（列表连带 assignments 表；创建记 created_by）；`DELETE /api/v1/groups/<name>`（删除同刻清空其 assignments——仓库永不指向消失的组）；`GET/PUT /api/v1/repos/<repo>/group`（PUT body `{group}`，空串摘标签）。创建/移动走 **write-rank**（与建仓同门）：标签是纯组织行为，不 join parent 所在的 admin 管理行——改挂重塑策略引擎行走的层级，贴标签永不触及。`POST /api/v1/repos` 带可选 `group`，link 失败同样回滚建仓（全有或全无）。重复建组答 409 CONFLICT_GROUP；坏名/未知组按 INVALID_ARG/NOT_FOUND。
+- **API**：`GET/POST /api/v1/groups`（列表连带 assignments 表；创建记 created_by）；`DELETE /api/v1/groups/<name>`（删除同刻清空其 assignments——仓库永不指向消失的组）；`GET/PUT /api/v1/repos/<repo>/group`（PUT body `{group}`，空串摘标签）。建组与删组走 **write-rank**（与建仓同门）；移动标签自 2026-12-06 起是**库 owner 或服务管理员**的事（[branch-protection.md](branch-protection.md) §1）：标签决定仓库继承谁的成员，实质是一次成员写入。它仍不 join parent 所在的 admin 管理行——改挂重塑策略引擎行走的层级，贴标签永不触及。`POST /api/v1/repos` 带可选 `group`，link 失败同样回滚建仓（全有或全无）。重复建组答 409 CONFLICT_GROUP；坏名/未知组按 INVALID_ARG/NOT_FOUND。
 - **防御性读取**：客户端把指向已删组的陈旧标签按未分组渲染（服务端已清，陈旧缓存未必知道——partitionByGroup 纯函数钉死，vitest）。
 - **表面**：web 仓库列表组先渲染为文件夹（可折叠、计数、描述），组内各自渲染 §14 层级树；建仓表单（/new 页）带组选择；仓库设置页带组标签区。`groups` 档位进 /api/mode（standalone 有、gitlab 档无）。
 - **删除仓库**：repo_groups 行可能悬空（DeleteRepo 不在 GroupStore 域）——不可见且无害，下次贴标签覆盖。
@@ -368,7 +368,7 @@ v2 的全部协议修复（协商终态 ACK、delete-refs、ng 行格式、竞�
 - **继承解析**：仓库有效成员 = 直接表 ∪ 组员表（继承行带 `viaGroup` 标记，UI 显示"继承自 <组>"）；有效 rank = max(直接, 继承)。**守卫**：仓库直接授权必须**严格高于**该用户自组继承的 rank——等于冗余、低于是静默收窄，双双 400（ErrMemberRank→INVALID_ARG）；无继承时任意档可加。移除直接成员即回落继承 rank；删组同刻清组员与继承授权（assignments 先例），直接授权存活。
 - **受管判定**：仓库有任一直接成员行、或其组的组员表非空 = **受管**；受管仓库只放行成员（viewer 起可 fetch、developer 起可 push）与部署 admin。未受管仓库行为与从前完全一致（SubtreeRulePolicy 哲学：从不管理成员的部署零变化）。账本查询出错 fail-closed。
 - **执行链**：`auth.MemberPolicy`（SubtreeRulePolicy 同缝装饰器）包住策略栈最外层——先过成员门，再走内层规则（scope 上限、保护分支、个人分支空间全部照常叠加）。banyand 的 static 与 SSO 分支装配；console-fronted（upstream 快照）分支不包——该拓扑的策略由 console 快照同步。
-- **API**：`GET/PUT /api/v1/groups/<name>/members`（PUT body `{user, rank}`，rank 空串=移除）与 `GET/PUT /api/v1/repos/<repo>/members`（GET 答有效视图 `members`+继承标记与直接表 `direct` 双数组）。读对任何认证成员开放（组织元数据，组列表先例）；写走 write-rank（建组同门）。
+- **API**：`GET/PUT /api/v1/groups/<name>/members`（PUT body `{user, rank}`，rank 空串=移除）与 `GET/PUT /api/v1/repos/<repo>/members`（GET 答有效视图 `members`+继承标记与直接表 `direct` 双数组）。读对任何认证成员开放（组织元数据，组列表先例）。写门槛自 2026-12-06 起收紧（[branch-protection.md](branch-protection.md) §1，T162）：仓库成员表与仓库的组标签归**库 owner 或服务管理员**，组员表归**组的创建者或服务管理员**；没有 owner 的仓、没有创建者的组只有服务管理员能动。门槛靠策略栈的两个可选问题作答（`auth.OwnerChecker`，AdminChecker 先例），令牌域上限在前。只答得出 owner、答不出管理员的策略（集群网关的 RemotePolicy）不设此门，认证即可写；答得出管理员、答不出 owner 的策略下只有管理员能写仓库成员表。
 - **表面**：组详情页 `/groups/<name>`（成员表+添加表单+组内仓库列表，组列表行与仓库面包屑组段均链入）；仓库成员页 `/r/<repo>/members`（一级导航——有效表：继承行带标记不可移除、直接行可移除；添加表单的提权校验由服务端执行、错误即显）。
 
 ## 17. 用户 SSH 密钥（ssh_keys，2026-11-21）

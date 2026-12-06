@@ -198,6 +198,13 @@ banyan -R demo repo edit --group platform
 requests, rules, members and stored objects — and only an administrator's
 credential can call it. Ask first, and spell the name back in the question.
 
+The membership writes are not any writer's: `repo member add|remove` and
+`repo edit --group` take the repository's owner — whoever created it, or a
+member of owner rank — or a service administrator, and `group member` takes
+the group's creator or a service administrator. `FORBIDDEN` on one of these
+means the credential is none of these; `repo members` still lists the table
+to any member.
+
 ## Which merge requests wait, across every repository
 
 ```sh

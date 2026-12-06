@@ -3,8 +3,10 @@
 // repositories inherit) and /api/v1/repos/<repo>/members (the direct table
 // plus the effective view, inherited rows carrying viaGroup). Reads answer
 // any authenticated member (organizational metadata, the groups precedent);
-// writes ride the repo-creation gate (write rank) — the member ledger is
-// the management plane the deployment's admins own regardless.
+// the writes are the owner's — the repository owner for a repository's
+// table, the group's creator for a group's — or a service administrator's
+// (docs/design/branch-protection.md §1): an owner rank hands out the power
+// to protect branches, so no developer gets to grant it.
 package rpc
 
 import (
@@ -57,7 +59,7 @@ func (s *Server) handleGroupMembers(w http.ResponseWriter, r *http.Request, grou
 		if !ok {
 			return
 		}
-		if !s.requireWriteRank(w, r) {
+		if !s.requireGroupOwner(w, r, group) {
 			return
 		}
 		if err := mstore.SetGroupMember(r.Context(), group, meta.Member{
@@ -115,7 +117,7 @@ func (s *Server) handleRepoMembers(w http.ResponseWriter, r *http.Request, repo 
 		if !ok {
 			return
 		}
-		if !s.requireWriteRank(w, r) {
+		if !s.requireRepoOwner(w, r, repo) {
 			return
 		}
 		if err := mstore.SetRepoMember(r.Context(), repo, meta.Member{

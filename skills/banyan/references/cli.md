@@ -372,6 +372,9 @@ list groups with their repository labels
 
 membership: add | remove
 
+The group's member table is the group's creator to change, or a service
+administrator's. Every repository labelled with the group inherits it.
+
 Subcommands: add, remove.
 
 ## banyan group member add
@@ -646,7 +649,10 @@ delete a repository with everything keyed by it (admin; there is no undo)
 change a repository's description, group label or parent
 
 Each flag given is one change, and an empty value clears what it
-names: --parent "" moves the repository back to the root.
+names: --parent "" moves the repository back to the root. --group takes the
+repository's owner or a service administrator, and --parent an
+administrator. The changes land one after another, so a refused one leaves
+the ones before it applied.
 
 Flags:
 
@@ -667,6 +673,10 @@ list repositories as a tree (--json: the registry's answer)
 `banyan repo member`
 
 membership: add | remove
+
+The repository's member table is the repository owner's to change — the
+one named when it was created, or a member of owner rank, direct or
+inherited — or a service administrator's. Anybody else answers FORBIDDEN.
 
 Subcommands: add, remove.
 

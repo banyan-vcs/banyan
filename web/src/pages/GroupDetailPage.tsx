@@ -3,6 +3,9 @@
 // are the permission ledger's group side (docs/design/data-model.md §16):
 // viewer reads, developer pushes, owner manages — repositories carry the
 // grants of their group plus any strictly-higher direct grants of their own.
+// The table is the group's creator's or a service administrator's to change
+// (docs/design/branch-protection.md §1); the server's 403 reaches everyone
+// else through the page's error box.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { useState, type ReactNode } from "react";

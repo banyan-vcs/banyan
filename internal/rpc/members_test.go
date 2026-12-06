@@ -4,7 +4,9 @@ package rpc
 // table (what labeled repositories inherit), the repository's effective
 // view with inherited rows marked viaGroup, the strictly-above guard on
 // direct grants, and removal semantics (rank "" — falling back to the
-// inherited rank).
+// inherited rank). The writes run on the ledger stack, where alice's owner
+// rank in the group is an answer the policy gives for svc (membergate_test.go
+// has the gate itself).
 import (
 	"encoding/json"
 	"net/http"
@@ -32,7 +34,7 @@ func getMembers(t *testing.T, hsURL, repo, user string) (effective []map[string]
 }
 
 func TestMemberEndpoints(t *testing.T) {
-	_, _, hs := newAuthStack(t)
+	_, _, hs := ledgerStack(t)
 
 	// The world: group eng, repo svc labeled eng.
 	resp := apiAs(t, hs.URL, http.MethodPost, "/api/v1/groups", "alice", map[string]string{"name": "eng"})
