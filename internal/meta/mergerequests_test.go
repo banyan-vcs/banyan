@@ -21,10 +21,6 @@ func TestMergeRequestStoreConformance(t *testing.T) {
 			if !ok {
 				t.Fatalf("backend %s does not implement MergeRequestStore", name)
 			}
-			rs, ok := ms.(BranchRuleStore)
-			if !ok {
-				t.Fatalf("backend %s does not implement BranchRuleStore", name)
-			}
 			ctx := context.Background()
 
 			// --- IID allocation: per repo, monotonic ---
@@ -113,43 +109,6 @@ func TestMergeRequestStoreConformance(t *testing.T) {
 			}
 			if err := st.AddApproval(ctx, "r", 99, "x", 1); !errors.Is(err, ErrMergeRequestUnknown) {
 				t.Fatalf("approve unknown mergeRequest: %v", err)
-			}
-
-			// --- branch rules: upsert, hot-path lookup, delete ---
-			if err := rs.PutBranchRule(ctx, BranchRule{Repo: "r", Branch: "main", Level: RuleMergeRequestOnly, Approvals: 1}); err != nil {
-				t.Fatalf("put rule: %v", err)
-			}
-			if err := rs.PutBranchRule(ctx, BranchRule{Repo: "r", Branch: "main", Level: RuleMergeRequestOnly, Approvals: 2}); err != nil {
-				t.Fatalf("upsert rule: %v", err)
-			}
-			if err := rs.PutBranchRule(ctx, BranchRule{Repo: "r", Branch: "rel", Level: RuleProtected, Approvals: 0}); err != nil {
-				t.Fatalf("put rule 2: %v", err)
-			}
-			if err := rs.PutBranchRule(ctx, BranchRule{Repo: "r", Branch: "bad", Level: "nope", Approvals: 1}); err == nil {
-				t.Fatal("bad level must be rejected")
-			}
-			if err := rs.PutBranchRule(ctx, BranchRule{Repo: "r", Branch: "bad", Level: RuleMergeRequestOnly, Approvals: 0}); err == nil {
-				t.Fatal("merge-request-only with zero approvals must be rejected")
-			}
-			rule, ok, err := rs.BranchRuleOf(ctx, "r", "main")
-			if err != nil || !ok || rule.Level != RuleMergeRequestOnly || rule.Approvals != 2 {
-				t.Fatalf("rule of: %+v ok=%v err=%v", rule, ok, err)
-			}
-			if _, ok, err := rs.BranchRuleOf(ctx, "r", "none"); err != nil || ok {
-				t.Fatalf("rule of missing: ok=%v err=%v", ok, err)
-			}
-			rules, err := rs.BranchRules(ctx, "r")
-			if err != nil || len(rules) != 2 || rules[0].Branch != "main" || rules[1].Branch != "rel" {
-				t.Fatalf("rules list: %+v err=%v", rules, err)
-			}
-			if err := rs.DeleteBranchRule(ctx, "r", "rel"); err != nil {
-				t.Fatalf("delete rule: %v", err)
-			}
-			if err := rs.DeleteBranchRule(ctx, "r", "rel"); err != nil { // idempotent
-				t.Fatalf("delete rule again: %v", err)
-			}
-			if rules, err = rs.BranchRules(ctx, "r"); err != nil || len(rules) != 1 {
-				t.Fatalf("rules after delete: %+v err=%v", rules, err)
 			}
 
 			// --- concurrent creation: the IID allocation is serialized under

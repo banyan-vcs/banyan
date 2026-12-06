@@ -367,7 +367,7 @@ type MemoryMetaStore struct {
 	mergeRequests             map[string]map[int64]*MergeRequestInfo              // repo → iid → merge request (docs/design/merge-requests.md)
 	mergeRequestNextIID       map[string]int64                                    // repo → last allocated merge request IID
 	mergeRequestApprovals     map[string]map[int64]map[string]int64               // repo → iid → user → approved-at
-	branchRules               map[string]map[string]BranchRule                    // repo → branch → protection rule
+	branchRules               map[string]map[branchRuleKey]BranchRule             // repo → (anchor, branch) → protection rule
 	mergeRequestComments      map[string]map[int64]map[int64]*MergeRequestComment // repo → iid → id → discussion entry
 	mergeRequestNextCommentID map[string]int64                                    // repo\x00iid → last allocated comment ID
 	groups                    map[string]*GroupInfo                               // name → group (docs/design/data-model.md §15)
@@ -396,7 +396,7 @@ func NewMemoryMetaStore() *MemoryMetaStore {
 		mergeRequests:             map[string]map[int64]*MergeRequestInfo{},
 		mergeRequestNextIID:       map[string]int64{},
 		mergeRequestApprovals:     map[string]map[int64]map[string]int64{},
-		branchRules:               map[string]map[string]BranchRule{},
+		branchRules:               map[string]map[branchRuleKey]BranchRule{},
 		mergeRequestComments:      map[string]map[int64]map[int64]*MergeRequestComment{},
 		mergeRequestNextCommentID: map[string]int64{},
 		groups:                    map[string]*GroupInfo{},
@@ -646,9 +646,9 @@ func (m *MemoryMetaStore) moveRepoRows(from, to string) {
 		}
 	}
 	if rules, ok := m.branchRules[from]; ok {
-		for branch, rule := range rules {
+		for key, rule := range rules {
 			rule.Repo = to
-			rules[branch] = rule
+			rules[key] = rule
 		}
 		m.branchRules[to] = rules
 		delete(m.branchRules, from)

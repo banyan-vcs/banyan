@@ -201,14 +201,42 @@ type mergeRequestApprovalRow struct {
 
 func (mergeRequestApprovalRow) TableName() string { return "merge_request_approvals" }
 
+// branchRuleRow mirrors branch_rules (docs/design/branch-protection.md §2).
+// The deletion setting's column is delete_rank — DELETE is reserved on
+// MySQL and PostgreSQL — and force_push is INTEGER with an int field, the
+// PG-boolean seam the comment row takes too. Conversions happen at rule()
+// and branchRuleRowOf().
 type branchRuleRow struct {
-	Repo      string `gorm:"primaryKey"`
-	Branch    string `gorm:"primaryKey"`
-	Level     string
-	Approvals int
+	Repo       string `gorm:"primaryKey"`
+	Anchor     string `gorm:"primaryKey"`
+	Branch     string `gorm:"primaryKey"`
+	DirectPush string
+	Delete     string `gorm:"column:delete_rank"`
+	ForcePush  int
+	Approvals  int
 }
 
 func (branchRuleRow) TableName() string { return "branch_rules" }
+
+func (r branchRuleRow) rule() BranchRule {
+	rule := BranchRule{
+		Repo: r.Repo, Anchor: model.AnchorPath(r.Anchor), Branch: r.Branch,
+		DirectPush: r.DirectPush, Delete: r.Delete, ForcePush: r.ForcePush != 0, Approvals: r.Approvals,
+	}
+	rule.Level = rule.levelLabel()
+	return rule
+}
+
+func branchRuleRowOf(r BranchRule) branchRuleRow {
+	row := branchRuleRow{
+		Repo: r.Repo, Anchor: string(r.Anchor), Branch: r.Branch,
+		DirectPush: r.DirectPush, Delete: r.Delete, Approvals: r.Approvals,
+	}
+	if r.ForcePush {
+		row.ForcePush = 1
+	}
+	return row
+}
 
 // mergeRequestCommentRow spells every column out — the embedded shape can't express
 // the boolean-as-int seam (the PG pitfall: a Go bool will not encode into

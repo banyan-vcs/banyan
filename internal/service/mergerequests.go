@@ -335,7 +335,7 @@ func (s *Service) MergeRequestDetail(ctx context.Context, repo string, iid int64
 		return MergeRequestView{}, err
 	}
 	if rs, ok := s.Meta.(meta.BranchRuleStore); ok {
-		if rule, has, rerr := rs.BranchRuleOf(ctx, repo, mergeRequest.Target); rerr == nil && has {
+		if rule, has, rerr := rs.BranchRuleOf(ctx, repo, model.RootAnchor, mergeRequest.Target); rerr == nil && has {
 			view.RuleLevel = rule.Level
 			view.RequiredApprovals = rule.Approvals
 		}
@@ -451,7 +451,7 @@ func (s *Service) MergeMergeRequest(ctx context.Context, repo string, iid int64,
 	// Approvals against the target's rule: merge-request-only demands its count; the
 	// other levels demand none here (their rank gates live at the API).
 	if rs, ok := s.Meta.(meta.BranchRuleStore); ok {
-		if rule, has, rerr := rs.BranchRuleOf(ctx, repo, mergeRequest.Target); rerr == nil && has && rule.Level == meta.RuleMergeRequestOnly {
+		if rule, has, rerr := rs.BranchRuleOf(ctx, repo, model.RootAnchor, mergeRequest.Target); rerr == nil && has && rule.Level == meta.RuleMergeRequestOnly {
 			approvals, err := st.ListApprovals(ctx, repo, iid)
 			if err != nil {
 				return meta.MergeRequestInfo{}, err

@@ -131,6 +131,9 @@ func seedRepoRows(t *testing.T, m MetaStore, repo string) {
 		if err := br.PutBranchRule(ctx, BranchRule{Repo: repo, Branch: "main", Level: RuleProtected, Approvals: 1}); err != nil {
 			t.Fatalf("seed branch rule: %v", err)
 		}
+		if err := br.PutBranchRule(ctx, BranchRule{Repo: repo, Anchor: "/lib", Branch: "main", DirectPush: RuleDeveloper}); err != nil {
+			t.Fatalf("seed subtree branch rule: %v", err)
+		}
 	}
 	if gs, ok := m.(GroupStore); ok {
 		if err := gs.SetRepoGroup(ctx, repo, "eng"); err != nil {
@@ -190,10 +193,15 @@ func checkRepoRows(t *testing.T, m MetaStore, repo string, want bool) {
 		}
 	}
 	if br, ok := m.(BranchRuleStore); ok {
+		// Two rules are seeded, the root's and one under /lib: the key is
+		// (repo, anchor, branch), so a rename has to carry both.
 		rules, err := br.BranchRules(ctx, repo)
-		one("branch rules", len(rules), err)
-		if len(rules) == 1 {
-			named("branch rule", rules[0].Repo)
+		one("branch rules", len(rules)/2, err)
+		if len(rules)%2 != 0 {
+			t.Fatalf("branch rules under %s: %d rows, half of a seeded pair is missing", repo, len(rules))
+		}
+		for _, rule := range rules {
+			named("branch rule", rule.Repo)
 		}
 	}
 	if gs, ok := m.(GroupStore); ok {

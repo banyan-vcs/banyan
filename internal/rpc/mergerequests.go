@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/banyan-vcs/banyan/internal/meta"
+	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 // actingUser answers the caller's username. The nil-policy dev plane has
@@ -38,7 +39,7 @@ func (s *Server) actingUser(w http.ResponseWriter, r *http.Request) (string, boo
 	return id.User, true
 }
 
-// mergeRequestOnly reports whether the branch carries an merge-request-only rule — shared by
+// mergeRequestOnly reports whether the root's branch carries an merge-request-only rule — shared by
 // the commit and ref-CAS endpoints with the git wire's receive-pack gate
 // (nobody pushes an merge-request-only branch directly, docs/design/merge-requests.md).
 func (s *Server) mergeRequestOnly(ctx context.Context, repo, branch string) bool {
@@ -46,7 +47,7 @@ func (s *Server) mergeRequestOnly(ctx context.Context, repo, branch string) bool
 	if !ok || branch == "" {
 		return false
 	}
-	rule, has, err := rs.BranchRuleOf(ctx, repo, branch)
+	rule, has, err := rs.BranchRuleOf(ctx, repo, model.RootAnchor, branch)
 	return err == nil && has && rule.Level == meta.RuleMergeRequestOnly
 }
 
@@ -292,7 +293,7 @@ func (s *Server) handleMergeRequests(w http.ResponseWriter, r *http.Request, par
 		}
 		gate := target
 		if rs, ok := s.Meta.(meta.BranchRuleStore); ok {
-			if rule, has, rerr := rs.BranchRuleOf(r.Context(), repo, target); rerr == nil && has && rule.Level == meta.RuleMergeRequestOnly {
+			if rule, has, rerr := rs.BranchRuleOf(r.Context(), repo, model.RootAnchor, target); rerr == nil && has && rule.Level == meta.RuleMergeRequestOnly {
 				gate = "" // ordinary push rank; the approval count is the gate
 			}
 		}
@@ -387,7 +388,7 @@ func (s *Server) handleBranchRules(w http.ResponseWriter, r *http.Request, parts
 		if !s.requireAdmin(w, r, repo) {
 			return
 		}
-		if err := rs.DeleteBranchRule(r.Context(), repo, strings.Join(parts[2:], "/")); err != nil {
+		if err := rs.DeleteBranchRule(r.Context(), repo, model.RootAnchor, strings.Join(parts[2:], "/")); err != nil {
 			writeServiceErr(w, err)
 			return
 		}

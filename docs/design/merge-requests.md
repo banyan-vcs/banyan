@@ -40,9 +40,11 @@ advertised OID 为 merge_commit**（可分享链接必须在 fresh clone 里可�
 
 ## 3. 分支保护三档
 
-`branch_rules(repo, branch, level, approvals)`，admin 读写
+`branch_rules(repo, anchor, branch, direct_push, delete_rank, force_push, approvals)`，admin 读写
 （`GET/PUT/DELETE /api/v1/repos/{repo}/branch-rules[/{branch}]`——branch 段
-可含 `/`，路径尾段整体即分支名，如 `release/v2`；匹配按分支全名精确）：
+可含 `/`，路径尾段整体即分支名，如 `release/v2`；匹配按分支全名精确）。两档
+在这张表之上是简写：`merge-request-only` 即 `direct_push: none`，`protected` 即
+四个缺省值：
 
 | level | 直推 | merge request 合并 |
 |---|---|---|
@@ -51,7 +53,8 @@ advertised OID 为 merge_commit**（可分享链接必须在 fresh clone 里可�
 | `merge-request-only` | **任何人拒——含 admin**（git/receive-pack、ref CAS、commit API 三执法点） | developer+，且 approvals ≥ N（默认 1）；**merge-request-only 在合并路径上超越快照保护**（否则默认 protected ["main"] 下形同虚设） |
 
 分支保护的重设计见 [branch-protection.md](branch-protection.md)：规则取代这两档，
-连带库 owner、主子仓与旧清单的退役。那份设计尚未实现，本节描述的仍是现行行为。
+连带库 owner、主子仓与旧清单的退役。那份设计按它 §11 的切片在实现，存储
+已是新模型，执法点在换上统一判定之前仍按下表。
 
 ## 4. API 与 URL
 

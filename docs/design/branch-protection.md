@@ -1,8 +1,9 @@
 # 分支保护
 
 > 2026-12-05 设计稿。参考 GitHub 的分支保护，取代 [merge-requests.md](merge-requests.md) §3
-> 的"分支保护三档"。设计对过三轮，取舍已定（§10）；尚未实现，实现按 §11 的切片逐个
-> 进行。子仓的分支面与 merge request 见 [subtree-parity.md](subtree-parity.md)。
+> 的"分支保护三档"。设计对过三轮，取舍已定（§10）；实现按 §11 的切片逐个
+> 进行，已落地：第 1 片（T160）。子仓的分支面与 merge request 见
+> [subtree-parity.md](subtree-parity.md)。
 
 merge request 落地时带进来的分支保护只有两档：`protected` 是一条记录，没有执法点；
 `merge-request-only` 才真拦人。部署级清单 `auth.protected_branches` 又在策略层另行

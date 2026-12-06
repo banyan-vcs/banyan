@@ -216,7 +216,7 @@ func (s *Server) mergeRequestOnlyBranch(ctx context.Context, vr VirtualRepo, bra
 	if !ok {
 		return false
 	}
-	rule, has, err := rs.BranchRuleOf(ctx, vr.Repo, branch)
+	rule, has, err := rs.BranchRuleOf(ctx, vr.Repo, model.RootAnchor, branch)
 	return err == nil && has && rule.Level == meta.RuleMergeRequestOnly
 }
 

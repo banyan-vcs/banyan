@@ -164,6 +164,16 @@ var metaSteps = []ddl.Step{
 		}
 		// The level value grew past shortCol's width — bring older schemas
 		// along (idempotent: re-stating the same width is a no-op alter).
+		// Step 0017 drops the level column, so the cleanup only runs where
+		// the column still is: a fresh database replaying history without
+		// its ledger already carries the settings.
+		hasLevel, err := q.HasColumn("branch_rules", "level")
+		if err != nil {
+			return err
+		}
+		if !hasLevel {
+			return nil
+		}
 		switch q.Dialect() {
 		case "mysql":
 			if err := q.Exec("ALTER TABLE branch_rules MODIFY level VARCHAR(24) NOT NULL"); err != nil {
@@ -176,6 +186,69 @@ var metaSteps = []ddl.Step{
 		}
 		return q.Exec("UPDATE branch_rules SET level='merge-request-only' WHERE level='mr-only'")
 	}},
+	// The branch protection redesign (docs/design/branch-protection.md §9):
+	// the rule's key gains the anchor and the two-level column becomes
+	// three settings. Fresh databases carry the shape from 0001's living
+	// DDL; this step lands it on databases that recorded the two levels.
+	{Name: "0017-branch-rule-settings", Up: branchRuleSettingsUp},
+}
+
+// branchRuleStage is where step 0017 parks the two-level rows while the
+// table is rebuilt; it exists only inside the step.
+const branchRuleStage = "branch_rules_0017"
+
+// branchRuleSettingsUp is step 0017: the rule's key gains the anchor and
+// the two-level column becomes three settings. SQLite cannot drop a
+// primary-key column in place and PostgreSQL keeps the old primary key's
+// index name after a rename, so every dialect takes one route: park the
+// rows, drop the table, create the living shape, copy the rows back with
+// the backfill. Each statement stands behind a probe, because a MySQL boot
+// that dies mid-step (its DDL commits on its own) replays the step against
+// whatever state it left.
+//
+// The backfill keeps what the old levels meant: merge-request-only becomes
+// "nobody pushes, nobody deletes, no force push" with the approval count it
+// had, and protected — or any value the redesign does not know — becomes
+// the four defaults.
+func branchRuleSettingsUp(q ddl.Q) error {
+	hasTable, err := q.HasTable("branch_rules")
+	if err != nil {
+		return err
+	}
+	hasAnchor, err := q.HasColumn("branch_rules", "anchor")
+	if err != nil {
+		return err
+	}
+	if hasTable && !hasAnchor {
+		if err := q.Exec("CREATE TABLE IF NOT EXISTS " + branchRuleStage +
+			" AS SELECT repo, branch, level, approvals FROM branch_rules"); err != nil {
+			return err
+		}
+		if err := q.Exec("DROP TABLE branch_rules"); err != nil {
+			return err
+		}
+	}
+	for _, stmt := range branchRulesDDL(q.Dialect()) {
+		if err := q.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	staged, err := q.HasTable(branchRuleStage)
+	if err != nil || !staged {
+		return err
+	}
+	// NOT EXISTS keeps a replay from doubling rows the last attempt already
+	// copied.
+	if err := q.Exec(`INSERT INTO branch_rules (repo, anchor, branch, direct_push, delete_rank, force_push, approvals)
+SELECT s.repo, '/', s.branch,
+       CASE WHEN s.level = 'merge-request-only' THEN 'none' ELSE 'owner' END,
+       'none', 0,
+       CASE WHEN s.level = 'merge-request-only' THEN s.approvals ELSE 1 END
+FROM ` + branchRuleStage + ` s
+WHERE NOT EXISTS (SELECT 1 FROM branch_rules n WHERE n.repo = s.repo AND n.anchor = '/' AND n.branch = s.branch)`); err != nil {
+		return err
+	}
+	return q.Exec("DROP TABLE " + branchRuleStage)
 }
 
 // usersMustChangeUp is step 0013: the users.must_change_password column.
@@ -280,5 +353,5 @@ func tableDDL(dialect string) []string {
 	default:
 		base = ddlSQLite()
 	}
-	return append(append(append(append(append(append(append(base, tokensDDL(dialect), subtreeRulesDDL(dialect)), mergeRequestsDDL(dialect)...), mergeRequestCommentsDDL(dialect)...), groupsDDL(dialect)...), membersDDL(dialect)...), sshKeysDDL(dialect)...), usersDDL(dialect)...)
+	return append(append(append(append(append(append(append(append(base, tokensDDL(dialect), subtreeRulesDDL(dialect)), mergeRequestsDDL(dialect)...), branchRulesDDL(dialect)...), mergeRequestCommentsDDL(dialect)...), groupsDDL(dialect)...), membersDDL(dialect)...), sshKeysDDL(dialect)...), usersDDL(dialect)...)
 }

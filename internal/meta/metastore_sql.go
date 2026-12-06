@@ -419,11 +419,10 @@ func firstLine(s string) string {
 }
 
 // mergeRequestsDDL answers the merge-request tables (docs/design/merge-requests.md):
-// the merge request ledger, its approvals, and the branch protection rules. Identity
-// is natural composite keys — (repo, iid) with per-repo monotonically
-// allocated IIDs, (repo, iid, username), (repo, branch) — no auto-increment
-// anywhere, so all three dialects share one shape. Branch names get the
-// same VARCHAR(400) headroom subtree paths use.
+// the merge request ledger and its approvals. Identity is natural composite
+// keys — (repo, iid) with per-repo monotonically allocated IIDs, (repo, iid,
+// username) — no auto-increment anywhere, so all three dialects share one
+// shape. The branch protection rules have their own DDL (branchRulesDDL).
 func mergeRequestsDDL(dialect string) []string {
 	var oidType, textType string
 	switch dialect {
@@ -456,18 +455,31 @@ updated_at   BIGINT NOT NULL,
 PRIMARY KEY(repo, iid)
 )`,
 		`CREATE TABLE IF NOT EXISTS merge_request_approvals(
-repo        ` + nameCol(dialect) + ` NOT NULL,
-iid         BIGINT NOT NULL,
-username    ` + userCol + `,
-approved_at BIGINT NOT NULL,
-PRIMARY KEY(repo, iid, username)
+	repo        ` + nameCol(dialect) + ` NOT NULL,
+	iid         BIGINT NOT NULL,
+	username    ` + userCol + `,
+	approved_at BIGINT NOT NULL,
+	PRIMARY KEY(repo, iid, username)
 )`,
+	}
+}
+
+// branchRulesDDL answers the branch protection rules (docs/design/branch-protection.md
+// §2): one row per (repo, anchor, branch) with the four settings as plain
+// columns. Branch names get the same VARCHAR(400) headroom subtree paths
+// use; the anchor is sized to keep MySQL's composite key inside InnoDB's
+// 3072-byte limit next to it (see anchorCol).
+func branchRulesDDL(dialect string) []string {
+	return []string{
 		`CREATE TABLE IF NOT EXISTS branch_rules(
-	repo      ` + nameCol(dialect) + ` NOT NULL,
-	branch    ` + titleCol(dialect) + ` NOT NULL,
-	level     ` + levelCol(dialect) + ` NOT NULL,
-	approvals INTEGER NOT NULL DEFAULT 1,
-	PRIMARY KEY(repo, branch)
+	repo        ` + nameCol(dialect) + ` NOT NULL,
+	anchor      ` + anchorCol(dialect) + ` NOT NULL DEFAULT '/',
+	branch      ` + titleCol(dialect) + ` NOT NULL,
+	direct_push ` + shortCol(dialect) + ` NOT NULL DEFAULT 'owner',
+	delete_rank ` + shortCol(dialect) + ` NOT NULL DEFAULT 'none',
+	force_push  INTEGER NOT NULL DEFAULT 0,
+	approvals   INTEGER NOT NULL DEFAULT 1,
+	PRIMARY KEY(repo, anchor, branch)
 )`,
 	}
 }
@@ -642,14 +654,15 @@ func shortCol(dialect string) string {
 	return "VARCHAR(16)"
 }
 
-// levelCol spells the branch-rule level column: the levels spell themselves
-// out ("merge-request-only" is 19 wide), past the state-sized shortCol —
-// the MySQL strict-mode 1406 the conformance matrix catches.
-func levelCol(dialect string) string {
-	if dialect == "sqlite" {
-		return "TEXT"
+// anchorCol spells the branch rule's anchor column. MySQL's InnoDB caps an
+// index key at 3072 bytes and utf8mb4 takes four per character: the rule's
+// key holds a 190-wide repo name, the anchor and a 400-wide branch name, so
+// the anchor gets the 170 that are left.
+func anchorCol(dialect string) string {
+	if dialect == "mysql" {
+		return "VARCHAR(170)"
 	}
-	return "VARCHAR(24)"
+	return "TEXT"
 }
 
 func (s *SQLMetaStore) Close() error { return s.db.Close() }
