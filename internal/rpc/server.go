@@ -662,6 +662,17 @@ func (s *Server) handleRefs(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// createdBy names the identity a new repository is recorded under
+// (docs/design/branch-protection.md §6): the acting user, except on the dev
+// plane, which has no identity, and behind a console, which creates as a
+// service and keeps ownership in its own snapshot. Empty records nothing.
+func (s *Server) createdBy(r *http.Request) string {
+	if s.Auth == nil || auth.ConsoleFronted(s.Auth) {
+		return ""
+	}
+	return s.Auth.Identify(r).User
+}
+
 // --- GET /api/v1/repos: repo registry ---
 
 func (s *Server) handleRepos(w http.ResponseWriter, r *http.Request) {
@@ -698,6 +709,17 @@ func (s *Server) handleRepos(w http.ResponseWriter, r *http.Request) {
 		if err := s.Meta.CreateRepo(r.Context(), req.Name, s.Algo); err != nil {
 			writeServiceErr(w, err)
 			return
+		}
+		// The creator becomes the repository owner
+		// (docs/design/branch-protection.md §6): whoever opens a repository
+		// can protect it. Like the links below, a failed write rolls the
+		// create back.
+		if owner := s.createdBy(r); owner != "" {
+			if err := s.Meta.SetRepoOwner(r.Context(), req.Name, owner); err != nil {
+				_ = s.Meta.DeleteRepo(r.Context(), req.Name)
+				writeServiceErr(w, err)
+				return
+			}
 		}
 		// Link after create; a refused link (missing parent, over-deep chain)
 		// rolls the half-created repo back — creation stays all-or-nothing

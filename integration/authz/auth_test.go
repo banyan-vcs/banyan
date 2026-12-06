@@ -30,6 +30,13 @@ import (
 // behind the policy the way banyand wires it, so the first-push exception
 // (§2b) is in effect.
 func newAuthServer(t *testing.T) (*support.Server, *auth.StaticPolicy) {
+	s, policy, _ := newAuthServerMeta(t)
+	return s, policy
+}
+
+// newAuthServerMeta is newAuthServer answering the metadata plane too, for
+// the tests that read back what a request recorded.
+func newAuthServerMeta(t *testing.T) (*support.Server, *auth.StaticPolicy, *meta.MemoryMetaStore) {
 	t.Helper()
 	ms := meta.NewMemoryMetaStore()
 	policy := &auth.StaticPolicy{
@@ -50,7 +57,7 @@ func newAuthServer(t *testing.T) (*support.Server, *auth.StaticPolicy) {
 	api.Register(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &support.Server{Server: srv}, policy
+	return &support.Server{Server: srv}, policy, ms
 }
 
 // credURL embeds Basic credentials in the URL the way git accepts.

@@ -191,6 +191,13 @@ var metaSteps = []ddl.Step{
 	// three settings. Fresh databases carry the shape from 0001's living
 	// DDL; this step lands it on databases that recorded the two levels.
 	{Name: "0017-branch-rule-settings", Up: branchRuleSettingsUp},
+	// The repository owner (docs/design/branch-protection.md §6): who
+	// created the repository, the one who may protect it. Repositories
+	// that predate the column keep an empty owner — the administrator
+	// manages their rules, exactly as before.
+	{Name: "0018-repos-owner", Up: func(q ddl.Q) error {
+		return addColumn(q, "repos", "owner", varchar(q, 190))
+	}},
 }
 
 // branchRuleStage is where step 0017 parks the two-level rows while the

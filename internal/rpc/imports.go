@@ -74,6 +74,14 @@ func (s *Server) handleImports(w http.ResponseWriter, r *http.Request) {
 		writeServiceErr(w, err)
 		return
 	}
+	// The importer owns what it imports (docs/design/branch-protection.md §6).
+	if owner := s.createdBy(r); owner != "" {
+		if err := s.Meta.SetRepoOwner(r.Context(), name, owner); err != nil {
+			_ = s.Meta.DeleteRepo(r.Context(), name)
+			writeServiceErr(w, err)
+			return
+		}
+	}
 
 	// The fetch outlives the request only in wall-clock terms — it runs on
 	// a bounded background context so a slow remote cannot be cancelled by

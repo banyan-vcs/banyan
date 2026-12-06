@@ -237,6 +237,23 @@ func runMetaConformance(t *testing.T, m MetaStore) {
 	if _, err := m.GetRepo(ctx, "nope"); !errors.Is(err, ErrRepoNotFound) {
 		t.Fatalf("missing repo error = %v, want ErrRepoNotFound", err)
 	}
+	// --- the repository owner (docs/design/branch-protection.md §6) ---
+	if err := m.SetRepoOwner(ctx, "r1", "alice"); err != nil {
+		t.Fatalf("set owner: %v", err)
+	}
+	if info, err = m.GetRepo(ctx, "r1"); err != nil || info.Owner != "alice" {
+		t.Fatalf("owner = %q, err = %v", info.Owner, err)
+	}
+	if err := m.SetRepoOwner(ctx, "nope", "alice"); !errors.Is(err, ErrRepoNotFound) {
+		t.Fatalf("owner on a missing repo = %v, want ErrRepoNotFound", err)
+	}
+	// A new repository records no owner until someone names one.
+	if err := m.CreateRepo(ctx, "r-fork", model.SHA1); err != nil {
+		t.Fatalf("create fork repo: %v", err)
+	}
+	if info, err = m.GetRepo(ctx, "r-fork"); err != nil || info.Owner != "" {
+		t.Fatalf("a fresh repository has owner %q", info.Owner)
+	}
 
 	// --- central pack + object index ---
 	oids := []model.OID{"a1", "a2", "a3"}
@@ -458,6 +475,10 @@ func runMetaConformance(t *testing.T, m MetaStore) {
 	}
 	checkRepoRows(t, m, "r2", true)
 	checkRepoRows(t, m, "r1", false)
+	// The owner rides along: it belongs to the repository, not its name.
+	if info, err := m.GetRepo(ctx, "r2"); err != nil || info.Owner != "alice" {
+		t.Fatalf("owner lost across rename: %q, err = %v", info.Owner, err)
+	}
 	// The ID counters moved with the rows: the next ones take the numbers
 	// the old name left off at.
 	if mr, ok := m.(MergeRequestStore); ok {
@@ -500,6 +521,9 @@ func runMetaConformance(t *testing.T, m MetaStore) {
 		t.Fatalf("re-create under a deleted name: %v", err)
 	}
 	checkRepoRows(t, m, "r2", false)
+	if info, err := m.GetRepo(ctx, "r2"); err != nil || info.Owner != "" {
+		t.Fatalf("a recycled name inherits owner %q", info.Owner)
+	}
 	if mr, ok := m.(MergeRequestStore); ok {
 		first, err := mr.CreateMergeRequest(ctx, MergeRequestInfo{Repo: "r2", Title: "fresh", Source: "feat", Target: "main",
 			State: MergeRequestStateOpen, Author: "alice", SourceHead: "a1", CreatedAt: 1, UpdatedAt: 1})

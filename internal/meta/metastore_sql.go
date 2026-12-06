@@ -73,7 +73,8 @@ func ddlSQLite() []string {
 	storage_id     TEXT NOT NULL DEFAULT '',
 	force_push     INTEGER NOT NULL DEFAULT 0,
 	parent         TEXT NOT NULL DEFAULT '',
-	description    TEXT NOT NULL DEFAULT ''
+	description    TEXT NOT NULL DEFAULT '',
+	owner          TEXT NOT NULL DEFAULT ''
 )`,
 		`CREATE TABLE IF NOT EXISTS timelines(
 	repo   TEXT NOT NULL,
@@ -144,7 +145,8 @@ func ddlMySQL() []string {
 	storage_id     VARCHAR(64) NOT NULL DEFAULT '',
 	force_push     INTEGER NOT NULL DEFAULT 0,
 	parent         VARCHAR(190) NOT NULL DEFAULT '',
-	description    VARCHAR(500) NOT NULL DEFAULT ''
+	description    VARCHAR(500) NOT NULL DEFAULT '',
+	owner          VARCHAR(190) NOT NULL DEFAULT ''
 )`,
 		`CREATE TABLE IF NOT EXISTS timelines(
 	repo   VARCHAR(190) NOT NULL,
@@ -215,7 +217,8 @@ func ddlPostgres() []string {
 	storage_id     TEXT NOT NULL DEFAULT '',
 	force_push     INTEGER NOT NULL DEFAULT 0,
 	parent         TEXT NOT NULL DEFAULT '',
-	description    TEXT NOT NULL DEFAULT ''
+	description    TEXT NOT NULL DEFAULT '',
+	owner          TEXT NOT NULL DEFAULT ''
 )`,
 		`CREATE TABLE IF NOT EXISTS timelines(
 	repo   TEXT NOT NULL,
@@ -865,6 +868,28 @@ func (s *SQLMetaStore) SetRepoDescription(ctx context.Context, repo string, desc
 			return err
 		}
 		return txq(tx).Model(&repoRow{}).Where("name = ?", repo).Update("description", description).Error
+	})
+}
+
+// SetRepoOwner records the repository owner; the fence and existence checks
+// ride the same transaction shape as the description.
+func (s *SQLMetaStore) SetRepoOwner(ctx context.Context, repo string, owner string) error {
+	return s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.ormFenceReject(tx, repo); err != nil {
+			return err
+		}
+		q := txq(tx).Model(&repoRow{}).Select("1").Where("name = ?", repo).Limit(1)
+		if s.d.rowLock != "" {
+			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		var one int
+		switch err := q.Row().Scan(&one); {
+		case errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("%w: %s", ErrRepoNotFound, repo)
+		case err != nil:
+			return err
+		}
+		return txq(tx).Model(&repoRow{}).Where("name = ?", repo).Update("owner", owner).Error
 	})
 }
 

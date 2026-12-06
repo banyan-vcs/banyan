@@ -28,8 +28,9 @@ import (
 
 // newAuthImportServer boots the destination stack with the demo static
 // policy (same wiring as the banyand demo) so the authn/write-rank gates
-// are real.
-func newAuthImportServer(t *testing.T) *support.Server {
+// are real. It answers the metadata plane too: the import records its
+// importer as the owner (docs/design/branch-protection.md §6).
+func newAuthImportServer(t *testing.T) (*support.Server, *meta.MemoryMetaStore) {
 	t.Helper()
 	policy := &auth.StaticPolicy{
 		Users:   map[string]string{"alice": "a", "bob": "b"},
@@ -47,7 +48,15 @@ func newAuthImportServer(t *testing.T) *support.Server {
 	api.Register(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &support.Server{Server: srv}
+	return &support.Server{Server: srv}, ms
+}
+
+// ownerOf answers the owner recorded on a repository.
+func ownerOf(t *testing.T, ms *meta.MemoryMetaStore, repo string) string {
+	t.Helper()
+	info, err := ms.GetRepo(t.Context(), repo)
+	require.NoError(t, err)
+	return info.Owner
 }
 
 func callImport(t *testing.T, s *support.Server, user, pass string, body map[string]any) (int, map[string]any) {
@@ -81,7 +90,7 @@ func TestT95ImportAPI(t *testing.T) {
 	support.Git(t, root, "tag", "v1")
 	support.Git(t, root, "push", "-q", src.RepoURL("t92-src"), "trunk", "--tags")
 
-	dst := newAuthImportServer(t)
+	dst, ms := newAuthImportServer(t)
 
 	// Auth gates: anonymous 401, authenticated developer passes.
 	code, _ := callImport(t, dst, "", "", map[string]any{"url": src.RepoURL("t92-src"), "name": "t92-copy"})
@@ -97,6 +106,12 @@ func TestT95ImportAPI(t *testing.T) {
 	code, body = callImport(t, dst, "alice", "a", map[string]any{"url": src.RepoURL("t92-src"), "name": "t92-copy"})
 	require.Equal(t, http.StatusOK, code, fmt.Sprint(body))
 	assert.Equal(t, "t92-copy", body["repo"])
+	// The importer owns what they imported — each repository its own.
+	assert.Equal(t, "alice", ownerOf(t, ms, "t92-src"), "the first import records its importer")
+	assert.Equal(t, "alice", ownerOf(t, ms, "t92-copy"))
+	code, body = callImport(t, dst, "bob", "b", map[string]any{"url": src.RepoURL("t92-src"), "name": "t92-bobs"})
+	require.Equal(t, http.StatusOK, code, fmt.Sprint(body))
+	assert.Equal(t, "bob", ownerOf(t, ms, "t92-bobs"), "the second importer owns their own copy")
 
 	// The imported repo clones back as a first-class banyan repo.
 	out := t.TempDir()

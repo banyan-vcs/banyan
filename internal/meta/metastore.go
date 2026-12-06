@@ -166,6 +166,11 @@ type RepoRegistry interface {
 	// Pure display metadata (the repository list truncates it); the repo
 	// must exist.
 	SetRepoDescription(ctx context.Context, repo string, description string) error
+	// SetRepoOwner records who owns the repository (docs/design/branch-protection.md
+	// §6): the creator on the creation paths, a transfer later. Ownership is
+	// the right to protect the repository — it changes no access. An empty
+	// owner clears it; the repo must exist.
+	SetRepoOwner(ctx context.Context, repo string, owner string) error
 }
 
 // PackRegistry is the central pack table: pack → replica nodes. Packs are
@@ -236,6 +241,19 @@ type RepoStateReader interface {
 	ListAllTimelines(ctx context.Context, repo string) ([]model.Timeline, error)
 }
 
+// RecordOwner reports whether the repository record names user as its
+// owner — the record half of the repository-owner question
+// (docs/design/branch-protection.md §6); the member ledger answers the
+// other half where it is wired. An unknown repository or a read that fails
+// answers false.
+func RecordOwner(ctx context.Context, rs RepoStateReader, user, repo string) bool {
+	if user == "" {
+		return false
+	}
+	info, err := rs.GetRepo(ctx, repo)
+	return err == nil && info.Owner != "" && info.Owner == user
+}
+
 // ObjectLocation is one global-index location record.
 type ObjectLocation struct {
 	PackOID model.OID `json:"pack"`
@@ -269,6 +287,13 @@ type RepoInfo struct {
 	// Description is the free-form one-liner the repository list shows
 	// (truncated in the UI). Pure display metadata, never parsed.
 	Description string `json:"description,omitempty"`
+	// Owner is the repository owner (docs/design/branch-protection.md §6):
+	// who created it, or whoever they transferred it to. Empty for
+	// repositories that predate the field. The field grants the right to
+	// protect the repository and changes no access. It stays off the public
+	// JSON until the HTTP contract declares it; the cluster wire carries it
+	// in RepoRecord.
+	Owner string `json:"-"`
 }
 
 // DefaultBranchName answers the advertised default branch: the row's own
@@ -756,6 +781,22 @@ func (m *MemoryMetaStore) SetRepoDescription(_ context.Context, repo string, des
 	}
 	info := m.repos[repo]
 	info.Description = description
+	m.repos[repo] = info
+	return nil
+}
+
+// SetRepoOwner records the repository owner under the store lock.
+func (m *MemoryMetaStore) SetRepoOwner(_ context.Context, repo string, owner string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fenceHit(repo) {
+		return fenceErr(repo)
+	}
+	if _, ok := m.repos[repo]; !ok {
+		return fmt.Errorf("%w: %s", ErrRepoNotFound, repo)
+	}
+	info := m.repos[repo]
+	info.Owner = owner
 	m.repos[repo] = info
 	return nil
 }

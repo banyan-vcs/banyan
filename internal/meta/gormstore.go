@@ -45,6 +45,7 @@ type repoRow struct {
 	ForcePush     int
 	Parent        string
 	Description   string
+	Owner         string
 }
 
 func (repoRow) TableName() string { return "repos" }
@@ -58,6 +59,7 @@ func (r repoRow) info() RepoInfo {
 		ForcePush:     r.ForcePush != 0,
 		Parent:        r.Parent,
 		Description:   r.Description,
+		Owner:         r.Owner,
 	}
 }
 

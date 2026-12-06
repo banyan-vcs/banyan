@@ -261,6 +261,7 @@ func (s *Server) serveSessionCore(ctx context.Context, service, path, protocol s
 				fmt.Fprintf(out, "ERR create repo: %v\n", err)
 				return 1
 			}
+			s.noteRepoOwner(ctx, id, vr.Repo)
 			log.Printf("ssh receive-pack: auto-created repo %q", vr.Repo)
 		}
 		if err := s.writeRefAdvertisement(ctx, out, vr, id, service); err != nil {

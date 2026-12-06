@@ -308,6 +308,7 @@ func (s *Server) handleInfoRefs(w http.ResponseWriter, r *http.Request, vr Virtu
 				http.Error(w, "create repo: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
+			s.noteRepoOwner(r.Context(), id, vr.Repo)
 			log.Printf("info/refs: auto-created repo %q", vr.Repo)
 		} else {
 			http.Error(w, "repository not found: "+vr.Repo, http.StatusNotFound)

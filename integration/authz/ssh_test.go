@@ -45,6 +45,13 @@ func needSSH(t *testing.T) {
 // on an ephemeral port; every user gets a fresh ed25519 key whose public
 // half lands in the policy's authorized-keys table.
 func newSSHServer(t *testing.T) (url func(user, path string) string, keyEnv func(user string) []string) {
+	url, keyEnv, _ = newSSHServerMeta(t)
+	return url, keyEnv
+}
+
+// newSSHServerMeta is newSSHServer answering the metadata plane too, for
+// the tests that read back what a push recorded.
+func newSSHServerMeta(t *testing.T) (url func(user, path string) string, keyEnv func(user string) []string, ms *meta.MemoryMetaStore) {
 	t.Helper()
 	keyDir := t.TempDir()
 	keys := map[string][]string{}
@@ -64,7 +71,7 @@ func newSSHServer(t *testing.T) (url func(user, path string) string, keyEnv func
 		Keys:              keys,
 	}
 
-	ms := meta.NewMemoryMetaStore()
+	ms = meta.NewMemoryMetaStore()
 	local := storage.NewLocalShardStore(support.TempDirQuiet(t))
 	objects := storage.NewObjectService(ms, local, []storage.Node{{ID: "t1", Local: true}}, model.SHA1)
 	gw := gitwire.NewServer(ms, objects, model.SHA1)
@@ -89,7 +96,7 @@ func newSSHServer(t *testing.T) (url func(user, path string) string, keyEnv func
 		sshCmd := fmt.Sprintf("ssh -i %s -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR", key)
 		return []string{"GIT_SSH_COMMAND=" + sshCmd, "GIT_SSH_VARIANT=ssh"}
 	}
-	return url, keyEnv
+	return url, keyEnv, ms
 }
 
 // sshGit runs git with the user's key; failure is Fatal.

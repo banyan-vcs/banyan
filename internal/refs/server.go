@@ -113,6 +113,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	meta.HandleFunc("/internal/meta/set-force-push", s.hSetForcePush)
 	meta.HandleFunc("/internal/meta/set-repo-parent", s.hSetRepoParent)
 	meta.HandleFunc("/internal/meta/set-repo-description", s.hSetRepoDescription)
+	meta.HandleFunc("/internal/meta/set-repo-owner", s.hSetRepoOwner)
 	meta.HandleFunc("/internal/meta/set-default-branch", s.hSetDefaultBranch)
 	meta.HandleFunc("/internal/meta/hooks", s.hHooks)
 	meta.HandleFunc("/internal/meta/hooks/delete", s.hDeleteHook)
@@ -138,6 +139,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/internal/reconcile", s.hReconcile)
 	mux.HandleFunc("/internal/sweep", s.hSweep)
 	mux.HandleFunc("/internal/authz/policy", s.hAuthzPolicy)
+	mux.HandleFunc("/internal/authz/repo-owner", s.hRepoOwner)
 	// The refs process's own telemetry (Prometheus text format).
 	mux.Handle("/metrics", metrics.Handler())
 }
@@ -152,6 +154,26 @@ func (s *Server) hAuthzPolicy(w http.ResponseWriter, _ *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(s.Policy)
+}
+
+// hRepoOwner answers whether a user owns a repository
+// (docs/design/branch-protection.md §1): the member ledger's owner rank —
+// direct, or inherited through the repository's group — or the owner on
+// the repository record. A gateway holds no member store of its own, so
+// it asks here (RemotePolicy.RepoOwner); the answer is read fresh every
+// time, like the rules it guards.
+func (s *Server) hRepoOwner(w http.ResponseWriter, r *http.Request) {
+	user, repo := r.URL.Query().Get("user"), r.URL.Query().Get("repo")
+	owner := false
+	if ms, ok := s.Meta.(meta.MemberStore); ok && user != "" {
+		if rank, governed, err := ms.MemberRank(r.Context(), user, repo); err == nil && governed && rank == meta.RankOwner {
+			owner = true
+		}
+	}
+	if !owner {
+		owner = meta.RecordOwner(r.Context(), s.Meta, user, repo)
+	}
+	writeJSON(w, map[string]bool{"owner": owner})
 }
 
 // RunBackground drives the health ticker and the reconciler loop until ctx
@@ -451,7 +473,13 @@ func (s *Server) hGetRepo(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, map[string]any{"repo": info})
+	writeJSON(w, map[string]any{"repo": repoRecord(info)})
+}
+
+// repoRecord is the wire shape of a repository record: the owner rides
+// beside the public fields until the contract carries them.
+func repoRecord(info meta.RepoInfo) meta.RepoRecord {
+	return meta.RepoRecord{RepoInfo: info, Owner: info.Owner}
 }
 
 // hSetForcePush toggles the repo-level force-push switch (docs/gateway/git-compat.md §6a).
@@ -496,6 +524,21 @@ func (s *Server) hSetRepoDescription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Meta.SetRepoDescription(r.Context(), req.Repo, req.Description); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) hSetRepoOwner(w http.ResponseWriter, r *http.Request) {
+	req, ok := decode[struct {
+		Repo  string `json:"repo"`
+		Owner string `json:"owner"`
+	}](w, r)
+	if !ok {
+		return
+	}
+	if err := s.Meta.SetRepoOwner(r.Context(), req.Repo, req.Owner); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -673,7 +716,11 @@ func (s *Server) hListRepos(w http.ResponseWriter, r *http.Request) {
 	if repos == nil {
 		repos = []meta.RepoInfo{}
 	}
-	writeJSON(w, map[string]any{"repos": repos})
+	records := make([]meta.RepoRecord, 0, len(repos))
+	for _, info := range repos {
+		records = append(records, repoRecord(info))
+	}
+	writeJSON(w, map[string]any{"repos": records})
 }
 
 func (s *Server) hTimeline(w http.ResponseWriter, r *http.Request) {

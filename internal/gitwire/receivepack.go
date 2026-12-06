@@ -51,6 +51,7 @@ func (s *Server) serveReceivePack(w http.ResponseWriter, r *http.Request, vr Vir
 			http.Error(w, "create repo: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
+		s.noteRepoOwner(r.Context(), id, vr.Repo)
 		log.Printf("receive-pack: auto-created repo %q (object-format=%d)", vr.Repo, s.Algo)
 	}
 
@@ -61,6 +62,22 @@ func (s *Server) serveReceivePack(w http.ResponseWriter, r *http.Request, vr Vir
 		return
 	}
 	_ = out.Flush()
+}
+
+// noteRepoOwner records who created a repository by pushing to it
+// (docs/design/branch-protection.md §6): the first push names its author as
+// the repository owner, so a developer can protect the repository they
+// opened. The dev plane has no identity and the console-fronted topology
+// vouches as a service — neither records. A failed write leaves the
+// repository without an owner, the state every older repository is in; it
+// is logged, not pushed back at the client.
+func (s *Server) noteRepoOwner(ctx context.Context, id auth.Identity, repo string) {
+	if s.Auth == nil || id.Anonymous() || auth.ConsoleFronted(s.Auth) {
+		return
+	}
+	if err := s.Meta.SetRepoOwner(ctx, repo, id.User); err != nil {
+		log.Printf("receive-pack: repo %q created without an owner: %v", repo, err)
+	}
 }
 
 // finishPush serves the receive-pack data phase shared by smart HTTP and the

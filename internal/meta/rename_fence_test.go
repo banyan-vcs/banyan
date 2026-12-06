@@ -64,6 +64,9 @@ func TestRenameFenceRejectsMutations(t *testing.T) {
 			if err := m.SetPlacement(ctx, "alpha", 2); !renaming(err) {
 				t.Errorf("SetPlacement during fence: got %v", err)
 			}
+			if err := m.SetRepoOwner(ctx, "beta", "alice"); !renaming(err) {
+				t.Errorf("SetRepoOwner during fence: got %v", err)
+			}
 			if err := m.LinkPool(ctx, "alpha", "@pools/p", false); !renaming(err) {
 				t.Errorf("LinkPool during fence: got %v", err)
 			}
