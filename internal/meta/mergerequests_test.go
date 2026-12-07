@@ -8,8 +8,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	gmysql "github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
+	"gorm.io/gorm"
 )
 
 func TestMergeRequestStoreConformance(t *testing.T) {
@@ -139,5 +145,100 @@ func TestMergeRequestStoreConformance(t *testing.T) {
 				seen[iids[i]] = true
 			}
 		})
+	}
+}
+
+// A loser of the MAX+1 race rests before its next try: the bound doubles
+// with the tries already lost and never passes the ceiling.
+func TestMergeRequestRetrySpread(t *testing.T) {
+	for lost, want := range map[int]time.Duration{
+		0: time.Millisecond, 1: 2 * time.Millisecond, 5: 32 * time.Millisecond,
+		6: mergeRequestRetryCeiling, 40: mergeRequestRetryCeiling,
+		// counts a shift would carry round the integer stay at the ceiling
+		59: mergeRequestRetryCeiling, 63: mergeRequestRetryCeiling, 100: mergeRequestRetryCeiling,
+	} {
+		if got := mergeRequestRetrySpread(lost); got != want {
+			t.Fatalf("spread after %d lost: %v, want %v", lost, got, want)
+		}
+	}
+	// Both ways out of a rest return — on its own, and at once on a dead
+	// context (the bound itself is the spread's, asserted above).
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	mergeRequestPause(context.Background(), 4)
+	mergeRequestPause(ctx, 20)
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("rests took %v", took)
+	}
+}
+
+// The allocation protocol both creators run: a try that lost the race is run
+// again after a rest, a failure that is not the protocol's own is the
+// caller's at once, and a spent budget is an error that names the last cause.
+// Driven with injected failures — the sqlite leg never loses a race, so the
+// conformance battery alone leaves the retry path to the MySQL and
+// PostgreSQL legs.
+func TestMergeRequestAllocateTriesAgainAfterALostRace(t *testing.T) {
+	lost := map[string]error{
+		"unique key":       gorm.ErrDuplicatedKey,
+		"mysql deadlock":   &gmysql.MySQLError{Number: 1213},
+		"mysql lock wait":  &gmysql.MySQLError{Number: 1205},
+		"pg deadlock":      &pgconn.PgError{Code: "40P01"},
+		"pg serialization": &pgconn.PgError{Code: "40001"},
+		"pg unique":        &pgconn.PgError{Code: "23505"},
+	}
+	for name, cause := range lost {
+		// one, two and three lost rounds before the try that lands
+		for lostTries := 1; lostTries <= 3; lostTries++ {
+			calls := 0
+			err := mergeRequestAllocate(context.Background(), "iid", mergeRequestCreateTries, func() error {
+				calls++
+				if calls <= lostTries {
+					return cause
+				}
+				return nil
+			})
+			if err != nil || calls != lostTries+1 {
+				t.Fatalf("%s, %d lost: err=%v after %d tries", name, lostTries, err, calls)
+			}
+		}
+	}
+
+	// a failure that is not the protocol's own is the caller's, at once
+	boom := errors.New("connection reset by peer")
+	calls := 0
+	err := mergeRequestAllocate(context.Background(), "iid", mergeRequestCreateTries, func() error {
+		calls++
+		return boom
+	})
+	if !errors.Is(err, boom) || calls != 1 {
+		t.Fatalf("a foreign failure: err=%v after %d tries", err, calls)
+	}
+
+	// the budget spent: the count and the last cause
+	last := &pgconn.PgError{Code: "40P01", Message: "deadlock detected"}
+	calls = 0
+	err = mergeRequestAllocate(context.Background(), "comment id", mergeRequestCommentCreateTries, func() error {
+		calls++
+		return last
+	})
+	if err == nil ||
+		!strings.Contains(err.Error(), fmt.Sprintf("merge request comment id allocation raced %d times, last:", mergeRequestCommentCreateTries)) ||
+		!strings.Contains(err.Error(), "SQLSTATE 40P01") || calls != mergeRequestCommentCreateTries {
+		t.Fatalf("budget spent: err=%v after %d tries", err, calls)
+	}
+
+	// a dead context ends every rest: this budget goes in no time at all
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	calls = 0
+	err = mergeRequestAllocate(ctx, "iid", 256, func() error {
+		calls++
+		return gorm.ErrDuplicatedKey
+	})
+	if err == nil || calls != 256 || time.Since(start) > 2*time.Second {
+		t.Fatalf("rests outlived the context: err=%v after %d tries in %v", err, calls, time.Since(start))
 	}
 }

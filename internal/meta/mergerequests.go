@@ -12,7 +12,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"sort"
+	"time"
 
 	gmysql "github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -224,11 +226,43 @@ func (m *MemoryMetaStore) ListApprovalDetails(_ context.Context, repo string, ii
 // --- SQL implementation (sqlite / mysql / postgres share it) ---
 
 // mergeRequestCreateTries bounds the CreateMergeRequest allocation retry. IID allocation is
-// MAX+1 under write serialization, so every collision is a concurrent mint
-// that won the race — under bursty contention (eight creators at once,
-// the conformance matrix) each loser needs one try per already-lost round,
-// and the MVCC backends may also surface a deadlock that costs a round.
-const mergeRequestCreateTries = 10
+// MAX+1 under write serialization, so every retryable failure is a
+// concurrent mint that won the race or the lock contention it provokes —
+// under bursty contention (eight creators at once, the conformance matrix)
+// each loser needs one try per round it loses. The count is the backstop;
+// mergeRequestPause is what takes a loser out of the contention.
+const mergeRequestCreateTries = 32
+
+// mergeRequestRetryBase and mergeRequestRetryCeiling bound the rest a loser
+// takes before its next try: a random spell under the base, doubled once
+// per try already lost, never past the ceiling — the spell outgrows a
+// try's few round trips within a handful of losses.
+const (
+	mergeRequestRetryBase    = time.Millisecond
+	mergeRequestRetryCeiling = 40 * time.Millisecond
+)
+
+// mergeRequestRetrySpread is the upper bound of the rest after lost tries.
+// The shift stops at six — past the ceiling on its own — so no count can
+// carry it round the integer.
+func mergeRequestRetrySpread(lost int) time.Duration {
+	return min(mergeRequestRetryBase<<min(lost, 6), mergeRequestRetryCeiling)
+}
+
+// mergeRequestPause rests before the next try, for a random spell under
+// mergeRequestRetrySpread(lost); ctx ends the rest early. On InnoDB the
+// locking read of an empty range is a gap lock, which every creator of
+// that range holds at once, and each insert into the range then waits for
+// the others' locks — deadlocks, and the rolled-back ones were back at
+// once in the same wait. A loser that rests is out of it.
+func mergeRequestPause(ctx context.Context, lost int) {
+	timer := time.NewTimer(time.Duration(rand.Int64N(int64(mergeRequestRetrySpread(lost)))))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+}
 
 // mergeRequestAllocationRetryable reports whether a failed CreateMergeRequest try was the
 // allocation protocol's own collision and can simply run again: the lost
@@ -254,13 +288,36 @@ func mergeRequestAllocationRetryable(err error) bool {
 	return false
 }
 
+// mergeRequestAllocate runs one MAX+1 allocation: a try, and when the try lost
+// the race or met the lock contention it provokes, a rest and another try,
+// until one succeeds or the tries run out. Both creators go through it, so
+// the two cannot drift apart. A failure that is not the protocol's own is
+// the caller's at once; a spent budget is an error naming the last cause.
+func mergeRequestAllocate(ctx context.Context, what string, tries int, try func() error) error {
+	var last error
+	for n := 0; n < tries; n++ {
+		err := try()
+		if err == nil {
+			return nil
+		}
+		if !mergeRequestAllocationRetryable(err) {
+			return err
+		}
+		// lost the MAX+1 race or the lock contention it provokes; recompute,
+		// after a rest — back at once is back into the same wait
+		last = err
+		mergeRequestPause(ctx, n)
+	}
+	return fmt.Errorf("merge request %s allocation raced %d times, last: %v", what, tries, last)
+}
+
 func (s *SQLMetaStore) CreateMergeRequest(ctx context.Context, in MergeRequestInfo) (MergeRequestInfo, error) {
 	if err := in.Valid(); err != nil {
 		return MergeRequestInfo{}, err
 	}
-	for try := 0; try < mergeRequestCreateTries; try++ {
+	err := mergeRequestAllocate(ctx, "iid", mergeRequestCreateTries, func() error {
 		var iid int64
-		err := s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if s.d.rowLock != "" {
 				if err := txq(tx).Model(&mergeRequestRow{}).Select("iid").
 					Where("repo = ?", in.Repo).Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -274,15 +331,11 @@ func (s *SQLMetaStore) CreateMergeRequest(ctx context.Context, in MergeRequestIn
 			in.IID = iid + 1
 			return txq(tx).Create(&mergeRequestRow{MergeRequestInfo: in}).Error
 		})
-		if err != nil && !mergeRequestAllocationRetryable(err) {
-			return MergeRequestInfo{}, err
-		}
-		if err == nil {
-			return in, nil
-		}
-		// lost the MAX+1 race or the lock contention it provokes; recompute
+	})
+	if err != nil {
+		return MergeRequestInfo{}, err
 	}
-	return MergeRequestInfo{}, fmt.Errorf("merge request iid allocation raced %d times", mergeRequestCreateTries)
+	return in, nil
 }
 
 func (s *SQLMetaStore) MergeRequestByIID(ctx context.Context, repo string, iid int64) (MergeRequestInfo, error) {

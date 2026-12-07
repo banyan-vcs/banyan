@@ -181,16 +181,16 @@ func (m *MemoryMetaStore) SetMergeRequestCommentResolved(_ context.Context, repo
 // --- SQL implementation (sqlite / mysql / postgres share it) ---
 
 // mergeRequestCommentCreateTries bounds the per-request ID allocation retry — the
-// CreateMergeRequest protocol on the smaller key.
-const mergeRequestCommentCreateTries = 10
+// CreateMergeRequest protocol (mergeRequestAllocate) on the smaller key.
+const mergeRequestCommentCreateTries = 32
 
 func (s *SQLMetaStore) CreateMergeRequestComment(ctx context.Context, in MergeRequestComment) (MergeRequestComment, error) {
 	if err := in.Valid(); err != nil {
 		return MergeRequestComment{}, err
 	}
-	for try := 0; try < mergeRequestCommentCreateTries; try++ {
+	err := mergeRequestAllocate(ctx, "comment id", mergeRequestCommentCreateTries, func() error {
 		var id int64
-		err := s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if _, err := mergeRequestMustExist(tx, in.Repo, in.IID); err != nil {
 				return err
 			}
@@ -222,16 +222,11 @@ func (s *SQLMetaStore) CreateMergeRequestComment(ctx context.Context, in MergeRe
 			row := commentRow(in)
 			return txq(tx).Create(&row).Error
 		})
-		if err != nil {
-			if errors.Is(err, ErrMergeRequestUnknown) || errors.Is(err, ErrCommentUnknown) || !mergeRequestAllocationRetryable(err) {
-				return MergeRequestComment{}, err
-			}
-			// lost the MAX+1 race; recompute
-			continue
-		}
-		return in, nil
+	})
+	if err != nil {
+		return MergeRequestComment{}, err
 	}
-	return MergeRequestComment{}, fmt.Errorf("merge request comment id allocation raced %d times", mergeRequestCommentCreateTries)
+	return in, nil
 }
 
 func (s *SQLMetaStore) ListMergeRequestComments(ctx context.Context, repo string, iid int64) ([]MergeRequestComment, error) {
