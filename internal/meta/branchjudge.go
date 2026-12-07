@@ -109,6 +109,12 @@ func (set *RuleSet) At(anchor model.AnchorPath, branch string) (BranchRule, bool
 	return r, ok
 }
 
+// Protects answers whether a rule is set on the timeline (anchor, branch).
+func (set *RuleSet) Protects(anchor model.AnchorPath, branch string) bool {
+	_, ok := set.At(anchor, branch)
+	return ok
+}
+
 // Refusal judges a write to the timeline (anchor, branch): the reason its
 // rule refuses the writer, or "" when the timeline carries no rule or the
 // writer clears it.

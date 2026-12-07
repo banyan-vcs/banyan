@@ -400,5 +400,12 @@ merge-request-only 的做法一致。规则只能更严，不能放宽策略层�
 
 git 面一律拒绝删除默认分支，管理员也一样——wire 上表达不了 force，消息指向
 `banyan branch delete --force`；API 面上删默认分支照旧要 `force`。规则的读写归库
-owner 与服务管理员（`requireRepoOwner`），任何认证成员可读。测试 T163（判定函数，
-表驱动）与 T164（真 git 与 API）。
+owner 与服务管理员（`requireRepoOwner`），任何认证成员可读。
+
+回滚是规则的第三行（`force_push`）：根分支上的回滚按纯祖先判定——广告头不是新头
+的祖先，`view.Service.Rewinds` 回答——再交给规则那一行。缺省规则下库 owner 也回滚
+不了（git 面 `non-fast-forward: update would rewind the timeline`）；规则开了
+`force_push`，库 owner 回滚得；服务管理员不受规则约束。带规则分支上的回滚落地后
+网关重置这棵分支的织入家族，视图跟着新历史走。API 面上带规则分支的改写与删除，
+谁来都要 `force`（400 `FORCE_REQUIRED`，管理员也在内），没有规则的分支照旧。测试
+T163（判定函数，表驱动）、T164（真 git 与 API 上的推进与删除）与 T165（回滚）。

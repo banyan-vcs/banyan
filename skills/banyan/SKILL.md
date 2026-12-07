@@ -170,13 +170,16 @@ them are in `references/json-and-errors.md`.
    included. Under either, the change arrives as a merge request that any
    developer merges once its approvals stand, and a service administrator
    is above the rule. Rules are the repository owner's or a service
-   administrator's to set and to remove.
+   administrator's to set and to remove. A rewind of a branch under a
+   rule — a `push --force` that moves it to a commit the branch left
+   behind — is refused unless the rule allows it, the owner included:
+   `non-fast-forward: update would rewind the timeline`.
 
 ## Ask first
 
 Merging a merge request. Closing or reopening one. Deleting a repository.
-Deleting a branch or a tag (deleting the default branch needs `--force`;
-that pause is meant).
+Deleting a branch or a tag (the default branch, and any branch with a
+rule, need `--force`; that pause is meant).
 Writing to the default branch, or to any branch with a rule. Changing or
 removing a branch rule. Minting a token with the `admin` scope or without
 an expiry. Revoking a token you did not create. Changing a password. Say

@@ -326,11 +326,13 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   `--from` 也接受 tag 名、对象 id 或至少 4 位的缩写 id；名字单段无斜杠（时间线模型）。`rename` 是
   两笔写（先建新再删旧，第二笔失败时第一笔留着并在消息里说明）。默认分支的
   删除要 `--force`——服务端把关，没开鉴权服务的服务器也一样，不带答 400
-  `FORCE_REQUIRED`（退出码 2）。默认分支也不能 `rename`：它的名字就是仓库的
+  `FORCE_REQUIRED`（退出码 2）。带规则的分支，回滚与删除同样要 `--force`，谁来
+  都一样，服务管理员也不例外。默认分支也不能 `rename`：它的名字就是仓库的
   HEAD，CLI 在建新分支之前就拒绝。
   `rule ls` | `rule set <branch> --level protected|merge-request-only
   [--approvals N]` | `rule delete <branch>` 是分支保护（docs/design/branch-protection.md）：
-  `protected` 是缺省规则——库 owner 可以直推，其他人被拒，谁都不能删这个分支；
+  `protected` 是缺省规则——库 owner 可以直推，其他人被拒，谁都不能删这个分支，
+  谁都不能把它回滚到旧的提交；
   `merge-request-only` 谁都不能直推，库 owner 也不行。两档之下变更都经 MR 且要 N 个
   审批（`merge-request-only` 不填是 1，`protected` 不填是 0），服务管理员不受规则约束。
   读是成员的事，写要库 owner 或服务管理员，由服务端判；这里的分支名可以

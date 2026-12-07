@@ -743,6 +743,27 @@ func (s *Service) Descends(repo string, from, target model.OID) bool {
 	return s.descends(repo, from, target)
 }
 
+// Rewinds answers whether newHead would rewind the root's branch: the
+// advertised tip — the commit every client builds on — is not among the new
+// head's ancestors. That is the root's fast-forward test, pure ancestry
+// (docs/design/branch-protection.md §4); a directory timeline keeps its
+// content guard. An unborn branch, a new head that is not a stored commit
+// and the tip itself answer false — the caller has its own refusal for a
+// missing object, and no update is a rewind of nothing.
+func (s *Service) Rewinds(ctx context.Context, repo, branch string, newHead model.OID) bool {
+	if newHead.IsZero() {
+		return false
+	}
+	tip, err := s.RootTip(ctx, repo, branch)
+	if err != nil || tip.IsZero() || newHead == tip {
+		return false
+	}
+	if _, err := s.Objects.CommitInfo(repo, newHead); err != nil {
+		return false
+	}
+	return !s.Descends(repo, newHead, tip)
+}
+
 // ProjectionTip materializes the projection of the root-local chain into sub
 // and returns its head (receive-pack staleness guard input).
 func (s *Service) ProjectionTip(repo string, sub model.AnchorPath, rootLocal model.OID) (model.OID, error) {

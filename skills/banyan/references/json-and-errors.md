@@ -68,15 +68,16 @@ required`.
 | `CONFLICT_REPO_RENAMING` | any write, `repo delete` | a rename of the repository is in flight; a fence stands over the name until it settles | wait a moment, then the same call again |
 | `NOT_FOUND` | anything | no such repository, ref, merge request, token or path; `file ls` on an empty repository. From `api`: a path no operation owns | check the names; `repo ls`, `branch ls`; the endpoint against `references/rest.md` |
 | `INVALID_ARG` | anything | malformed input: a bad iid, a reply named where a thread head is wanted, a key or a hook that does not validate, a removal that names no path the branch has | fix the arguments |
-| `FORCE_REQUIRED` | `branch delete`, `POST /api/v1/refs` | the ref is the repository's default branch and the request did not say so with `force` | nothing was deleted; `--force` deletes it, and a clone answers empty from then on |
+| `FORCE_REQUIRED` | `branch delete`, `POST /api/v1/refs` | the request did not say `force` and either deletes the repository's default branch or rewrites or deletes a branch under a rule | nothing was written; `--force` goes through with it — a deleted default branch leaves a clone answering empty, a rewritten branch loses the commits it dropped |
 | `FORBIDDEN` | a write | the credential lacks the rank or the scope | `whoami`; ask for a token with more scope |
 | `UNAUTHORIZED`, `HTTP_401` | anything | no credential, a revoked one, or a wrong `BANYAN_USER` pin | set `BANYAN_TOKEN` |
 | `PASSWORD_CHANGE_REQUIRED` | minting | the account still owes a password an administrator reset | `user password` |
 | `HTTP_404` | `api` | a path outside `/api/v1` that nothing serves; a wrong method on a route reads as `INVALID_ARG` or 405 | `references/rest.md` |
 
 A write that answers `FORBIDDEN` on a branch is usually a protection rule:
-the message says which row refused — open a merge request, or the deletion
-is blocked — and `branch rule ls` says which level the branch has.
+the message says which row refused — open a merge request, the deletion is
+blocked, or the rewind (`non-fast-forward: update would rewind the
+timeline`) — and `branch rule ls` says which level the branch has.
 
 ## Retry discipline
 

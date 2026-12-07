@@ -585,7 +585,7 @@ func (s *Server) handleCommit(w http.ResponseWriter, r *http.Request) {
 	// the whole question — asked of the timeline the commit lands on
 	// (docs/design/branch-protection.md §5).
 	if anchor, ok := subAnchor(req.Sub); ok {
-		if reason, rerr := s.ruleRefusal(r, req.Repo, anchor, branch, meta.Write{}); rerr != nil {
+		if reason, _, rerr := s.ruleRefusal(r, req.Repo, anchor, branch, meta.Write{}); rerr != nil {
 			writeServiceErr(w, rerr)
 			return
 		} else if reason != "" {
@@ -624,7 +624,7 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	// recovers, and it must stay open under a rule
 	// (docs/design/branch-protection.md §4).
 	if anchor, ok := subAnchor(req.Sub); ok {
-		if reason, rerr := s.ruleRefusal(r, req.Repo, anchor, branch, meta.Write{}); rerr != nil {
+		if reason, _, rerr := s.ruleRefusal(r, req.Repo, anchor, branch, meta.Write{}); rerr != nil {
 			writeServiceErr(w, rerr)
 			return
 		} else if reason != "" {
@@ -670,20 +670,49 @@ func (s *Server) handleRefs(w http.ResponseWriter, r *http.Request) {
 		}
 		// The same judgement the git wire makes of a push
 		// (docs/design/branch-protection.md §5): creating a branch and
-		// moving it forward are one question, a deletion is another.
+		// moving it forward are one question, a rewind and a deletion are
+		// their own. On a ruled branch they are also the API's one
+		// exception to an administrator's standing — the call has to say
+		// force, under the default branch's own code: a guard against a
+		// slip, not a rank (docs/design/branch-protection.md §4).
+		var followed func()
 		if branch != req.Name {
-			if reason, rerr := s.ruleRefusal(r, req.Repo, model.RootAnchor, branch, meta.Write{Delete: req.New.IsZero()}); rerr != nil {
+			rewind := s.Views.Rewinds(r.Context(), req.Repo, branch, req.New)
+			reason, ruled, rerr := s.ruleRefusal(r, req.Repo, model.RootAnchor, branch,
+				meta.Write{Rewind: rewind, Delete: req.New.IsZero()})
+			if rerr != nil {
 				writeServiceErr(w, rerr)
 				return
-			} else if reason != "" {
+			}
+			if reason != "" {
 				s.refuseRule(w, branch, reason)
 				return
+			}
+			if ruled {
+				switch {
+				case !req.Force && (rewind || req.New.IsZero()):
+					writeServiceErr(w, &service.ErrForceRequired{Repo: req.Repo, Ref: req.Name, Rule: true})
+					return
+				case rewind:
+					// The rewrite lands with the rule's leave or above it:
+					// the woven view follows the new history, as on the git
+					// face.
+					repo := req.Repo
+					followed = func() {
+						if err := s.Views.ResetWoven(r.Context(), repo, branch); err != nil {
+							log.Printf("refs %s: /%s rewound, woven reset failed: %v", repo, branch, err)
+						}
+					}
+				}
 			}
 		}
 		// The checked write: the API client's Old is the head it read.
 		if err := s.Svc.UpdateRefChecked(r.Context(), req); err != nil {
 			writeServiceErr(w, err)
 			return
+		}
+		if followed != nil {
+			followed()
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	default:

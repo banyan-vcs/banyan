@@ -10,6 +10,7 @@ package gitwire
 
 import (
 	"context"
+	"log"
 
 	"github.com/banyan-vcs/banyan/internal/auth"
 	"github.com/banyan-vcs/banyan/internal/meta"
@@ -67,4 +68,26 @@ func (p *pushRules) refusal(anchor model.AnchorPath, branch string, w meta.Write
 		return meta.RefusalText(reason)
 	}
 	return ""
+}
+
+// protects answers whether a rule is set on the timeline, whether the
+// writer clears it or stands above it.
+func (p *pushRules) protects(anchor model.AnchorPath, branch string) bool {
+	return p.rules != nil && p.rules.Protects(anchor, branch)
+}
+
+// followRewind makes the woven view follow a rewind that landed under a
+// rule — with the rule's leave, or above it, for a service administrator.
+// The weave is monotonic by itself: left alone it can keep the commits the
+// rewind dropped (T43). The branch's /.woven family is dropped instead, so
+// the next read weaves every scope again from the new source chains: the
+// dropped commits leave the view, directory timelines stay. A branch
+// without a rule keeps the older behaviour — the rewind lands and the
+// weave is left to itself.
+func (s *Server) followRewind(ctx context.Context, repo, branch string) {
+	if err := s.Views.ResetWoven(ctx, repo, branch); err != nil {
+		log.Printf("receive-pack %s: /%s rewound, woven reset failed: %v", repo, branch, err)
+		return
+	}
+	log.Printf("receive-pack %s: /%s rewound, woven views reset", repo, branch)
 }

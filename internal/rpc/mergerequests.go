@@ -51,16 +51,25 @@ func subAnchor(sub string) (anchor model.AnchorPath, ok bool) {
 }
 
 // ruleRefusal answers why a branch rule refuses the caller's write to the
-// timeline (anchor, branch) — "" when it may go on. It is the API's twin of
+// timeline (anchor, branch) — "" when it may go on — and whether a rule is
+// set there at all, which the callers that act for an administrator need:
+// a rule asks the force of them too (handleRefs). It is the API's twin of
 // the git wire's gate (docs/design/branch-protection.md §4): the caller has
 // cleared requirePush by now, so they are at least a developer, the owner
 // question raises that to owner, and a service administrator stands above
 // the rules. The dev plane has no identity: everybody is a developer. A
 // rule store that cannot be read is an error, never a pass.
-func (s *Server) ruleRefusal(r *http.Request, repo string, anchor model.AnchorPath, branch string, w meta.Write) (string, error) {
+func (s *Server) ruleRefusal(r *http.Request, repo string, anchor model.AnchorPath, branch string, w meta.Write) (refusal string, ruled bool, err error) {
 	rs, ok := s.Meta.(meta.BranchRuleStore)
 	if !ok || branch == "" {
-		return "", nil
+		return "", false, nil
+	}
+	rule, has, err := rs.BranchRuleOf(r.Context(), repo, anchor, branch)
+	if err != nil {
+		return "", false, err
+	}
+	if !has {
+		return "", false, nil
 	}
 	var id auth.Identity
 	if s.Auth != nil {
@@ -68,16 +77,9 @@ func (s *Server) ruleRefusal(r *http.Request, repo string, anchor model.AnchorPa
 	}
 	admin, rank := auth.WriteRank(s.Auth, id, repo)
 	if admin {
-		return "", nil
+		return "", true, nil
 	}
-	rule, has, err := rs.BranchRuleOf(r.Context(), repo, anchor, branch)
-	if err != nil {
-		return "", err
-	}
-	if !has {
-		return "", nil
-	}
-	return rule.Judge(rank, w), nil
+	return rule.Judge(rank, w), true, nil
 }
 
 // refuseRule answers the 403 a direct write to a protected branch gets. The

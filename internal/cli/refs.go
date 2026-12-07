@@ -98,7 +98,7 @@ The repository is -R's, or the enclosing workspace's.`, f.noun, f.noun),
 		}),
 	}
 	if f.noun == "branch" {
-		del.Flags().BoolVar(&force, "force", false, "delete the default branch too")
+		del.Flags().BoolVar(&force, "force", false, "delete the default branch, or a branch that has a rule, too")
 	}
 	parent.AddCommand(del)
 	if f.noun == "branch" {
@@ -225,8 +225,9 @@ func resolveAdvertised(refs []apitypes.Ref, rev string) string {
 
 // deleteRefFamily deletes by the advertised head: the CAS turns a head
 // that moved into a 409 instead of removing what someone else just pushed.
-// The default branch takes --force, and the server is the one that says so
-// — on a deployment with an auth service or without one.
+// The default branch takes --force, and so does a branch with a rule; the
+// server is the one that says so — on a deployment with an auth service or
+// without one.
 func deleteRefFamily(r *remote, out output, f refFamily, name string, force bool) error {
 	if err := checkRefName(f, name); err != nil {
 		return err

@@ -120,7 +120,7 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 | file-history | `POST /api/v1/file-history` | History.FileHistory | M2 |
 | blame | `GET /api/v1/blame?repo&rev&path` | History.Blame | **已落地**（2026-11-06；`--line-porcelain` 字节对 `git blame`，T81。2026-12-04 起 `rev` 里的注释标签剥到它指向的提交，不是提交的 id 答 404——原先是 panic 断连；gitaly 引擎的状态码自此映成 HTTP 码，NotFound 是 404 而非 500） |
 | cat（非 HEAD rev / 缓存脱靶） | `POST /api/v1/resolve` | Resolve | **已落地**（计划外增补：rev:path → 对象指针。2026-12-04 起 `rev` 收分支名、标签名或提交 id——raw、tree 与 resolve 读得到发布标签或历史提交时的文件，此前只认分支、答“仓库是空的”，T142；子树视图仍只认分支） |
-| branch / tag | `GET /api/v1/refs` / `POST /api/v1/refs` | Ref.List / Ref.CAS | **已落地**（POST 限根仓库；2026-12-04 起 old 严格对广告头——对已存在的引用再创建、拿陈旧 old 移动/删除答 409 `CONFLICT_REF_CAS` 且 `data.head` 带当前头，T133；进程内写者仍走无条件 `UpdateRef`；删默认分支要显式 `force`，否则 400 `FORCE_REQUIRED`——此前只有 CLI 自己的预检在拦，T150） |
+| branch / tag | `GET /api/v1/refs` / `POST /api/v1/refs` | Ref.List / Ref.CAS | **已落地**（POST 限根仓库；2026-12-04 起 old 严格对广告头——对已存在的引用再创建、拿陈旧 old 移动/删除答 409 `CONFLICT_REF_CAS` 且 `data.head` 带当前头，T133；进程内写者仍走无条件 `UpdateRef`；删默认分支要显式 `force`，否则 400 `FORCE_REQUIRED`——此前只有 CLI 自己的预检在拦，T150；带规则分支上的改写（非快进）与删除同样要 `force`，管理员也在内，T165） |
 | merge requests | `GET|POST /api/v1/repos/{repo}/merge-requests`、`…/{iid}[/approve|merge|close|reopen]` | — | **已落地**（2026-11-20，T99-T104；docs/design/merge-requests.md：服务端三方合并+审批门+保护档） |
 | merge request 讨论/评审 | `GET|POST …/{iid}/comments`、`POST …/{iid}/comments/{id}/resolve`、`POST …/{iid}/review` | — | **已落地**（2026-11-27，T131；§4a：GET=ledger+带时间戳审批事件，POST 锚定评论**服务端盖章** anchor；review verdict approve 同记审批、request-changes 阻塞合并至同人复审） |
 | 头像 | `PUT /api/v1/me/avatar`、`GET /api/v1/users/{name}/avatar` | — | **已落地**（2026-11-27，T131；data:image/ 或 https:、4000 字符上限、空串清除=名字首字符默认） |
@@ -195,6 +195,7 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 // 零值两种写法皆可：空串或全零十六进制。进程内写者（gitaly fork/快照、导入、演示种子）
 // 走无条件的 UpdateRef，不受此约束。
 // 删默认分支要显式 "force": true——不带答 400 FORCE_REQUIRED，data 带 repo 与 ref，任何部署都一样。
+// 带规则的分支，改写（非快进）与删除同样要 "force": true，服务管理员也不例外（docs/gateway/authorization.md §8f）。
 → { "repo": "demo", "name": "refs/tags/v1.1", "old": "sha…|0", "new": "sha…|0" }
 ← 409 { "error": { "code": "CONFLICT_REF_CAS", "data": { "head": "当前头；引用不存在时为空串" } } }
 → { "repo": "demo", "name": "refs/heads/main", "old": "sha…", "new": "", "force": true }

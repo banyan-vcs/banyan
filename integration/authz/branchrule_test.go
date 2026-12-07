@@ -198,7 +198,10 @@ func TestBranchRuleRootTimelines(t *testing.T) {
 	require.Contains(t, errmsg(res), "protected branch: deletion is blocked")
 	code, res = erase("admin", "x", false)
 	require.Equal(t, http.StatusBadRequest, code, "the administrator is above the rule, not above the force: %v", res)
-	require.Contains(t, errmsg(res), "default branch")
+	// The rule answers first — it asks the force of an administrator for
+	// any rewrite or deletion on the branch (T165); the default branch's own
+	// guard asks the same thing under the same code.
+	require.Equal(t, "FORCE_REQUIRED", res["error"].(map[string]any)["code"], "%v", res)
 
 	// With the rule gone the branch is anybody's again — over git the
 	// default branch still keeps its guard.

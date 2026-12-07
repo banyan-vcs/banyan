@@ -94,7 +94,7 @@ Flags:
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
-| `--force` | bool |  | delete the default branch too |
+| `--force` | bool |  | delete the default branch, or a branch that has a rule, too |
 
 ## banyan branch ls
 

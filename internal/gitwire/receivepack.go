@@ -253,10 +253,13 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 			_ = WritePacket(out, []byte("ng "+u.Name+" permission denied\n"))
 			continue
 		}
-		// The rule on this timeline (docs/design/branch-protection.md §4):
-		// a root branch takes the root's, a subtree clone's branch the
-		// directory's own.
-		if why := gate.refusal(vr.Sub, name, meta.Write{Delete: u.New.IsZero()}); why != "" {
+		// A rewind of a root branch is pure ancestry — the advertised tip is
+		// not an ancestor of the new head (docs/design/branch-protection.md
+		// §4); a directory timeline keeps its own content guard below. The
+		// rule on this timeline judges the write: a root branch takes the
+		// root's, a subtree clone's branch the directory's own.
+		rewind := vr.Sub.IsRoot() && name != "" && s.Views.Rewinds(ctx, vr.Repo, name, u.New)
+		if why := gate.refusal(vr.Sub, name, meta.Write{Rewind: rewind, Delete: u.New.IsZero()}); why != "" {
 			_ = WritePacket(out, []byte("ng "+u.Name+" "+why+"\n"))
 			continue
 		}
@@ -343,6 +346,9 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 		if err := s.Meta.CASHead(ctx, tl, expected, u.New); err != nil {
 			_ = WritePacket(out, []byte("ng "+u.Name+" "+err.Error()+"\n"))
 			continue
+		}
+		if rewind && gate.protects(vr.Sub, name) {
+			s.followRewind(ctx, vr.Repo, name)
 		}
 		_ = WritePacket(out, []byte("ok "+u.Name+"\n"))
 		applied = append(applied, u)

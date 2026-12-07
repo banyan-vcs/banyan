@@ -91,19 +91,27 @@ type RefUpdate struct {
 	Name string    `json:"name"`
 	Old  model.OID `json:"old"`
 	New  model.OID `json:"new"`
-	// Force lets the checked write delete the repository's default branch.
+	// Force is said for a deletion of the repository's default branch, and
+	// — where the caller stands above the branch's rule — for a rewrite or
+	// a deletion on a ruled branch.
 	Force bool `json:"force,omitempty"`
 }
 
 // ErrForceRequired is the checked write's refusal to delete the
 // repository's default branch: a clone would answer an empty repository
-// from there on. Only Force lifts it — rank does not.
+// from there on. Only Force lifts it — rank does not. The ref CAS asks the
+// same of a rewrite or a deletion on a branch under a rule
+// (docs/design/branch-protection.md §4); Rule says which of the two asked.
 type ErrForceRequired struct {
 	Repo string
 	Ref  string
+	Rule bool
 }
 
 func (e *ErrForceRequired) Error() string {
+	if e.Rule {
+		return fmt.Sprintf("%s is under a branch rule: say force to rewrite or delete it", e.Ref)
+	}
 	return fmt.Sprintf("%s is the default branch of %s", e.Ref, e.Repo)
 }
 
@@ -135,7 +143,8 @@ func (s *Service) UpdateRef(ctx context.Context, req RefUpdate) error {
 // comparison is against the advertised value and the CAS against the stored
 // one. Zero Old on an existing ref and a stale Old on a delete both answer
 // ErrRefMoved; UpdateRef would have moved or deleted the ref without a word.
-// Deleting the default branch takes Force.
+// Deleting the default branch takes Force; the ref handler asks the same of
+// a rewrite or a deletion on a branch under a rule.
 func (s *Service) UpdateRefChecked(ctx context.Context, req RefUpdate) error {
 	return s.updateRef(ctx, req, true)
 }
