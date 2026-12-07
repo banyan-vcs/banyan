@@ -2,8 +2,8 @@
 // rule refuses every direct write — git push, JSON ref CAS, the commit API —
 // from everybody but a service administrator, who stands above the rules;
 // the merge request path is the way in, and its approval gate counts other
-// people. A target without a rule keeps the snapshot semantics: merging
-// demands the rank a direct push would need.
+// people. A target without a rule takes the policy's own answer for that
+// branch name: merging demands the rank a direct push would need.
 package authz
 
 import (
@@ -56,8 +56,9 @@ func TestMergeRequestBranchProtection(t *testing.T) {
 	admin := credURL(s, "admin", "x", "/r/rulegate.git")
 	alice := credURL(s, "alice", "a", "/r/rulegate.git")
 
-	// Seed main as admin (snapshot-protected on this plane), and feat and
-	// stage off it — ordinary branches a developer may push.
+	// Seed main as admin — the repository is the administrator's from this
+	// first push — and feat and stage off it: ordinary branches a developer
+	// may push.
 	src := t.TempDir()
 	support.Git(t, src, "init", "-q", "-b", "main", ".")
 	support.Write(t, filepath.Join(src, "f.txt"), "base\n")
@@ -73,9 +74,9 @@ func TestMergeRequestBranchProtection(t *testing.T) {
 	support.Git(t, src, "push", "-q", admin, "stage")
 	seed := strings.TrimSpace(support.Git(t, src, "rev-parse", "stage"))
 
-	// merge-request-only on main, on stage — a branch the snapshot does not
-	// protect, so the rule is the only thing refusing a developer there —
-	// and on a branch that does not exist yet (admin writes the rules).
+	// merge-request-only on main, on stage — a branch nothing else protects,
+	// so the rule is the only thing refusing a developer there — and on a
+	// branch that does not exist yet (admin writes the rules).
 	for _, branch := range []string{"main", "stage", "api-made"} {
 		code, rule := mergeRequestAPI(t, s, "admin", "x", "PUT", "/api/v1/repos/rulegate/branch-rules/"+branch,
 			map[string]any{"level": "merge-request-only", "approvals": 1})
@@ -148,31 +149,53 @@ func TestMergeRequestBranchProtection(t *testing.T) {
 	require.Contains(t, out, "protected branch: open a merge request")
 }
 
-func TestMergeRequestProtectedTargetNeedsOwner(t *testing.T) {
+// TestMergeRequestRulelessTarget (T102, reshaped by T169): a target without
+// a rule takes the policy's own answer for that branch name. The
+// deployment-level list is gone, so a plain name is any developer's — main
+// merges like an ordinary branch — and what remains of the policy's own
+// protection is the personal namespace: a personal branch merges for its
+// owner, not for another developer.
+func TestMergeRequestRulelessTarget(t *testing.T) {
 	support.NeedGit(t)
-	s, _ := newAuthServer(t) // ProtectedBranches: ["main"]
+	s, _ := newAuthServer(t)
+	admin := credURL(s, "admin", "x", "/r/ruleless.git")
+	alice := credURL(s, "alice", "a", "/r/ruleless.git")
+	bob := credURL(s, "bob", "b", "/r/ruleless.git")
+	const requests = "/api/v1/repos/ruleless/merge-requests"
 
 	src := t.TempDir()
 	support.Git(t, src, "init", "-q", "-b", "main", ".")
 	support.Write(t, filepath.Join(src, "f.txt"), "base\n")
 	support.Git(t, src, "add", "-A")
 	support.Git(t, src, "commit", "-qm", "seed")
-	support.Git(t, src, "push", "-q", credURL(s, "admin", "x", "/r/ownergate.git"), "main")
+	support.Git(t, src, "push", "-q", admin, "main")
 	support.Git(t, src, "checkout", "-q", "-b", "feat")
 	support.Write(t, filepath.Join(src, "g.txt"), "feat\n")
 	support.Git(t, src, "add", "-A")
 	support.Git(t, src, "commit", "-qm", "feat")
-	support.Git(t, src, "push", "-q", credURL(s, "admin", "x", "/r/ownergate.git"), "feat")
+	support.Git(t, src, "push", "-q", admin, "feat")
 
-	// Snapshot policy protects main (owner rank only) and no branch rule
-	// exists: the merge gate mirrors the direct-push semantics — the
-	// developer's merge bounces, the admin's lands.
-	code, mergeRequest := mergeRequestAPI(t, s, "alice", "a", "POST", "/api/v1/repos/ownergate/merge-requests",
-		map[string]string{"source": "feat", "target": "main", "title": "t"})
+	// No rule and no list: the developer's merge into main lands.
+	code, mergeRequest := mergeRequestAPI(t, s, "alice", "a", "POST", requests,
+		map[string]string{"source": "feat", "target": "main", "title": "feat into main"})
 	require.Equal(t, 201, code, "%v", mergeRequest)
-	code, res := mergeRequestAPI(t, s, "alice", "a", "POST", "/api/v1/repos/ownergate/merge-requests/1/merge", nil)
-	require.Equal(t, 403, code, "a protected target merges at owner rank", "%v", res)
-	code, merged := mergeRequestAPI(t, s, "admin", "x", "POST", "/api/v1/repos/ownergate/merge-requests/1/merge", nil)
+	code, merged := mergeRequestAPI(t, s, "alice", "a", "POST", requests+"/1/merge", nil)
+	require.Equal(t, 200, code, "%v", merged)
+	require.Equal(t, "merged", merged["state"])
+
+	// A personal branch is its owner's to push, and so to merge into: bob's
+	// request into alice/wip bounces at the policy for bob and lands for
+	// alice.
+	support.Git(t, src, "checkout", "-q", "main")
+	support.Git(t, src, "push", "-q", alice, "main:alice/wip")
+	support.Git(t, src, "branch", "bob/topic", "feat")
+	support.Git(t, src, "push", "-q", bob, "bob/topic")
+	code, mergeRequest = mergeRequestAPI(t, s, "bob", "b", "POST", requests,
+		map[string]string{"source": "bob/topic", "target": "alice/wip", "title": "topic into a personal branch"})
+	require.Equal(t, 201, code, "%v", mergeRequest)
+	code, res := mergeRequestAPI(t, s, "bob", "b", "POST", requests+"/2/merge", nil)
+	require.Equal(t, 403, code, "a personal branch merges at its owner's hand", "%v", res)
+	code, merged = mergeRequestAPI(t, s, "alice", "a", "POST", requests+"/2/merge", nil)
 	require.Equal(t, 200, code, "%v", merged)
 	require.Equal(t, "merged", merged["state"])
 }
@@ -347,8 +370,8 @@ func TestMergeRequestReviewMechanicsE2E(t *testing.T) {
 	support.Write(t, filepath.Join(src, "f.txt"), "base\n")
 	support.Git(t, src, "add", "-A")
 	support.Git(t, src, "commit", "-qm", "seed")
-	// main is snapshot-protected on this plane — seed it as admin, branch
-	// as alice (the merge request's author).
+	// Seed main as admin — the repository is the administrator's from this
+	// push — and branch as alice (the merge request's author).
 	support.Git(t, src, "push", "-q", credURL(s, "admin", "x", "/r/rev.git"), "main")
 	support.Git(t, src, "checkout", "-q", "-b", "feat")
 	support.Write(t, filepath.Join(src, "g.txt"), "feat\n")
@@ -379,8 +402,8 @@ func TestMergeRequestReviewMechanicsE2E(t *testing.T) {
 	require.Equal(t, 200, code, "%v", res)
 
 	// bob requests changes; the merge bounces naming him. (admin drives the
-	// merge — main is owner-gated on this plane, and the lock must bite
-	// even the owner.)
+	// merge — the repository is the owner's from the seeding push, and the
+	// lock must bite even the owner.)
 	code, rev := mergeRequestAPI(t, s, "bob", "b", "POST", "/api/v1/repos/rev/merge-requests/1/review",
 		map[string]any{"verdict": "request-changes", "body": "rename first"})
 	require.Equal(t, 201, code, "%v", rev)

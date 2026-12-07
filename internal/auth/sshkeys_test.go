@@ -55,12 +55,16 @@ func TestKeyPolicy(t *testing.T) {
 	}
 
 	// --- the inner rules keep applying under a key-authenticated identity ---
-	inner.ProtectedBranches = []string{"main"}
 	if p.CanPush(Identity{User: "alice"}, "demo", "", "feature") != true {
 		t.Error("alice (key-authenticated) pushes like any authenticated user on an open branch")
 	}
-	if p.CanPush(Identity{User: "alice"}, "demo", "", "main") != false {
-		t.Error("inner protected branch must keep applying")
+	// main included: the inner policy names no protected branches (T169,
+	// docs/design/branch-protection.md §7); a personal branch is its rule.
+	if p.CanPush(Identity{User: "alice"}, "demo", "", "main") != true {
+		t.Error("main is a branch like any other for the inner policy")
+	}
+	if p.CanPush(Identity{User: "alice"}, "demo", "", "bob/wip") {
+		t.Error("someone else's personal branch must stay the inner policy's refusal")
 	}
 	inner.Admins = []string{"root"}
 	if ac, ok := interface{}(p).(AdminChecker); !ok {

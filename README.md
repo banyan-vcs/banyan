@@ -187,7 +187,8 @@ docker compose up -d          # build + run; data persists in the banyan-data vo
                               #   web UI  http://localhost:8101 (alice / bob / admin, password demo)
                               #   git     http://alice:demo@localhost:8100/r/demo.git
 
-# push any git repo (main is admin-push-only under the demo policy) —
+# push any git repo (demo's main carries the default branch rule — the
+# administrator stands above it; docs/design/branch-protection.md) —
 # picture an Android-shaped monorepo: frameworks/base, system/core, external/skia
 git remote add banyan http://admin:demo@localhost:8100/r/demo.git
 git push banyan main

@@ -60,6 +60,8 @@ func mapCode(code, message string) error {
 		return fmt.Errorf("%w: %s", ErrPackNotFound, message)
 	case "OBJECT_NOT_FOUND":
 		return fmt.Errorf("%w: %s", model.ErrObjectNotFound, message)
+	case "BRANCH_RULE_INVALID":
+		return fmt.Errorf("%w: %s", ErrBranchRuleInvalid, message)
 	default:
 		return fmt.Errorf("refs rpc %s: %s", code, message)
 	}
@@ -140,7 +142,15 @@ type RemoteMeta struct {
 	Refs *RefsClient
 }
 
-var _ MetaStore = (*RemoteMeta)(nil)
+// A gateway role answers the branch-rule store over the wire as well: every
+// enforcement point reads the rules at the write, so a gateway that kept
+// none would protect nothing (docs/design/branch-protection.md §1). The
+// store stays apart from MetaStore — a store without rules still satisfies
+// it.
+var (
+	_ MetaStore       = (*RemoteMeta)(nil)
+	_ BranchRuleStore = (*RemoteMeta)(nil)
+)
 
 // HealthyNodes exposes the cluster health view through the MetaStore seam
 // (service.ClusterNodes type-asserts for it).
@@ -256,6 +266,41 @@ func (m *RemoteMeta) SetHook(ctx context.Context, repo string, h HookInfo) error
 func (m *RemoteMeta) DeleteHook(ctx context.Context, repo, id string) error {
 	return m.Refs.call(ctx, "/internal/meta/hooks/delete",
 		map[string]string{"repo": repo, "id": id}, nil)
+}
+
+// --- branch rules: kept on the refs service, read at every write ---
+
+func (m *RemoteMeta) PutBranchRule(ctx context.Context, r BranchRule) error {
+	return m.Refs.call(ctx, "/internal/meta/put-branch-rule", map[string]any{"rule": r}, nil)
+}
+
+func (m *RemoteMeta) BranchRules(ctx context.Context, repo string) ([]BranchRule, error) {
+	var out struct {
+		Rules []BranchRule `json:"rules"`
+	}
+	if err := m.Refs.call(ctx, "/internal/meta/branch-rules",
+		map[string]string{"repo": repo}, &out); err != nil {
+		return nil, err
+	}
+	return out.Rules, nil
+}
+
+// BranchRuleOf reads one rule. An empty anchor is the root, as the store reads it.
+func (m *RemoteMeta) BranchRuleOf(ctx context.Context, repo string, anchor model.AnchorPath, branch string) (BranchRule, bool, error) {
+	var out struct {
+		Rule BranchRule `json:"rule"`
+		Has  bool       `json:"has"`
+	}
+	if err := m.Refs.call(ctx, "/internal/meta/branch-rule",
+		map[string]string{"repo": repo, "anchor": string(anchor), "branch": branch}, &out); err != nil {
+		return BranchRule{}, false, err
+	}
+	return out.Rule, out.Has, nil
+}
+
+func (m *RemoteMeta) DeleteBranchRule(ctx context.Context, repo string, anchor model.AnchorPath, branch string) error {
+	return m.Refs.call(ctx, "/internal/meta/delete-branch-rule",
+		map[string]string{"repo": repo, "anchor": string(anchor), "branch": branch}, nil)
 }
 
 func (m *RemoteMeta) SetRepoBlob(ctx context.Context, repo, key string, data []byte) error {

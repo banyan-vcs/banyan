@@ -41,16 +41,10 @@ func needSSH(t *testing.T) {
 	}
 }
 
-// newSSHServer boots the stack with the demo policy and the SSH transport
-// on an ephemeral port; every user gets a fresh ed25519 key whose public
-// half lands in the policy's authorized-keys table.
-func newSSHServer(t *testing.T) (url func(user, path string) string, keyEnv func(user string) []string) {
-	url, keyEnv, _ = newSSHServerMeta(t)
-	return url, keyEnv
-}
-
-// newSSHServerMeta is newSSHServer answering the metadata plane too, for
-// the tests that read back what a push recorded.
+// newSSHServerMeta boots the stack with the demo policy and the SSH
+// transport on an ephemeral port; every user gets a fresh ed25519 key whose
+// public half lands in the policy's authorized-keys table. It answers the
+// metadata plane too, for the tests that set a rule before the first push.
 func newSSHServerMeta(t *testing.T) (url func(user, path string) string, keyEnv func(user string) []string, ms *meta.MemoryMetaStore) {
 	t.Helper()
 	keyDir := t.TempDir()
@@ -64,11 +58,10 @@ func newSSHServerMeta(t *testing.T) (url func(user, path string) string, keyEnv 
 		keys[user] = []string{strings.TrimSpace(string(pub))}
 	}
 	policy := &auth.StaticPolicy{
-		Users:             map[string]string{"alice": "a", "bob": "b", "admin": "x"},
-		Admins:            []string{"admin"},
-		ProtectedBranches: []string{"main"},
-		SubtreeAccess:     map[string][]string{"/secret": {"admin"}},
-		Keys:              keys,
+		Users:         map[string]string{"alice": "a", "bob": "b", "admin": "x"},
+		Admins:        []string{"admin"},
+		SubtreeAccess: map[string][]string{"/secret": {"admin"}},
+		Keys:          keys,
 	}
 
 	ms = meta.NewMemoryMetaStore()
@@ -123,12 +116,14 @@ func sshGitTry(keyEnv func(string) []string, user, dir string, args ...string) (
 
 func TestGitSSH(t *testing.T) {
 	needSSH(t)
-	url, keyEnv := newSSHServer(t)
+	url, keyEnv, ms := newSSHServerMeta(t)
 	admin := func(p string) string { return url("admin", p) }
 	alice := func(p string) string { return url("alice", p) }
 	bob := func(p string) string { return url("bob", p) }
 
-	// Seed over SSH: receive-pack session + auto-create (admin may push main).
+	// Seed over SSH: receive-pack session + auto-create (admin may push main,
+	// above the rule the developer below bounces on).
+	protectMain(t, ms, "t39")
 	src := t.TempDir()
 	support.Git(t, src, "init", "-q", "-b", "main", ".")
 	support.Write(t, filepath.Join(src, "README.md"), "readme\n")
@@ -178,7 +173,7 @@ func TestGitSSH(t *testing.T) {
 	lsAdmin := sshGit(t, keyEnv, "admin", "", "ls-remote", "--heads", admin("/r/t39.git"))
 	assert.Contains(t, lsAdmin, "alice/wip", "admin 全可见")
 
-	// Push guards: someone else's namespace and the protected branch.
+	// Push guards: someone else's namespace and the ruled branch.
 	support.Git(t, src, "checkout", "-q", "-b", "alice/evil")
 	out, err := sshGitTry(keyEnv, "bob", src, "push", "-q", bob("/r/t39.git"), "alice/evil:alice/evil")
 	require.Error(t, err, "bob 不能推 alice 命名空间:\n%s", out)
@@ -187,7 +182,8 @@ func TestGitSSH(t *testing.T) {
 	support.AppendLine(t, filepath.Join(src, "README.md"), "dev\n")
 	support.Git(t, src, "commit", "-qam", "dev on main")
 	out, err = sshGitTry(keyEnv, "alice", src, "push", "-q", alice("/r/t39.git"), "main")
-	require.Error(t, err, "保护分支仅 admin:\n%s", out)
+	require.Error(t, err, "带规则的分支开发者推不进:\n%s", out)
+	assert.Contains(t, out, "protected branch: open a merge request")
 
 	// Directory granularity: /secret is admin-only over SSH too.
 	secAdmin := t.TempDir()

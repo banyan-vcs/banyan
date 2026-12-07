@@ -36,9 +36,9 @@ banyan -R demo log
 ```
 
 A repository without commits takes its first commit on the default branch;
-`-b` gives way to it. On a server that protects every `main` this first
-commit is any writer's — there is nothing to protect yet — and the branch
-is administrator-only from the second commit on.
+`-b` gives way to it. A new repository carries no rule, so that first
+commit is any writer's — and so is the second, until someone sets a rule
+on the branch.
 
 ## Change a file on a new branch, with no working tree
 

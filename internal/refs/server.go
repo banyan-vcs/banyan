@@ -117,6 +117,10 @@ func (s *Server) Register(mux *http.ServeMux) {
 	meta.HandleFunc("/internal/meta/set-default-branch", s.hSetDefaultBranch)
 	meta.HandleFunc("/internal/meta/hooks", s.hHooks)
 	meta.HandleFunc("/internal/meta/hooks/delete", s.hDeleteHook)
+	meta.HandleFunc("/internal/meta/branch-rules", s.hBranchRules)
+	meta.HandleFunc("/internal/meta/branch-rule", s.hBranchRule)
+	meta.HandleFunc("/internal/meta/put-branch-rule", s.hPutBranchRule)
+	meta.HandleFunc("/internal/meta/delete-branch-rule", s.hDeleteBranchRule)
 	meta.HandleFunc("/internal/meta/repo-blob", s.hSetRepoBlob)
 	meta.HandleFunc("/internal/meta/repo-blob/get", s.hGetRepoBlob)
 	meta.HandleFunc("/internal/meta/pool/link", s.hLinkPool)
@@ -234,6 +238,8 @@ func writeErr(w http.ResponseWriter, err error) {
 		code, status = "PACK_NOT_FOUND", http.StatusNotFound
 	case errors.Is(err, model.ErrObjectNotFound):
 		code, status = "OBJECT_NOT_FOUND", http.StatusNotFound
+	case errors.Is(err, meta.ErrBranchRuleInvalid):
+		code, status = "BRANCH_RULE_INVALID", http.StatusBadRequest
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -594,6 +600,104 @@ func (s *Server) hDeleteHook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Meta.DeleteHook(r.Context(), req.Repo, req.ID); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// --- branch rules (docs/design/branch-protection.md §1) ---
+//
+// A gateway role keeps no rules of its own: its enforcement points read
+// them here at every write, as the all-in-one reads its own store. The
+// store is optional on the MetaStore seam; a refs service whose store has
+// none answers NO_STORE, the code the gateway's API gives for it too.
+
+// branchRuleStore answers the refs service's own rule store, or writes the
+// no-store answer.
+func (s *Server) branchRuleStore(w http.ResponseWriter) (meta.BranchRuleStore, bool) {
+	rs, ok := s.Meta.(meta.BranchRuleStore)
+	if !ok {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotImplemented)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{
+			"code": "NO_STORE", "message": "branch rules not available"}})
+	}
+	return rs, ok
+}
+
+// ruleKey is what names one rule on the wire: the repository, the anchor
+// ("" or "/" is the root) and the branch.
+type ruleKey struct {
+	Repo   string `json:"repo"`
+	Anchor string `json:"anchor"`
+	Branch string `json:"branch"`
+}
+
+func (s *Server) hBranchRules(w http.ResponseWriter, r *http.Request) {
+	req, ok := decode[struct {
+		Repo string `json:"repo"`
+	}](w, r)
+	if !ok {
+		return
+	}
+	rs, ok := s.branchRuleStore(w)
+	if !ok {
+		return
+	}
+	rules, err := rs.BranchRules(r.Context(), req.Repo)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"rules": rules})
+}
+
+func (s *Server) hBranchRule(w http.ResponseWriter, r *http.Request) {
+	req, ok := decode[ruleKey](w, r)
+	if !ok {
+		return
+	}
+	rs, ok := s.branchRuleStore(w)
+	if !ok {
+		return
+	}
+	rule, has, err := rs.BranchRuleOf(r.Context(), req.Repo, model.AnchorPath(req.Anchor), req.Branch)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"rule": rule, "has": has})
+}
+
+func (s *Server) hPutBranchRule(w http.ResponseWriter, r *http.Request) {
+	req, ok := decode[struct {
+		Rule meta.BranchRule `json:"rule"`
+	}](w, r)
+	if !ok {
+		return
+	}
+	rs, ok := s.branchRuleStore(w)
+	if !ok {
+		return
+	}
+	if err := rs.PutBranchRule(r.Context(), req.Rule); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) hDeleteBranchRule(w http.ResponseWriter, r *http.Request) {
+	req, ok := decode[ruleKey](w, r)
+	if !ok {
+		return
+	}
+	rs, ok := s.branchRuleStore(w)
+	if !ok {
+		return
+	}
+	if err := rs.DeleteBranchRule(r.Context(), req.Repo, model.AnchorPath(req.Anchor), req.Branch); err != nil {
 		writeErr(w, err)
 		return
 	}

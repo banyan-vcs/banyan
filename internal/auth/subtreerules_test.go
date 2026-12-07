@@ -16,9 +16,8 @@ func newRulePolicy(t *testing.T) (*SubtreeRulePolicy, *meta.MemoryMetaStore) {
 		t.Fatal(err)
 	}
 	inner := &StaticPolicy{
-		Users:             map[string]string{"alice": "a", "bob": "b", "admin": "x"},
-		Admins:            []string{"admin"},
-		ProtectedBranches: []string{"main"},
+		Users:  map[string]string{"alice": "a", "bob": "b", "admin": "x"},
+		Admins: []string{"admin"},
 	}
 	return &SubtreeRulePolicy{Inner: inner, Rules: ms}, ms
 }
@@ -52,9 +51,14 @@ func TestSubtreeRuleChain(t *testing.T) {
 	if p.CanPush(bob, "r", "/lib", "dev") {
 		t.Fatal("unlisted user must not push into a restricted subtree")
 	}
-	// ... but the inner policy still applies on top (protected branch).
-	if p.CanPush(alice, "r", "/lib", "main") {
-		t.Fatal("protected branch must still deny via the inner policy")
+	// ... and the inner policy still applies on top: someone else's personal
+	// branch stays refused. No branch name is protected there any more (T169,
+	// docs/design/branch-protection.md §7) — a listed user pushes main.
+	if !p.CanPush(alice, "r", "/lib", "main") {
+		t.Fatal("a listed user must push main: the inner policy protects no name")
+	}
+	if p.CanPush(alice, "r", "/lib", "bob/wip") {
+		t.Fatal("the inner policy's personal-branch rule must still apply")
 	}
 
 	// Shallowest rule wins: /lib/deep's own rule is shadowed by /lib.

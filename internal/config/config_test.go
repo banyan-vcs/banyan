@@ -81,6 +81,25 @@ func TestStrictUnknownKeyFails(t *testing.T) {
 	}
 }
 
+// TestRetiredProtectedBranches (T169, docs/design/branch-protection.md §7):
+// the deployment-level list protects nothing any more. A config that still
+// lists branches is refused with the rule command named; an empty list and
+// an absent key both load.
+func TestRetiredProtectedBranches(t *testing.T) {
+	users := "dev: true\nauth:\n  users:\n    alice: demo\n"
+	_, err := Load([]string{"-config", writeYAML(t, users+"  protected_branches: [main]\n")})
+	if err == nil || !strings.Contains(err.Error(), "auth.protected_branches is retired") || !strings.Contains(err.Error(), "banyan branch rule set") {
+		t.Fatalf("a listed branch must be refused with the rule command named, got %v", err)
+	}
+	if _, err := Load([]string{"-config", writeYAML(t, users+"  protected_branches: []\n")}); err != nil {
+		t.Fatalf("an empty list loads: %v", err)
+	}
+	cfg, err := Load([]string{"-config", writeYAML(t, users)})
+	if err != nil || len(cfg.Auth.ProtectedBranches) != 0 {
+		t.Fatalf("an absent key loads: %v", err)
+	}
+}
+
 func TestMissingConfigFileFails(t *testing.T) {
 	if _, err := Load([]string{"-config", filepath.Join(t.TempDir(), "nope.yaml")}); err == nil {
 		t.Fatal("missing config file must fail")

@@ -35,8 +35,10 @@ secret). SSH keys: **Settings → SSH Keys**, then clone
    log in as alice and merge it), ` + "`!2`" + ` conflicts on purpose (open it,
    watch the live conflict banner, resolve it inline from the diff view),
    ` + "`!3`" + ` is already merged (the two-parent commit shows in the history).
-3. **Branch protection** — ` + "`release`" + ` carries an merge-request-only rule: direct
-   pushes bounce for everyone (try it), only a merge request with one
+3. **Branch protection** — ` + "`main`" + ` carries the default rule: the
+   repository's owners push it directly and nobody else, and a merge
+   request needs one approval to land. ` + "`release`" + ` is
+   merge-request-only: no direct push at all, only a merge request with one
    approval gets in. See **Settings → Branch Protection**.
 4. **Members** — the **Members** page lists alice (owner) and bob (viewer),
    both inherited from the ` + "`platform`" + ` group — the badge links there. A
@@ -58,7 +60,8 @@ git push origin tour
 
 Branch names are single segments in banyan (the timeline model) — ` + "`tour`" + `,
 not ` + "`feature/tour`" + `. Open the pushed branch as a merge request from the
-console, or try pushing to ` + "`release`" + ` and watch the merge-request-only rule bounce it.
+console, or as alice try pushing to ` + "`release`" + ` and watch the
+merge-request-only rule bounce it (the administrator stands above the rules).
 
 Have fun — the tree becomes a forest.
 `

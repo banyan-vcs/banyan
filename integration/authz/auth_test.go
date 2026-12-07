@@ -25,10 +25,12 @@ import (
 )
 
 // newAuthServer boots the stack with the demo static policy wired into the
-// git wire layer (docs/gateway/authorization.md §2): alice/bob are developers, admin owns the
-// protected main, /secret is an admin-only subtree. The metadata plane sits
-// behind the policy the way banyand wires it, so the first-push exception
-// (§2b) is in effect.
+// git wire layer (docs/gateway/authorization.md §2): alice/bob are developers, admin is the
+// service administrator, /secret is an admin-only subtree. No branch name is
+// protected by the policy (T169, docs/design/branch-protection.md §7): a
+// test that needs main protected sets a rule on it (protectMain). The
+// metadata plane sits behind the policy the way banyand wires it, so the
+// repository record's owner answers the owner question a rule asks.
 func newAuthServer(t *testing.T) (*support.Server, *auth.StaticPolicy) {
 	s, policy, _ := newAuthServerMeta(t)
 	return s, policy
@@ -40,11 +42,10 @@ func newAuthServerMeta(t *testing.T) (*support.Server, *auth.StaticPolicy, *meta
 	t.Helper()
 	ms := meta.NewMemoryMetaStore()
 	policy := &auth.StaticPolicy{
-		Users:             map[string]string{"alice": "a", "bob": "b", "admin": "x"},
-		Admins:            []string{"admin"},
-		ProtectedBranches: []string{"main"},
-		SubtreeAccess:     map[string][]string{"/secret": {"admin"}},
-		RepoState:         ms,
+		Users:         map[string]string{"alice": "a", "bob": "b", "admin": "x"},
+		Admins:        []string{"admin"},
+		SubtreeAccess: map[string][]string{"/secret": {"admin"}},
+		RepoState:     ms,
 	}
 	local := storage.NewLocalShardStore(support.TempDirQuiet(t))
 	objects := storage.NewObjectService(ms, local, []storage.Node{{ID: "t1", Local: true}}, model.SHA1)
@@ -60,6 +61,16 @@ func newAuthServerMeta(t *testing.T) (*support.Server, *auth.StaticPolicy, *meta
 	return &support.Server{Server: srv}, policy, ms
 }
 
+// protectMain puts the default rule on the repository's main: the owner
+// pushes, nobody else (docs/design/branch-protection.md §2). Before T169 the
+// deployment-level list decided that by the name alone; a rule is the only
+// way now, and the memory store takes it before the repository exists.
+func protectMain(t *testing.T, ms *meta.MemoryMetaStore, repo string) {
+	t.Helper()
+	require.NoError(t, ms.PutBranchRule(t.Context(), meta.BranchRule{
+		Repo: repo, Anchor: model.RootAnchor, Branch: "main", Level: meta.RuleProtected, Approvals: 1}))
+}
+
 // credURL embeds Basic credentials in the URL the way git accepts.
 func credURL(s *support.Server, user, pass, path string) string {
 	return strings.Replace(s.URL, "http://", "http://"+user+":"+pass+"@", 1) + path
@@ -67,13 +78,15 @@ func credURL(s *support.Server, user, pass, path string) string {
 
 func TestAuthorizationWire(t *testing.T) {
 	support.NeedGit(t)
-	s, _ := newAuthServer(t)
+	s, _, ms := newAuthServerMeta(t)
 	admin := func(p string) string { return credURL(s, "admin", "x", p) }
 	alice := func(p string) string { return credURL(s, "alice", "a", p) }
 	bob := func(p string) string { return credURL(s, "bob", "b", p) }
 
-	// Seed as admin: main is protected, and stays admin-only from this
-	// first commit on.
+	// Seed as admin under a rule on main: the administrator stands above the
+	// rule and owns the repository from this first commit on; a developer's
+	// push to main bounces from here on.
+	protectMain(t, ms, "t38")
 	src := t.TempDir()
 	support.Git(t, src, "init", "-q", "-b", "main", ".")
 	support.Write(t, filepath.Join(src, "README.md"), "readme\n")
@@ -141,7 +154,8 @@ func TestAuthorizationWire(t *testing.T) {
 	support.AppendLine(t, filepath.Join(home, "README.md"), "dev change\n")
 	support.Git(t, home, "commit", "-qam", "dev on main")
 	out, err = support.GitTry(home, "push", "-q", alice("/r/t38.git"), "main")
-	require.Error(t, err, "保护分支仅 admin:\n%s", out)
+	require.Error(t, err, "带规则的分支开发者推不进:\n%s", out)
+	assert.Contains(t, out, "protected branch: open a merge request")
 	support.Git(t, home, "push", "-q", admin("/r/t38.git"), "main")
 
 	// Directory granularity: /secret is admin-only even for clones.
@@ -206,9 +220,9 @@ func TestAuthorizationRPC(t *testing.T) {
 	support.Write(t, filepath.Join(src, "a.txt"), "a\n")
 	support.Git(t, src, "add", "-A")
 	support.Git(t, src, "commit", "-qm", "first")
-	// main is protected from its first commit on: the admin seeds it (the
-	// developer's first commit is TestProtectedBranchFirstPush's).
-	support.Git(t, src, "push", "-q", credURL(s, "admin", "x", "/r/t38b.git"), "main")
+	// The creator makes the first commit herself: a new repository carries
+	// no rule, and the name main protects nothing (T169).
+	support.Git(t, src, "push", "-q", credURL(s, "alice", "a", "/r/t38b.git"), "main")
 	fresh := support.CloneRepo(t, s, credURL(s, "bob", "b", "/r/t38b.git"))
 	assert.Equal(t, "a\n", support.ReadFile(t, filepath.Join(fresh, "a.txt")))
 }

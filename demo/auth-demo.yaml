@@ -1,6 +1,8 @@
 # Authorization-enabled demo config (docs/gateway/authorization.md §2), mounted by
-# docker-compose.yml. Users: alice/bob are developers, admin owns main
-# and the /secret subtree. Log in on the web UI with the same accounts.
+# docker-compose.yml. Users: alice/bob are developers, admin is the deployment
+# administrator; the /secret subtree is admin-read-only. Log in on the web UI
+# with the same accounts. Branch protection is not configured here — it is
+# the demo seed's rules on demo's main and release (docs/design/branch-protection.md).
 # auth.keys authorize the demo SSH keys in demo/ssh/ (docs/gateway/git-compat.md §8).
 listen: "0.0.0.0:8080"
 root: "/var/lib/banyan"
@@ -21,7 +23,6 @@ auth:
     bob: "demo"
     admin: "demo"
   admins: [admin]
-  protected_branches: [main]
   subtree_access:
     "/secret": [admin]
   keys:

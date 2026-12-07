@@ -10,10 +10,9 @@ import (
 
 func demoPolicy() *StaticPolicy {
 	return &StaticPolicy{
-		Users:             map[string]string{"alice": "a", "bob": "b", "admin": "x"},
-		Admins:            []string{"admin"},
-		ProtectedBranches: []string{"main"},
-		SubtreeAccess:     map[string][]string{"/secret": {"admin"}},
+		Users:         map[string]string{"alice": "a", "bob": "b", "admin": "x"},
+		Admins:        []string{"admin"},
+		SubtreeAccess: map[string][]string{"/secret": {"admin"}},
 	}
 }
 
@@ -64,8 +63,10 @@ func TestStaticCanPush(t *testing.T) {
 	p := demoPolicy()
 	assert.False(t, p.CanPush(Identity{}, "demo", "", "dev"), "匿名不可 push")
 	assert.True(t, p.CanPush(Identity{User: "alice"}, "demo", "", "dev"), "普通分支认证即可")
-	assert.False(t, p.CanPush(Identity{User: "alice"}, "demo", "", "main"), "保护分支仅 admin")
-	assert.True(t, p.CanPush(Identity{User: "admin"}, "demo", "", "main"), "admin 可推保护分支")
+	// A branch name protects nothing here: main is protected by the
+	// repository's rule, which the enforcement point asks after this says
+	// yes (T169, docs/design/branch-protection.md §7).
+	assert.True(t, p.CanPush(Identity{User: "alice"}, "demo", "", "main"), "main 与别的分支同名同待")
 	assert.True(t, p.CanPush(Identity{User: "alice"}, "demo", "", "alice/wip"), "个人分支归主人")
 	assert.False(t, p.CanPush(Identity{User: "bob"}, "demo", "", "alice/wip"), "他人个人分支拒绝")
 	assert.True(t, p.CanPush(Identity{User: "admin"}, "demo", "", "alice/wip"), "admin 兜底")

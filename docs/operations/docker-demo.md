@@ -60,7 +60,7 @@ docker compose up -d        # 首次构建约 1-2 分钟
 | 规则 | 配置 | 效果 |
 |---|---|---|
 | 匿名一律拒绝 | — | git 面 401 + Basic challenge；RPC 面 401 |
-| `main` 仅 admin 可推 | `protected_branches` | 其他人 push 收 `ng permission denied`；仓库还没有提交时，默认分支的首笔谁都能推（docs/gateway/authorization.md §2b） |
+| demo 的 `main`、`release` 带分支规则 | 演示种子建的规则，不在配置里（`banyan rule ls -R demo` 可见） | `main` 是缺省规则：库 owner（alice 经 `platform` 组、admin）直推，别的开发者经 merge request、合入要一个审批，谁都不能删；`release` 仅 merge request，直推一律拒（管理员除外），push 收 `ng` 加一句 `protected branch: open a merge request`（docs/design/branch-protection.md） |
 | `/secret` 子树仅 admin 可取 | `subtree_access` | 其他人 clone/fetch 被拒（upload-pack permission denied） |
 | `refs/heads/<user>/*` 个人分支 | 约定（docs/gateway/authorization.md §3） | 仅本人 + admin 可见/可推 |
 | 其余 | — | 认证用户可读可推；首次 push 自动建仓（门禁 = push 权） |
@@ -73,12 +73,12 @@ U=localhost:8100/r/demo.git          # host+path，不带 scheme，便于内嵌�
 # ① 匿名被拒（credential.helper= 防止宿主机缓存凭证静默补位，见 §6）
 git -c credential.helper= ls-remote http://$U          # → 401 / 认证提示
 
-# ② admin 播种（main 受保护，必须 admin；首次 push 自动建仓）
+# ② admin 直推 main（demo 的 main 带缺省规则，管理员在规则之上；alice 是
+#    platform 组的 owner，也直推得）。release 仅 merge request，alice 被规则拦下
 git init -b main demo && cd demo && echo hello > README.md
 git add . && git commit -m init
 git push http://admin:demo@$U main
-git commit --allow-empty -m "alice change"
-git push http://alice:demo@$U main                     # → ! [remote rejected] main (permission denied)
+git push http://alice:demo@$U main:release              # → ! [remote rejected] main -> release (protected branch: open a merge request)
 
 # ③ 个人分支可见性 —— monorepo 分支过多的解法
 git checkout -b alice/feat && echo wip >> README.md
@@ -123,7 +123,7 @@ git -c core.sshCommand="$(KEY bob)"   ls-remote ssh://bob@$SU     # 只有 main
 # 克隆（v0）→ bob 先有一份旧 main → admin 推进 → bob fetch（多轮 have 协商）
 git -c core.sshCommand="$(KEY bob)" clone -q ssh://bob@$SU sshc
 echo via-ssh >> sshc/README.md && git -C sshc commit -qam via-ssh
-git -C sshc -c core.sshCommand="$(KEY admin)" push -q ssh://admin@$SU main   # 受保护分支必须 admin（注意换 admin@ URL）
+git -C sshc -c core.sshCommand="$(KEY admin)" push -q ssh://admin@$SU main   # 管理员在规则之上（注意换 admin@ URL）
 git -C sshc -c core.sshCommand="$(KEY bob)" fetch -q && \
   git -C sshc log --oneline origin/main | head -2
 

@@ -28,7 +28,9 @@ import (
 	"github.com/banyan-vcs/banyan/internal/storage"
 )
 
-// newRuleServer is newAuthServer without the protected-branch list.
+// newRuleServer is newAuthServer's stack without the subtree access list
+// and with the projection refs advertised: the rule tests push a
+// directory's /lib and read refs/banyan/tree/<dir>.
 func newRuleServer(t *testing.T) (*support.Server, *meta.MemoryMetaStore) {
 	t.Helper()
 	return newRuleServerMode(t, false)

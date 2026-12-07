@@ -1,9 +1,9 @@
 // One-command demonstration seeding (config `demo: true`): a fresh
 // deployment boots into a populated world — known demo accounts, a
 // playground repository whose README is the guide, two directory-timeline
-// subtrees, three merge requests (open+mergeable, conflicting, merged), an
-// merge-request-only release rule, a personal branch, a group with inherited member
-// grants. Everything rides the SAME service APIs the console and the thin
+// subtrees, three merge requests (open+mergeable, conflicting, merged), the
+// default rule on main and a merge-request-only release rule, a personal
+// branch, a group with inherited member grants. Everything rides the SAME service APIs the console and the thin
 // CLI use (PutObjects → CreateCommit, OpenMergeRequest/ApproveMergeRequest/MergeMergeRequest, the
 // timeline CAS) — no shell-outs, no wire forgery, so the seed doubles as
 // an executable walkthrough of the write path.
@@ -66,6 +66,12 @@ func Seed(ctx context.Context, svc *service.Service, guideDir string) error {
 	if err := svc.Meta.SetRepoDescription(ctx, "demo", "the banyan playground — read me first: this README is the tour"); err != nil {
 		return err
 	}
+	// The administrator owns the seeded repository on the record
+	// (docs/design/branch-protection.md §6): alice holds owner rank through
+	// the group, so both manage its rules.
+	if err := svc.Meta.SetRepoOwner(ctx, "demo", "admin"); err != nil {
+		return fmt.Errorf("owner of the demo repo: %w", err)
+	}
 	if err := gs.SetRepoGroup(ctx, "demo", "platform"); err != nil {
 		return err
 	}
@@ -77,8 +83,16 @@ func Seed(ctx context.Context, svc *service.Service, guideDir string) error {
 	if err := c.content(ctx); err != nil {
 		return err
 	}
-	if err := brs.PutBranchRule(ctx, meta.BranchRule{Repo: "demo", Branch: "release", Level: meta.RuleMergeRequestOnly, Approvals: 1}); err != nil {
-		return err
+	// The rules come last, on the finished repository (§7): the default rule
+	// on main — an owner pushes, nobody deletes, one approval to merge in —
+	// and release for merge requests only.
+	for _, rule := range []meta.BranchRule{
+		{Repo: "demo", Branch: "main", Approvals: 1},
+		{Repo: "demo", Branch: "release", DirectPush: meta.RuleNone, Delete: meta.RuleNone, Approvals: 1},
+	} {
+		if err := brs.PutBranchRule(ctx, rule); err != nil {
+			return err
+		}
 	}
 
 	if guideDir != "" {
@@ -86,7 +100,7 @@ func Seed(ctx context.Context, svc *service.Service, guideDir string) error {
 			_ = os.WriteFile(filepath.Join(guideDir, "demo-guide.md"), []byte(Guide), 0o644)
 		}
 	}
-	log.Printf("demo: seeded — accounts admin/alice/bob (password %q), repository demo (README is the guide), subtrees /src /docs, merge requests !1 !2 !3", DemoPassword)
+	log.Printf("demo: seeded — accounts admin/alice/bob (password %q), repository demo (README is the guide; rules on main and release), subtrees /src /docs, merge requests !1 !2 !3", DemoPassword)
 	return nil
 }
 
@@ -291,7 +305,8 @@ func (c *seeder) content(ctx context.Context) error {
 	}
 
 	// release under the merge-request-only rule; alice/wip shows the personal
-	// namespace (only alice and admins see it).
+	// namespace (only alice and admins see it). The rules themselves are put
+	// after this content lands.
 	mainTip, err := c.svc.Views.RootTip(ctx, repo, "main")
 	if err != nil {
 		return err

@@ -329,9 +329,9 @@ func runAllInOne(ctx context.Context, cfg *config.Config) {
 				bootstrapAdminAccount(ctx, ms)
 			}
 		}
-		// The repository state opens the protected-branch rule's first-push
-		// exception (docs/gateway/authorization.md §2b): an empty repository
-		// takes its first commit from any writer, main included.
+		// The repository state answers the owner question a branch rule asks
+		// (docs/design/branch-protection.md §1): the owner recorded on the
+		// repository. Unwired, no identity is an owner by the record.
 		if rs, ok := ms.(meta.RepoStateReader); ok {
 			policy.RepoState = rs
 		}
@@ -375,8 +375,8 @@ func runAllInOne(ctx context.Context, cfg *config.Config) {
 		}
 		gw.Auth = svc
 		api.Auth = svc
-		log.Printf("auth: enabled (%d users, %d admins, protected %v)",
-			len(policy.Users), len(policy.Admins), policy.ProtectedBranches)
+		log.Printf("auth: enabled (%d users, %d admins)",
+			len(policy.Users), len(policy.Admins))
 	}
 	gw.Register(mux)
 	api.Register(mux)
@@ -468,11 +468,10 @@ func staticPolicy(cfg *config.Config) *auth.StaticPolicy {
 		return nil
 	}
 	return &auth.StaticPolicy{
-		Users:             cfg.Auth.Users,
-		Admins:            cfg.Auth.Admins,
-		ProtectedBranches: cfg.Auth.ProtectedBranches,
-		SubtreeAccess:     cfg.Auth.SubtreeAccess,
-		Keys:              cfg.Auth.Keys,
+		Users:         cfg.Auth.Users,
+		Admins:        cfg.Auth.Admins,
+		SubtreeAccess: cfg.Auth.SubtreeAccess,
+		Keys:          cfg.Auth.Keys,
 	}
 }
 

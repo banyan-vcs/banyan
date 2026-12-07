@@ -170,7 +170,8 @@ docker compose up -d          # 构建并启动；数据持久化在 banyan-data
                               #   git      http://alice:demo@localhost:8100/r/demo.git
                               #   git ssh  ssh://alice@localhost:8102/r/demo.git（demo/ssh/ 密钥）
 
-# 推任意 git 仓库上来（demo 策略里 main 仅 admin 可推）——
+# 推任意 git 仓库上来（demo 的 main 带缺省分支规则——管理员在规则之上；
+# docs/design/branch-protection.md）——
 # 想象一个 Android 布局的大仓：frameworks/base、system/core、external/skia
 git remote add banyan http://admin:demo@localhost:8100/r/demo.git
 git push banyan main

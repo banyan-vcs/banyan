@@ -83,9 +83,11 @@ type Config struct {
 		// against this static table; absent = authorization off.
 		Users  map[string]string `yaml:"users"`
 		Admins []string          `yaml:"admins"`
-		// ProtectedBranches are admin-push-only (e.g. main); a repository with
-		// no commit yet takes its default branch's first push from any writer
-		// (docs/gateway/authorization.md §2b).
+		// ProtectedBranches is retired (docs/design/branch-protection.md §7):
+		// a branch is protected by its repository's rule, never by a
+		// deployment list. The key stays known so the strict decoder can
+		// name it — a deployment that still lists branches is refused at
+		// startup and pointed at `banyan branch rule set`.
 		ProtectedBranches []string `yaml:"protected_branches"`
 		// SubtreeAccess restricts fetch of subtree virtual repos to listed
 		// users (directory granularity).
@@ -451,6 +453,9 @@ func (c *Config) normalize() error {
 	}
 	if c.DefaultR < 1 {
 		c.DefaultR = 1
+	}
+	if len(c.Auth.ProtectedBranches) > 0 {
+		return fmt.Errorf("config: auth.protected_branches is retired — protect a branch with `banyan branch rule set <branch>`, then remove the key (docs/design/branch-protection.md §7)")
 	}
 	if c.Auth.Upstream != "" {
 		if c.Auth.Remote {

@@ -21,9 +21,8 @@ func newTokenPolicy(t *testing.T) (*TokenPolicy, *meta.MemoryMetaStore) {
 	t.Helper()
 	meta := meta.NewMemoryMetaStore()
 	inner := &StaticPolicy{
-		Users:             map[string]string{"alice": "a", "admin": "x"},
-		Admins:            []string{"admin"},
-		ProtectedBranches: []string{"main"},
+		Users:  map[string]string{"alice": "a", "admin": "x"},
+		Admins: []string{"admin"},
 	}
 	p := &TokenPolicy{Inner: inner, Tokens: meta}
 	return p, meta
@@ -117,10 +116,11 @@ func TestTokenPolicyScopeCeiling(t *testing.T) {
 	if p.CanPush(aliceRead, "r1", "", "dev") {
 		t.Fatal("read token must not push")
 	}
-	// The inner branch rules still apply on top of the scope: main is
-	// protected, alice is not an admin.
-	if p.CanPush(aliceWrite, "r1", "", "main") {
-		t.Fatal("protected branch must stay admin-only")
+	// No branch name is protected in the inner policy (T169,
+	// docs/design/branch-protection.md §7): a write token pushes main as
+	// any other branch — a repository's rule is asked after this says yes.
+	if !p.CanPush(aliceWrite, "r1", "", "main") {
+		t.Fatal("a write token must push main: no rule is set, and the name protects nothing")
 	}
 	// Admin checker: token scope reaches it; read/write do not.
 	if !p.CanAdmin(adminTokID, "") {

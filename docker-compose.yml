@@ -9,8 +9,9 @@
 #              §4.5) or BANYAN_TOKEN; the auth-off "from source" -dev flow
 #              needs neither
 #
-# Authorization is ON in this demo (demo/auth-demo.yaml): main is
-# admin-push-only, /secret is admin-read-only, and refs/heads/<user>/*
+# Authorization is ON in this demo (demo/auth-demo.yaml): demo's main and
+# release carry branch rules (the owners push main, release takes merge
+# requests only), /secret is admin-read-only, and refs/heads/<user>/*
 # personal branches are visible to their owner alone (docs/gateway/authorization.md).
 services:
   banyan:

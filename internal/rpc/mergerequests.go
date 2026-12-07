@@ -6,7 +6,8 @@
 // mutation needs push rank. A target under a branch rule takes the merge
 // request as its declared way in: any developer merges, and the rule's
 // approvals are the gate (the service counts them, docs/design/branch-protection.md
-// §4). A target without a rule takes the policy's own protection. The
+// §4). A target without a rule takes the policy's own answer for that
+// branch name. The
 // direct writes — commit, ref CAS, sync — ask the rule the same question
 // the git wire does (ruleRefusal).
 package rpc
@@ -337,8 +338,9 @@ func (s *Server) handleMergeRequests(w http.ResponseWriter, r *http.Request, par
 		// The merge gate: a branch rule makes the merge request the target's
 		// declared way in — any developer merges, and the rule's approvals
 		// are the gate the service counts. A target without a rule takes the
-		// policy's own protection, the target-aware CanPush (the deployment's
-		// protected-branch list until that retires).
+		// policy's own answer for that branch name (the target-aware
+		// CanPush: a plain name is any developer's, a personal branch its
+		// owner's).
 		target, err := s.Svc.MergeRequestTarget(r.Context(), repo, iid)
 		if err != nil {
 			writeServiceErr(w, err)

@@ -64,7 +64,7 @@ nil Service = 授权关闭（**仅 dev 模式下能启动到这一步**，§0；
 |---|---|---|
 | 仓库 | 认证用户 | 认证用户 |
 | 目录（子树虚拟仓库） | `subtree_access` 名单 | 同仓库规则（vr.Sub 参与） |
-| 分支 | 可见才可取（want 覆盖） | 个人命名空间仅本人；`protected_branches`（main）仅 admin，空仓默认分支的首笔除外（§2b） |
+| 分支 | 可见才可取（want 覆盖） | 个人命名空间仅本人；分支名在策略层不受保护，保护是仓库的规则（§8f） |
 
 ### 2a. 服务端管理的账号与密码自助（2026-11-21，docs/design/data-model.md §18）
 
@@ -82,8 +82,9 @@ password {current, next}` 走 CredentialInvalidator 链**立即**清缓存，
 一次**，落库的只有哈希；`demo: true` 则走一键种子（internal/demoseed）：
 admin/alice/bob 三账号（密码 `demo`——演示的凭据不该是秘密，终端与引导
 文档都写明）、platform 组与继承成员、demo 演示仓（README 即引导）、两
-条目录时间线子树、三个合并请求（可合/冲突/已合并）、release 的
-merge-request-only 规则、alice 个人分支。种子全部走服务层 API（CreateCommit/ref
+条目录时间线子树、三个合并请求（可合/冲突/已合并）、main 的缺省规则与
+release 的 merge-request-only 规则、alice 个人分支；仓库的 owner 记在 admin 名下
+（2026-12-08 起）。种子全部走服务层 API（CreateCommit/ref
 CAS/OpenMR/EnsureTimeline——锚定首推同款），幂等重跑为无操作。
 
 **管理员重置与必须改密栅栏**（2026-11-21）：`POST /api/v1/auth/
@@ -105,12 +106,20 @@ reset-password {user}`（admin）把一个表账号的密码换成**新随机值
 
 ### 2b. 空仓的首笔提交（2026-12-05）
 
-`protected_branches` 是部署级的清单：列在里面的分支名在每个仓库里都只有
-管理员能推，与仓库成员无关。开发者自己建了仓，首笔提交却得等管理员来
-做——而仓库还没有任何提交时，这条规则没有东西可保护。static 策略自此在
-判定受保护分支时多看一眼元数据面（`meta.RepoStateReader`，banyand 接
+这一节记的例外已随部署级清单一起退役（2026-12-08，docs/design/branch-protection.md
+§7，T169）。`auth.protected_branches` 从策略里删掉，分支名在策略层不再受保护：空仓
+的首笔与之后的每一笔一样，谁被策略放行谁就能推，main 与别的名字同待。要保护一个
+分支就给它建规则（`banyan branch rule set`，§8f）。配置解析是严格的，这个键在配置
+里留了一个只用于报错的位置：启动时发现它非空就拒绝，错误里指向那条命令。升级不让
+保护出现空窗——先在旧版本上给要保护的分支建规则，再去掉配置键。演示配置去掉了
+清单，演示种子在 demo 仓的 main 上建缺省规则。
+
+下面是退役前的样子，留作记录。`protected_branches` 是部署级的清单：列在里面的
+分支名在每个仓库里都只有管理员能推，与仓库成员无关。开发者自己建了仓，首笔提交
+却得等管理员来做——而仓库还没有任何提交时，这条规则没有东西可保护。static 策略自
+2026-12-05 起在判定受保护分支时多看一眼元数据面（`meta.RepoStateReader`，banyand 接
 线）：仓库一条时间线都还没有、推的又是它的默认分支（`repos.default_branch`，
-缺省 `main`），任何已经走到这一步的写者都可以推。首笔落下之后分支照旧
+缺省 `main`），任何已经走到这一步的写者都可以推；首笔落下之后分支照旧
 仅管理员。
 
 - 只放开默认分支那一个名字：清单里的别的名字（如 `release`）在空仓里
@@ -123,9 +132,11 @@ reset-password {user}`（admin）把一个表账号的密码换成**新随机值
   `CanPush`，规则一处生效。令牌域与成员门的叠加不变：read 域令牌、
   受管仓的非成员照旧推不进。
 
-受保护分支"谁能推"在各拓扑下并不一致——console 快照拓扑是 owner+，
+受保护分支"谁能推"在各拓扑下当时并不一致——console 快照拓扑是 owner+，
 static 拓扑是仅 admin（加上这一条例外）。2026-12-05 核对后没有把 static
-改成 owner 模型，见 §5。
+改成 owner 模型，见 §5。分支保护重设计之后 static 拓扑由规则回答（§8f）；
+console 快照的项目保护清单还在，随 docs/design/branch-protection.md 第 10 片
+退役。
 
 ## 3. 个人分支命名空间：monorepo 分支过多解法
 
@@ -146,6 +157,12 @@ static 拓扑是仅 admin（加上这一条例外）。2026-12-05 核对后没�
 401）。规则永不复制到网关。一体化 demo 直接进程内 StaticPolicy
 （`auth:` 配置节）。
 
+分支规则不在这份快照里，也不复制：网关角色的元数据面是
+`RemoteMeta`，四个执法点每次写入经 refs 的内部 RPC 现读规则，规则只
+存在 refs 服务自己的存储里（docs/design/branch-protection.md §1，
+2026-12-08 补齐——此前网关角色上规则接口答 501，读不到规则）。
+console 前置的无状态网关（`auth.upstream` + `RemoteMeta`）走同一条路。
+
 ## 5. 边界与后续（诚实清单）
 
 - ~~RPC 层只做认证~~ **已细粒度化**（2026-11-06，§8b）：管理端点走
@@ -154,17 +171,16 @@ static 拓扑是仅 admin（加上这一条例外）。2026-12-05 核对后没�
   CanPush；只读端点维持认证门；
 - 密码表现明存储于配置（demo 定位）；~~token 认证为 M5 下一项~~
   **已落地**（§8：元数据面 PAT，read/write/admin scope）；
-- 受保护分支在 static 拓扑下不认 owner：`protected_branches` 是部署级的
-  清单、仅 admin，仓库的 owner 级成员也不例外（console 快照拓扑是
-  owner+）。2026-12-05 核对时取舍过——让 owner 可推、并把建仓者记为
-  owner 会使新建的仓自动成为受管仓——最后只放开了空仓的首笔提交
-  （§2b），owner 模型未采纳（分支保护重设计之后，仓库记录上另有一个 owner
-  字段供规则判定用，见 §8f；它不改变这张清单的行为，清单随
-  docs/design/branch-protection.md 第 9 片退役）；
+- ~~受保护分支在 static 拓扑下不认 owner~~ 部署级清单已退役（2026-12-08，
+  §2b）：static 拓扑下谁能推一个分支由仓库的规则回答，库 owner 的来法见 §8f。
+  2026-12-05 核对时取舍过——让 owner 可推、并把建仓者记为 owner 会使新建的仓
+  自动成为受管仓——当时只放开了空仓的首笔提交，owner 模型未采纳；分支保护
+  重设计之后仓库记录上有了 owner 字段，归规则判定用。console 快照拓扑的
+  项目保护清单还在（第 10 片退役）；
 - 仓级分支规则自 2026-12-07 起走统一判定（§8f，docs/design/branch-protection.md
   §4，T163/T164）：`protected` 是缺省规则——库 owner 直推、其他人经 merge
   request、没人能删，审批数对所有规则生效；规则是库 owner 或服务管理员的
-  读写。部署级清单仍在策略层，它列出的分支上规则放宽不了策略；
+  读写；
 - Web 会话为进程内存（重启即登出）；生产需持久会话存储。
 
 ## 6. Web 演示（web/，TypeScript 零运行时依赖）
@@ -391,8 +407,7 @@ console 同步）。数据源是 meta 面的 `MemberStore`（组员表 + 仓库�
 成员门、个人命名空间、子树规则都在那一处），放行的写者是 developer；
 `OwnerChecker`（§8e）说是库 owner 就是 owner；`AdminChecker` 说是服务管理员就不受
 规则约束。dev 面没有策略也没有身份，人人都是 developer，规则照常生效——与此前
-merge-request-only 的做法一致。规则只能更严，不能放宽策略层：清单（§2b）里列着
-的分支，owner 在 static 拓扑下照样推不了，直到清单退役。
+merge-request-only 的做法一致。规则只能更严，不能放宽策略层。
 
 规则按锚点链叠加（那份设计的 §3，T166）：写 (锚点 A, 分支 X) 这条时间线时，生效的
 是 X 在 A 以及 A 的各级祖先锚点上的规则，逐字段取严——`direct_push` 与 `delete`

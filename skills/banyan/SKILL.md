@@ -143,11 +143,11 @@ them are in `references/json-and-errors.md`.
 3. Branch and tag names are one segment: `fix-typo`, not `fix/typo`. (A
    branch rule's name may carry slashes.)
 4. Every write names its branch with `-b`. A `file` write without `-b`
-   lands on the default branch, which is often protected and answers
-   `FORBIDDEN`. `-b` creates the branch at the default head when it does
-   not exist yet. A repository without commits is the exception: its first
-   commit lands on the default branch, any writer may make it, and the
-   branch is protected again from then on.
+   lands on the default branch, which is often under a rule and answers
+   `BRANCH_PROTECTED`. `-b` creates the branch at the default head when it
+   does not exist yet. A repository without commits has no rule: its first
+   commit lands on the default branch from any writer — and so does the
+   second, until someone sets a rule.
 5. A commit is authored as the account behind the token
    (`alice <alice@banyan.local>`), not as the user logged in on the
    machine. `--name` and `--email` on the write say otherwise.
@@ -164,9 +164,9 @@ them are in `references/json-and-errors.md`.
 8. Never self-approve. The author of a merge request cannot approve it or
    request changes on it; a second account has to.
 9. Protection is the server's. `branch rule ls` before writing to a branch
-   you did not create, and expect the default branch to be protected even
-   without a rule of its own: the server may protect every `main` (a
-   repository's first commit excepted, rule 4). A rule is four settings:
+   you did not create: a rule on it is what refuses the write. (Behind a
+   console, a project's settings may still protect every `main`.) A rule
+   is four settings:
    who pushes directly (`none`, `owner` or `developer`), who deletes,
    whether a rewind may land (`force push`), and the approvals a merge
    needs. The default rule is owner / none / off / 1 — the repository

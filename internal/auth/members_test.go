@@ -3,8 +3,8 @@ package auth
 // MemberPolicy (docs/design/data-model.md §16): the ledger gates governed
 // repositories at two heights (viewer for fetch, developer for push), admins
 // outrank the ledger, ungoverned repositories pass through unchanged, and a
-// broken ledger fails closed. The inner policy's own rules (protected
-// branches here) keep applying underneath an admitted member.
+// broken ledger fails closed. The inner policy's own rules (the personal
+// namespaces here) keep applying underneath an admitted member.
 import (
 	"context"
 	"testing"
@@ -36,9 +36,8 @@ func TestMemberPolicy(t *testing.T) {
 	}
 
 	inner := &StaticPolicy{
-		Users:             map[string]string{"alice": "a", "bob": "b", "carol": "c", "dave": "d", "root": "r"},
-		Admins:            []string{"root"},
-		ProtectedBranches: []string{"main"},
+		Users:  map[string]string{"alice": "a", "bob": "b", "carol": "c", "dave": "d", "root": "r"},
+		Admins: []string{"root"},
 	}
 	p := &MemberPolicy{Inner: inner, Members: ms}
 
@@ -46,14 +45,14 @@ func TestMemberPolicy(t *testing.T) {
 
 	// --- governed: the two heights ---
 	cases := []struct {
-		user              string
-		fetch, push, main bool // main = push to the protected branch
+		user        string
+		fetch, push bool
 	}{
-		{"alice", true, true, false},  // inherited owner — the inner protected-branch rule still applies
-		{"bob", true, false, false},   // inherited viewer: fetch yes, push no
-		{"carol", true, true, false},  // direct developer: push yes, protected still admin-only (inner rule)
-		{"dave", false, false, false}, // authenticated stranger: locked out
-		{"root", true, true, true},    // admin outranks both the ledger and the protected rule
+		{"alice", true, true},  // inherited owner
+		{"bob", true, false},   // inherited viewer: fetch yes, push no
+		{"carol", true, true},  // direct developer
+		{"dave", false, false}, // authenticated stranger: locked out
+		{"root", true, true},   // admin outranks the ledger
 	}
 	for _, tc := range cases {
 		if got := p.CanFetch(id(tc.user), "demo", ""); got != tc.fetch {
@@ -62,17 +61,17 @@ func TestMemberPolicy(t *testing.T) {
 		if got := p.CanPush(id(tc.user), "demo", "", "feature"); got != tc.push {
 			t.Errorf("%s push demo: got %v want %v", tc.user, got, tc.push)
 		}
-		if got := p.CanPush(id(tc.user), "demo", "", "main"); got != tc.main {
-			t.Errorf("%s push demo main (protected): got %v want %v", tc.user, got, tc.main)
+		// main is a branch like any other for the ledger: the inner policy
+		// names no protected branches (T169, docs/design/branch-protection.md
+		// §7) — a repository's rule is asked after this says yes.
+		if got := p.CanPush(id(tc.user), "demo", "", "main"); got != tc.push {
+			t.Errorf("%s push demo main: got %v want %v", tc.user, got, tc.push)
 		}
 	}
 
 	// --- ungoverned: pass-through to the inner policy ---
-	if !p.CanFetch(id("dave"), "spark", "") || !p.CanPush(id("dave"), "spark", "", "feature") {
+	if !p.CanFetch(id("dave"), "spark", "") || !p.CanPush(id("dave"), "spark", "", "feature") || !p.CanPush(id("dave"), "spark", "", "main") {
 		t.Error("ungoverned repo must behave exactly as the inner policy: dave is a plain authenticated user")
-	}
-	if p.CanPush(id("dave"), "spark", "", "main") {
-		t.Error("inner protected branch must keep applying on ungoverned repos")
 	}
 
 	// --- subtree granularity rides the repo gate, then the inner layer ---

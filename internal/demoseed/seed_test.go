@@ -5,8 +5,9 @@ package demoseed
 // the demo repository labeled into the platform group with inherited
 // member grants, two directory timelines visible as subtrees, three merge
 // requests in the three states (one open+clean, one open+conflicting, one
-// merged), the merge-request-only release rule, the personal branch — and a re-run is
-// a no-op.
+// merged), the default rule on main beside the merge-request-only release
+// rule, the personal branch, the administrator as the repository's owner —
+// and a re-run is a no-op.
 import (
 	"context"
 	"net/http"
@@ -54,11 +55,12 @@ func TestSeed(t *testing.T) {
 	assert.True(t, p.Identify(basicReq(t, "alice", "wrong")).Anonymous())
 	assert.True(t, p.CanAdmin(p.Identify(basicReq(t, "admin", DemoPassword)), ""))
 
-	// --- the repository: labeled, described, member-governed ---
+	// --- the repository: labeled, described, member-governed, owned ---
 	info, err := ms.GetRepo(ctx, "demo")
 	require.NoError(t, err)
 	assert.Equal(t, "main", info.DefaultBranch)
 	assert.Contains(t, info.Description, "playground")
+	assert.Equal(t, "admin", info.Owner, "the administrator owns the seeded repository")
 	eff, err := ms.RepoEffectiveMembers(ctx, "demo")
 	require.NoError(t, err)
 	require.Len(t, eff, 2)
@@ -101,12 +103,27 @@ func TestSeed(t *testing.T) {
 	assert.Equal(t, 1, conflicting)
 	assert.Equal(t, 1, merged)
 
-	// --- the release rule and the branches ---
+	// --- the rules and the branches: main's is the default rule, release
+	// takes merge requests only (docs/design/branch-protection.md §7) ---
 	rules, err := ms.BranchRules(ctx, "demo")
 	require.NoError(t, err)
-	require.Len(t, rules, 1)
-	assert.Equal(t, "release", rules[0].Branch)
-	assert.Equal(t, meta.RuleMergeRequestOnly, rules[0].Level)
+	require.Len(t, rules, 2)
+	byBranch := map[string]meta.BranchRule{}
+	for _, r := range rules {
+		byBranch[r.Branch] = r
+	}
+	main := byBranch["main"]
+	assert.Equal(t, "owner", main.DirectPush)
+	assert.Equal(t, "none", main.Delete)
+	assert.False(t, main.ForcePush)
+	assert.Equal(t, 1, main.Approvals)
+	assert.Equal(t, meta.RuleProtected, main.Level)
+	release := byBranch["release"]
+	assert.Equal(t, "none", release.DirectPush)
+	assert.Equal(t, "none", release.Delete)
+	assert.False(t, release.ForcePush)
+	assert.Equal(t, 1, release.Approvals)
+	assert.Equal(t, meta.RuleMergeRequestOnly, release.Level)
 	refs, err := svc.ListRefs(ctx, "demo", "")
 	require.NoError(t, err)
 	branchNames := map[string]bool{}

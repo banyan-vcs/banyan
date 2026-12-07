@@ -7,8 +7,9 @@ package meta
 // into it needs. Like the merge request ledger it is cluster state — the
 // push gates read it in the same process as the writers, no snapshot sync —
 // and BranchRuleStore is deliberately NOT part of the MetaStore composite:
-// consumers type-assert (meta.(BranchRuleStore)) so remote-meta gateways
-// compile unchanged.
+// consumers type-assert (meta.(BranchRuleStore)) so a store without rules
+// still satisfies that. A gateway role answers it over the refs RPC
+// (refsclient.go), so its gates read the same rules.
 
 import (
 	"context"

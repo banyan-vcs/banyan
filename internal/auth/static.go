@@ -12,20 +12,20 @@ import (
 )
 
 // StaticPolicy is the demo authorization implementation (docs/gateway/authorization.md §2):
-// a static user table with HTTP Basic, admin/protected-branch rules, a
-// personal-branch namespace, and optional per-directory fetch restrictions.
+// a static user table with HTTP Basic, admin rules, a personal-branch
+// namespace, and optional per-directory fetch restrictions. It names no
+// protected branches: a branch is protected by its repository's rule, and
+// only by that (docs/design/branch-protection.md §2).
 // It is deliberately in-process and readable — production replaces it at
 // the Service seam, never by weakening the wire enforcement points.
 type StaticPolicy struct {
-	Users             map[string]string // user → password (demo-grade; plaintext by design)
-	Admins            []string          // see and do everything (protected branches, all personal refs)
-	ProtectedBranches []string          // push restricted to admins (e.g. main)
+	Users  map[string]string // user → password (demo-grade; plaintext by design)
+	Admins []string          // see and do everything (all personal refs, every rule)
 	// RepoState, when set, is the metadata plane's repository state
-	// (meta.RepoStateReader). It opens the one exception to that rule: a
-	// repository with no timeline yet takes the first push to its default
-	// branch from anyone admitted this far (docs/gateway/authorization.md §2b).
-	// Unwired, the rule is admin-only — and the store never rides the
-	// cluster's policy snapshot.
+	// (meta.RepoStateReader). The policy reads one thing from it: the
+	// owner recorded on the repository, for the owner question a branch
+	// rule asks (owner.go). Unwired, no identity is an owner by the record
+	// — and the store never rides the cluster's policy snapshot.
 	RepoState meta.RepoStateReader `json:"-"`
 	// SubtreeAccess restricts fetch of a subtree virtual repo to the listed
 	// users (directory granularity). Paths absent from the map are open to
@@ -70,15 +70,6 @@ func (p *StaticPolicy) owner(branch string) string {
 		return ""
 	}
 	return user
-}
-
-func (p *StaticPolicy) isProtected(branch string) bool {
-	for _, b := range p.ProtectedBranches {
-		if b == branch {
-			return true
-		}
-	}
-	return false
 }
 
 // Identify verifies HTTP Basic credentials: the account table first (when
@@ -173,42 +164,18 @@ func (p *StaticPolicy) CanFetch(id Identity, _, sub string) bool {
 }
 
 // CanPush: anonymous denied; personal branches only by their owner (and
-// admins); protected branches by admins — with one exception, a repository
-// that has no commit yet takes the first push to its default branch from
-// anyone admitted this far (unborn); everything else by any authenticated
-// user.
-func (p *StaticPolicy) CanPush(id Identity, repo, _, branch string) bool {
+// admins); everything else by any authenticated user. The branch's rule,
+// where one is set, is asked after this at the enforcement point
+// (docs/design/branch-protection.md §4) — a new repository has none, so
+// its first push lands from whoever is admitted here.
+func (p *StaticPolicy) CanPush(id Identity, _, _, branch string) bool {
 	if id.Anonymous() {
 		return false
 	}
 	if owner := p.owner(branch); owner != "" {
 		return owner == id.User || p.isAdmin(id.User)
 	}
-	if p.isProtected(branch) {
-		return p.isAdmin(id.User) || p.unborn(repo, branch)
-	}
 	return true
-}
-
-// unborn reports the protected-branch rule's one exception
-// (docs/gateway/authorization.md §2b): repo has no timeline yet and branch
-// is the default branch it will be born on. There is nothing to protect in
-// a repository without a commit, and a deployment that lists main would
-// otherwise need an administrator for every new repository's first push. A
-// listed name that is not the default branch stays admin-only, and so does
-// everything once any timeline exists. An unwired store, an unknown
-// repository and a read that fails all answer false — the rule is
-// admin-only before it is ever open.
-func (p *StaticPolicy) unborn(repo, branch string) bool {
-	if p.RepoState == nil {
-		return false
-	}
-	info, err := p.RepoState.GetRepo(context.Background(), repo)
-	if err != nil || branch != info.DefaultBranchName() {
-		return false
-	}
-	timelines, err := p.RepoState.ListAllTimelines(context.Background(), repo)
-	return err == nil && len(timelines) == 0
 }
 
 // CanAdmin (auth.AdminChecker): the static admins manage everything —
