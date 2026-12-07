@@ -251,8 +251,8 @@ func TestMergeRequestLifecycleE2E(t *testing.T) {
 // TestMergeRequestBranchRuleExactMatchE2E: rules address branches by exact name —
 // the slashy name rides the path's tail segments (release/v2), only that
 // branch is fenced (release and release/v2/feature push freely), and the
-// fence is a ROOT-timeline affair: the subtree face of the same repo
-// (/tree/lib) never consults it.
+// fence reaches down the anchor chain: the subtree face of the same repo
+// (/tree/lib) asks the root's rule of the same branch name too (T166).
 func TestMergeRequestBranchRuleExactMatchE2E(t *testing.T) {
 	support.NeedGit(t)
 	s, _, _ := support.NewServerPlane(t)
@@ -296,21 +296,21 @@ func TestMergeRequestBranchRuleExactMatchE2E(t *testing.T) {
 	support.Git(t, src, "commit", "-qam", "bump")
 	support.Git(t, src, "push", "-q", s.URL+"/r/sle.git", "hotfix")
 
-	// The fence is root-timeline only: merge-request-only on main fences the root face
-	// but the subtree face of the same repo pushes freely (the subtree owns
-	// its own timelines; the woven root view derives, no root CAS happens).
+	// The fence reaches down the chain (T166): merge-request-only on main
+	// fences the root face and the subtree face of the same repo alike — the
+	// root's view is woven from the directory timelines, so a protection
+	// that stopped at the root would protect nothing. The dev plane has no
+	// identity: the writer is a developer.
 	code, res := apiCall(t, s, "PUT", "/api/v1/repos/sle/branch-rules/main",
 		map[string]any{"level": "merge-request-only"})
 	require.Equal(t, 200, code, "%v", res)
 	sub := support.CloneRepo(t, s, s.TreeURL("sle", "lib"))
 	support.Write(t, filepath.Join(sub, "a.txt"), "a-sub\n")
 	support.Git(t, sub, "commit", "-qam", "subtree edit")
-	support.Git(t, sub, "push", "-q", "origin", "main")
-	// The adoption moved the advertised root tip — rebase first so the
-	// direct attempt is fast-forward-clean and actually reaches the gate
-	// (otherwise git's own client-side check rejects before any command).
+	out, err = support.GitTry(sub, "push", "-q", "origin", "main")
+	require.Error(t, err, "the subtree face is fenced by the root's rule: %s", out)
+	require.Contains(t, out, "protected branch: open a merge request")
 	support.Git(t, src, "checkout", "-q", "main")
-	support.Git(t, src, "pull", "--rebase", "-q", s.URL+"/r/sle.git", "main")
 	support.Write(t, filepath.Join(src, "readme.md"), "direct\n")
 	support.Git(t, src, "commit", "-qam", "root direct attempt")
 	out, err = support.GitTry(src, "push", s.URL+"/r/sle.git", "main")

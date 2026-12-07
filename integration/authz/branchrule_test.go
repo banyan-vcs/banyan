@@ -3,15 +3,20 @@
 // API. The stack carries no deployment-level branch list, so the branch
 // rules are the only protection and each rank shows on its own: the
 // repository owner, a developer, and a service administrator.
+//
+// T166 (§3) adds the chain: a directory's timeline is judged by its own rule
+// composed with every ancestor anchor's, each field at its strictest.
 package authz
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/banyan-vcs/banyan/integration/support"
@@ -26,6 +31,14 @@ import (
 // newRuleServer is newAuthServer without the protected-branch list.
 func newRuleServer(t *testing.T) (*support.Server, *meta.MemoryMetaStore) {
 	t.Helper()
+	return newRuleServerMode(t, false)
+}
+
+// newRuleServerMode is newRuleServer with the directory workflow's mode
+// chosen: converging pushes queue on the per-timeline train instead of
+// running the adopt path inline.
+func newRuleServerMode(t *testing.T, converge bool) (*support.Server, *meta.MemoryMetaStore) {
+	t.Helper()
 	ms := meta.NewMemoryMetaStore()
 	policy := &auth.StaticPolicy{
 		Users:     map[string]string{"alice": "a", "bob": "b", "admin": "x"},
@@ -37,6 +50,7 @@ func newRuleServer(t *testing.T) (*support.Server, *meta.MemoryMetaStore) {
 	mux := http.NewServeMux()
 	gw := gitwire.NewServer(ms, objects, model.SHA1)
 	gw.AdvertiseProjections = true // the projection refs are one of the doors under test
+	gw.Convergence = converge
 	gw.Auth = policy
 	gw.Register(mux)
 	api := rpc.NewServer(ms, objects, model.SHA1)
@@ -214,15 +228,17 @@ func TestBranchRuleRootTimelines(t *testing.T) {
 	require.Contains(t, out, "the default branch is not deleted over git")
 }
 
-// TestBranchRuleDirectoryTimelines: a directory's timeline is its own. The
-// root's rule does not reach it — the composition along the anchor chain
-// is a later slice — and a rule on the directory judges every write to it:
-// the subtree clone's push, the projection ref, the commit API and the sync
-// API.
+// TestBranchRuleDirectoryTimelines — T166 (docs/design/branch-protection.md
+// §3, §5): a directory's timeline is judged by its chain — the rule on its
+// own anchor composed with every ancestor's, each field at its strictest —
+// and every write to it asks the chain: the subtree clone's push, the
+// projection ref, the commit API and the sync API. The two-level API writes
+// root rules only; the store takes the anchor.
 func TestBranchRuleDirectoryTimelines(t *testing.T) {
 	support.NeedGit(t)
 	s, ms := newRuleServer(t)
 	const repo = "dirs"
+	const lib = model.AnchorPath("/lib")
 	url := func(user, pass string) string { return credURL(s, user, pass, "/r/dirs.git") }
 	tree := func(user, pass string) string { return treeCred(s, user, pass, repo, "lib") }
 	api := func(user, pass, method, path string, body any) (int, map[string]any) {
@@ -238,64 +254,140 @@ func TestBranchRuleDirectoryTimelines(t *testing.T) {
 	support.Git(t, src, "commit", "-qm", "seed")
 	support.Git(t, src, "push", "-q", url("alice", "a"), "main")
 
-	// The root's main closes to direct pushes...
+	// A door is one way to write a timeline as a user: "" when the write
+	// went through, the refusal as the client read it when it did not.
+	type door func(user, pass string) string
+	answer := func(out string, err error) string {
+		if err != nil {
+			return out
+		}
+		return ""
+	}
+	// Each door's write is a change of its own: a write that lands leaves
+	// the next one, by the same user through the same door, something to
+	// commit.
+	turn := 0
+	pushTree := func(user, pass string) string {
+		t.Helper()
+		turn++
+		dir := support.CloneRepo(t, s, tree(user, pass))
+		support.Write(t, filepath.Join(dir, "a.txt"), fmt.Sprintf("by %s, %d\n", user, turn))
+		support.Git(t, dir, "add", "-A")
+		support.Git(t, dir, "commit", "-qam", fmt.Sprintf("by %s, %d", user, turn))
+		return answer(support.GitTry(dir, "push", "-q", "origin", "main"))
+	}
+	pushProjection := func(user, pass string) string {
+		t.Helper()
+		turn++
+		dir := support.CloneRepo(t, s, url(user, pass))
+		support.Git(t, dir, "fetch", "-q", "origin", "refs/banyan/tree/lib:refs/heads/lib")
+		support.Git(t, dir, "checkout", "-q", "lib")
+		support.Write(t, filepath.Join(dir, "a.txt"), fmt.Sprintf("by %s, %d, by the projection\n", user, turn))
+		support.Git(t, dir, "commit", "-qam", fmt.Sprintf("by %s, %d", user, turn))
+		return answer(support.GitTry(dir, "push", "-q", "origin", "HEAD:refs/banyan/tree/lib"))
+	}
+	// apiAnswer reads an API door's answer: "" when the write went through,
+	// the server's message when it did not.
+	apiAnswer := func(code int, res map[string]any) string {
+		if code == http.StatusOK {
+			return ""
+		}
+		return errmsg(res)
+	}
+	commitAPI := func(user, pass string) string {
+		t.Helper()
+		turn++
+		head := strings.Fields(support.Git(t, "", "ls-remote", tree(user, pass), "refs/heads/main"))[0]
+		code, res := api(user, pass, http.MethodPost, "/api/v1/commit",
+			map[string]any{"repo": repo, "sub": "/lib", "branch": "main", "base": head,
+				"message": fmt.Sprintf("by %s, %d, by the API", user, turn), "changes": []map[string]any{}})
+		return apiAnswer(code, res)
+	}
+	syncAPI := func(user, pass string) string {
+		t.Helper()
+		// The rule answers before the sync reads a commit, so a refusal is
+		// the rule's sentence; what an admitted sync then makes of the
+		// content — up to date, rebased, a conflict of its own — is not this
+		// test's question, and reads as "".
+		code, res := api(user, pass, http.MethodPost, "/api/v1/sync",
+			map[string]any{"repo": repo, "sub": "/lib", "branch": "main"})
+		if code == http.StatusForbidden {
+			return errmsg(res)
+		}
+		return ""
+	}
+	pushRoot := func(user, pass string) string {
+		t.Helper()
+		turn++
+		dir := support.CloneRepo(t, s, url(user, pass))
+		support.Write(t, filepath.Join(dir, "README.md"), fmt.Sprintf("by %s, %d\n", user, turn))
+		support.Git(t, dir, "add", "-A")
+		support.Git(t, dir, "commit", "-qam", fmt.Sprintf("by %s, %d", user, turn))
+		return answer(support.GitTry(dir, "push", "-q", "origin", "main"))
+	}
+	doors := []door{pushTree, pushProjection, commitAPI, syncAPI}
+	// everyDoor sends a user through every door onto the directory's
+	// timeline: the write lands (want is "") or is refused with that
+	// sentence in what the client read.
+	everyDoor := func(user, pass, want, why string) {
+		t.Helper()
+		for _, d := range doors {
+			got := d(user, pass)
+			if want == "" {
+				assert.Equal(t, "", got, "%s, %s", why, user)
+				continue
+			}
+			assert.Contains(t, got, want, "%s, %s", why, user)
+		}
+	}
+	const askMR = "protected branch: open a merge request"
+
+	// A rule on the directory's own anchor alone: every door onto the
+	// directory's main closes to a developer and opens to the owner and to
+	// an administrator; the root's main — the same name, another timeline —
+	// stays open.
+	require.NoError(t, ms.PutBranchRule(t.Context(), meta.BranchRule{
+		Repo: repo, Anchor: lib, Branch: "main", Level: meta.RuleProtected, Approvals: 1}))
+	everyDoor("bob", "b", askMR, "the directory's rule")
+	everyDoor("alice", "a", "", "the owner")
+	everyDoor("admin", "x", "", "the administrator")
+	assert.Equal(t, "", pushRoot("bob", "b"), "the root's main carries no rule")
+
+	// A rule on the root reaches down. The directory's rule gone and the
+	// root's main closed, every door onto the directory's main is closed too
+	// — for the owner as much as for a developer, since nobody may push the
+	// root's main directly.
+	require.NoError(t, ms.DeleteBranchRule(t.Context(), repo, lib, "main"))
 	code, res := api("admin", "x", http.MethodPut, "/api/v1/repos/dirs/branch-rules/main",
 		map[string]any{"level": "merge-request-only", "approvals": 1})
 	require.Equal(t, 200, code, "%v", res)
-	support.Write(t, filepath.Join(src, "README.md"), "bob on the root\n")
-	support.Git(t, src, "commit", "-qam", "bob on the root")
-	out, err := support.GitTry(src, "push", "-q", url("bob", "b"), "main")
-	require.Error(t, err, "the root's rule fences the root: %s", out)
-	require.Contains(t, out, "protected branch: open a merge request")
+	everyDoor("bob", "b", askMR, "the root's rule, reaching down")
+	everyDoor("alice", "a", askMR, "the root's rule, reaching down")
+	assert.Contains(t, pushRoot("bob", "b"), askMR, "the root's rule fences the root")
+	everyDoor("admin", "x", "", "the administrator")
 
-	// ...and leaves the directory's main alone.
-	pushTree := func(user, pass, text string) (string, error) {
-		t.Helper()
-		dir := support.CloneRepo(t, s, tree(user, pass))
-		support.Write(t, filepath.Join(dir, "a.txt"), text+"\n")
-		support.Git(t, dir, "add", "-A")
-		support.Git(t, dir, "commit", "-qam", text)
-		return support.GitTry(dir, "push", "-q", "origin", "main")
-	}
-	out, err = pushTree("bob", "b", "bob in the directory")
-	require.NoError(t, err, "the root's rule does not reach the directory's timeline: %s", out)
+	// Both anchors rule the branch, each field at its strictest. The root
+	// leaves its main to the owner and the directory opens its own to
+	// developers: the chain stays the owner's — a directory's rule cannot
+	// loosen what the root set.
+	rootRule := meta.BranchRule{Repo: repo, Anchor: model.RootAnchor, Branch: "main",
+		DirectPush: meta.RuleOwner, Delete: meta.RuleNone, Approvals: 1}
+	dirRule := meta.BranchRule{Repo: repo, Anchor: lib, Branch: "main",
+		DirectPush: meta.RuleDeveloper, Delete: meta.RuleDeveloper, Approvals: 1}
+	require.NoError(t, ms.PutBranchRule(t.Context(), dirRule))
+	require.NoError(t, ms.PutBranchRule(t.Context(), rootRule))
+	everyDoor("bob", "b", askMR, "the root's circle is the narrower one")
+	assert.Contains(t, pushRoot("bob", "b"), askMR, "the root's own rule fences the root")
+	everyDoor("alice", "a", "", "the owner")
 
-	// A rule on the directory's own timeline. The two-level API writes root
-	// rules only; the store takes the anchor.
-	require.NoError(t, ms.PutBranchRule(t.Context(), meta.BranchRule{
-		Repo: repo, Anchor: model.AnchorPath("/lib"), Branch: "main", Level: meta.RuleProtected, Approvals: 1}))
-	out, err = pushTree("bob", "b", "bob again")
-	require.Error(t, err, "the directory's rule fences its timeline: %s", out)
-	require.Contains(t, out, "protected branch: open a merge request")
-	out, err = pushTree("alice", "a", "alice in the directory")
-	require.NoError(t, err, "the owner: %s", out)
-	out, err = pushTree("admin", "x", "admin in the directory")
-	require.NoError(t, err, "the administrator: %s", out)
-
-	// The projection ref is the same write by another door.
-	root := support.CloneRepo(t, s, url("bob", "b"))
-	support.Git(t, root, "fetch", "-q", "origin", "refs/banyan/tree/lib:refs/heads/lib")
-	support.Git(t, root, "checkout", "-q", "lib")
-	support.Write(t, filepath.Join(root, "a.txt"), "bob via the projection\n")
-	support.Git(t, root, "commit", "-qam", "bob via the projection")
-	out, err = support.GitTry(root, "push", "-q", "origin", "HEAD:refs/banyan/tree/lib")
-	require.Error(t, err, "the projection ref is fenced too: %s", out)
-	require.Contains(t, out, "protected branch: open a merge request")
-
-	// So are the commit API and the sync API, which land on the same timeline.
-	code, res = api("bob", "b", http.MethodPost, "/api/v1/commit",
-		map[string]any{"repo": repo, "sub": "/lib", "branch": "main", "message": "api", "changes": []map[string]any{}})
-	require.Equal(t, 403, code, "%v", res)
-	require.Contains(t, errmsg(res), "protected branch: open a merge request")
-	code, res = api("bob", "b", http.MethodPost, "/api/v1/sync",
-		map[string]any{"repo": repo, "sub": "/lib", "branch": "main"})
-	require.Equal(t, 403, code, "%v", res)
-	require.Contains(t, errmsg(res), "protected branch: open a merge request")
-	head := strings.Fields(support.Git(t, "", "ls-remote", tree("alice", "a"), "refs/heads/main"))[0]
-	code, res = api("alice", "a", http.MethodPost, "/api/v1/commit",
-		map[string]any{"repo": repo, "sub": "/lib", "branch": "main", "base": head, "message": "api", "changes": []map[string]any{}})
-	require.Equal(t, 200, code, "the owner commits through the API: %v", res)
-	code, res = api("alice", "a", http.MethodPost, "/api/v1/sync",
-		map[string]any{"repo": repo, "sub": "/lib", "branch": "main"})
-	require.Equal(t, 200, code, "the owner syncs: %v", res)
+	// ...and the other way round: the root opens its main to developers and
+	// the directory narrows it to the owner. The root stays open; every
+	// door onto the directory does not.
+	dirRule.DirectPush = meta.RuleOwner
+	rootRule.DirectPush = meta.RuleDeveloper
+	require.NoError(t, ms.PutBranchRule(t.Context(), dirRule))
+	require.NoError(t, ms.PutBranchRule(t.Context(), rootRule))
+	assert.Equal(t, "", pushRoot("bob", "b"), "the root's own rule is the developers'")
+	everyDoor("bob", "b", askMR, "the directory's circle is the narrower one")
+	everyDoor("alice", "a", "", "the owner")
 }

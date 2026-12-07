@@ -173,7 +173,11 @@ them are in `references/json-and-errors.md`.
    administrator's to set and to remove. A rewind of a branch under a
    rule — a `push --force` that moves it to a commit the branch left
    behind — is refused unless the rule allows it, the owner included:
-   `non-fast-forward: update would rewind the timeline`.
+   `non-fast-forward: update would rewind the timeline`. A rule on the
+   root's branch covers the branch of that name in every directory of the
+   repository — a `/tree/<dir>` clone, the projection ref, a commit or a
+   sync with `sub` — and a directory's own rule only adds to it, never
+   loosens it.
 
 ## Ask first
 

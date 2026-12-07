@@ -6,7 +6,9 @@ package gitwire
 // namespaces, directory rules, CanPush on the ref — and the rules come
 // after, where they can only narrow. Every write to a branch timeline goes
 // past them: a root branch, a subtree clone's branch, and the projection
-// refs a whole-repository front end pushes.
+// refs a whole-repository front end pushes. The rule asked is the
+// timeline's chain — the anchor's own rule composed with every ancestor's
+// (docs/design/branch-protection.md §3).
 
 import (
 	"context"
@@ -70,10 +72,30 @@ func (p *pushRules) refusal(anchor model.AnchorPath, branch string, w meta.Write
 	return ""
 }
 
-// protects answers whether a rule is set on the timeline, whether the
-// writer clears it or stands above it.
+// protects answers whether a rule is set on the timeline's chain — its own
+// anchor or an ancestor's — whether the writer clears it or stands above it.
 func (p *pushRules) protects(anchor model.AnchorPath, branch string) bool {
 	return p.rules != nil && p.rules.Protects(anchor, branch)
+}
+
+// allowsRewind answers whether the rule on the timeline's chain lets a rewind
+// land: force_push on every rule of the chain. Where the writer is a service
+// administrator the caller does not ask.
+func (p *pushRules) allowsRewind(anchor model.AnchorPath, branch string) bool {
+	rule, ok := p.rules.Effective(anchor, branch)
+	return ok && rule.ForcePush
+}
+
+// rewindMayLand answers whether a rewind of a directory's timeline may land
+// (docs/design/branch-protection.md §4). A rule on the timeline's chain
+// decides alone — its force_push lets the rewind, or an administrator's
+// standing — and the repository's force-push switch is not asked. A timeline
+// without a rule keeps to the switch (docs/gateway/git-compat.md §6a).
+func (s *Server) rewindMayLand(ctx context.Context, gate *pushRules, vr VirtualRepo, branch string) bool {
+	if gate != nil && gate.protects(vr.Sub, branch) {
+		return gate.admin || gate.allowsRewind(vr.Sub, branch)
+	}
+	return s.repoForcePush(ctx, vr.Repo)
 }
 
 // followRewind makes the woven view follow a rewind that landed under a

@@ -256,9 +256,14 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 		// A rewind of a root branch is pure ancestry — the advertised tip is
 		// not an ancestor of the new head (docs/design/branch-protection.md
 		// §4); a directory timeline keeps its own content guard below. The
-		// rule on this timeline judges the write: a root branch takes the
-		// root's, a subtree clone's branch the directory's own.
-		rewind := vr.Sub.IsRoot() && name != "" && s.Views.Rewinds(ctx, vr.Repo, name, u.New)
+		// ancestry test reads the timeline and walks, so it waits for a rule
+		// on the timeline's chain — the anchor's own composed with every
+		// ancestor's, so the root's reaches down: without one the write is
+		// the policy's and the test has no say.
+		var rewind bool
+		if vr.Sub.IsRoot() && gate.protects(vr.Sub, name) {
+			rewind = s.Views.Rewinds(ctx, vr.Repo, name, u.New)
+		}
 		if why := gate.refusal(vr.Sub, name, meta.Write{Rewind: rewind, Delete: u.New.IsZero()}); why != "" {
 			_ = WritePacket(out, []byte("ng "+u.Name+" "+why+"\n"))
 			continue
@@ -305,7 +310,7 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 			// per-timeline FIFO and divergent chains converge server-side;
 			// otherwise the pre-M4 adopt path runs inline.
 			if s.Convergence {
-				res := s.runSubtreeJob(ctx, vr, name, u.Old, u.New)
+				res := s.runSubtreeJob(ctx, vr, name, u.Old, u.New, gate)
 				if res.err != nil {
 					_ = WritePacket(out, []byte("ng "+u.Name+" "+res.err.Error()+"\n"))
 					continue
@@ -315,7 +320,7 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 				s.warmView(vr.Repo, vr.Sub, name)
 				continue
 			}
-			if aerr := s.adoptSubtreePush(ctx, vr, name, u.Old, u.New); aerr != nil {
+			if aerr := s.adoptSubtreePush(ctx, vr, name, u.Old, u.New, gate); aerr != nil {
 				_ = WritePacket(out, []byte("ng "+u.Name+" "+aerr.Error()+"\n"))
 				continue
 			}
@@ -347,7 +352,7 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 			_ = WritePacket(out, []byte("ng "+u.Name+" "+err.Error()+"\n"))
 			continue
 		}
-		if rewind && gate.protects(vr.Sub, name) {
+		if rewind {
 			s.followRewind(ctx, vr.Repo, name)
 		}
 		_ = WritePacket(out, []byte("ok "+u.Name+"\n"))
@@ -485,7 +490,7 @@ func (s *Server) reportProjectionPush(ctx context.Context, out *bufWriter, id au
 		return
 	}
 	// The write lands on the directory's own timeline, so that timeline's
-	// rule judges it.
+	// rule — its own and every ancestor anchor's — judges it.
 	if why := gate.refusal(sub, branch, meta.Write{}); why != "" {
 		_ = WritePacket(out, []byte("ng "+u.Name+" "+why+"\n"))
 		return
@@ -495,11 +500,11 @@ func (s *Server) reportProjectionPush(ctx context.Context, out *bufWriter, id au
 		return
 	}
 	if s.Convergence {
-		if res := s.runSubtreeJob(ctx, subVR, branch, u.Old, u.New); res.err != nil {
+		if res := s.runSubtreeJob(ctx, subVR, branch, u.Old, u.New, gate); res.err != nil {
 			_ = WritePacket(out, []byte("ng "+u.Name+" "+res.err.Error()+"\n"))
 			return
 		}
-	} else if aerr := s.adoptSubtreePush(ctx, subVR, branch, u.Old, u.New); aerr != nil {
+	} else if aerr := s.adoptSubtreePush(ctx, subVR, branch, u.Old, u.New, gate); aerr != nil {
 		_ = WritePacket(out, []byte("ng "+u.Name+" "+aerr.Error()+"\n"))
 		return
 	}
@@ -552,7 +557,7 @@ func (s *Server) handleAuxRefUpdate(ctx context.Context, out *bufWriter, vr Virt
 //
 // No root-side write: the root view is derived on read (view.RootTip), so a
 // subtree push contends on exactly one CAS Ã¢ÂÂ its own directory's timeline.
-func (s *Server) adoptSubtreePush(ctx context.Context, vr VirtualRepo, branch string, old, newHead model.OID) error {
+func (s *Server) adoptSubtreePush(ctx context.Context, vr VirtualRepo, branch string, old, newHead model.OID, gate *pushRules) error {
 	curTip, rootLocal, err := s.Views.SubtreeHead(ctx, vr.Repo, vr.Sub, branch)
 	if err != nil {
 		return err
@@ -609,14 +614,17 @@ func (s *Server) adoptSubtreePush(ctx context.Context, vr VirtualRepo, branch st
 	// fast-forward), by identical X content (no-op), or by the current X
 	// tree recorded in the chain's history (a content-preserving rewrite,
 	// the T18 rebase-recovery shape). A rewind that drops content is refused
-	// (the revert route keeps history moving forward) — UNLESS the repo's
-	// force-push switch is on: then the rewind lands as an explicit
+	// (the revert route keeps history moving forward) — UNLESS the rewrite
+	// may land: a rule on the timeline's chain decides alone, by its
+	// force_push or an administrator's standing
+	// (docs/design/branch-protection.md §4); without a rule the repository's
+	// force-push switch does. Either way the rewind lands as an explicit
 	// administrative rewrite and every woven view rebuilds from the new
 	// source chains (ResetWoven below re-derives parent/root commits).
 	forward := s.Views.Descends(vr.Repo, newHead, curTip) ||
 		s.sameXView(vr, newHead, curTip) ||
 		s.treeKnownXView(vr, newHead, curTip)
-	if !forward && !s.repoForcePush(ctx, vr.Repo) {
+	if !forward && !s.rewindMayLand(ctx, gate, vr, branch) {
 		return ErrForceRewind
 	}
 
@@ -624,8 +632,9 @@ func (s *Server) adoptSubtreePush(ctx context.Context, vr VirtualRepo, branch st
 		return err
 	}
 	if !forward {
-		// The rewind landed under the force-push switch: drop the /.woven
-		// family so the next materialization re-weaves every scope from the
+		// The rewind landed, by a rule's leave or the force-push switch: drop
+		// the /.woven family so the next materialization re-weaves every
+		// scope from the
 		// new source chains (docs/gateway/git-compat.md §6a). Failure is logged, not fatal —
 		// the rewind itself already landed; views then degrade to a stale
 		// incremental fold until the next reset or restart.

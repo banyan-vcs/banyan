@@ -677,13 +677,19 @@ func (s *Server) handleRefs(w http.ResponseWriter, r *http.Request) {
 		// slip, not a rank (docs/design/branch-protection.md §4).
 		var followed func()
 		if branch != req.Name {
-			rewind := s.Views.Rewinds(r.Context(), req.Repo, branch, req.New)
-			reason, ruled, rerr := s.ruleRefusal(r, req.Repo, model.RootAnchor, branch,
-				meta.Write{Rewind: rewind, Delete: req.New.IsZero()})
+			rules, rerr := s.rulesOf(r, req.Repo)
 			if rerr != nil {
 				writeServiceErr(w, rerr)
 				return
 			}
+			// The ancestry test is work a timeline under a rule alone needs;
+			// the git wire asks it the same way.
+			var rewind bool
+			if _, ruled := rules.Effective(model.RootAnchor, branch); ruled {
+				rewind = s.Views.Rewinds(r.Context(), req.Repo, branch, req.New)
+			}
+			reason, ruled := s.rulesRefusal(r, rules, req.Repo, model.RootAnchor, branch,
+				meta.Write{Rewind: rewind, Delete: req.New.IsZero()})
 			if reason != "" {
 				s.refuseRule(w, branch, reason)
 				return

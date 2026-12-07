@@ -7,9 +7,13 @@
 // keeping the commits it dropped. A branch without a rule takes the rewind
 // as it always did. On the API a rewrite or a deletion of a ruled branch
 // asks the force of an administrator too.
+//
+// T166 (§3) is here as well: on a directory's timeline the rewind goes to
+// the rule on the timeline's chain.
 package authz
 
 import (
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -20,6 +24,7 @@ import (
 
 	"github.com/banyan-vcs/banyan/integration/support"
 	"github.com/banyan-vcs/banyan/internal/meta"
+	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 // rootTip answers the tip a fresh client sees for the branch.
@@ -240,4 +245,154 @@ func TestForcePushUnderARuleOnTheAPI(t *testing.T) {
 	require.Equal(t, "FORCE_REQUIRED", res["error"].(map[string]any)["code"], "%v", res)
 	code, res = move("alice", "a", "refs/heads/permissive", tipV3, tipV2, true)
 	require.Equal(t, 200, code, "%v", res)
+}
+
+// TestSubtreeRewindUnderARule — T166: on a directory's timeline the rewind
+// guard stays the content-forward one, but who gets past it goes to the rule
+// on the timeline's chain. Without a rule the repository's force-push switch
+// decides as it always did (T44); with one the rule decides alone — its
+// force_push, or an administrator's standing — and the switch is not asked,
+// open or closed. Both directory workflow modes end in the same write, so
+// the test runs on each; the root's rule reaches down the chain and is not
+// loosened from below.
+func TestSubtreeRewindUnderARule(t *testing.T) {
+	support.NeedGit(t)
+	for _, converge := range []bool{false, true} {
+		t.Run(fmt.Sprintf("converge=%v", converge), func(t *testing.T) {
+			s, ms := newRuleServerMode(t, converge)
+			const repo = "treewind"
+			const lib = model.AnchorPath("/lib")
+			url := func(user, pass string) string { return credURL(s, user, pass, "/r/treewind.git") }
+			tree := func(user, pass string) string { return treeCred(s, user, pass, repo, "lib") }
+			api := func(user, pass, method, path string, body any) (int, map[string]any) {
+				t.Helper()
+				return mergeRequestAPI(t, s, user, pass, method, path, body)
+			}
+
+			// A seed with a directory in it; Alice's push opened the
+			// repository, she is its owner. Three commits land on the
+			// directory's own timeline.
+			src := t.TempDir()
+			support.Git(t, src, "init", "-q", "-b", "main", ".")
+			support.Write(t, filepath.Join(src, "README.md"), "treewind\n")
+			support.Write(t, filepath.Join(src, "lib", "a.txt"), "a\n")
+			support.Git(t, src, "add", "-A")
+			support.Git(t, src, "commit", "-qm", "seed")
+			support.Git(t, src, "push", "-q", url("alice", "a"), "main")
+			tip := func() string { return rootTip(t, tree("alice", "a"), "main") }
+			work := support.CloneRepo(t, s, tree("alice", "a"))
+			advance := func(text string) string {
+				t.Helper()
+				support.Git(t, work, "fetch", "-q", "origin")
+				support.Git(t, work, "checkout", "-q", "-B", "main", "origin/main")
+				support.Write(t, filepath.Join(work, "a.txt"), text+"\n")
+				support.Git(t, work, "add", "-A")
+				support.Git(t, work, "commit", "-qam", text)
+				support.Git(t, work, "push", "-q", "origin", "main")
+				return tip()
+			}
+			v1 := advance("v1")
+			advance("v2")
+			advance("v3")
+
+			// rewind resets a fresh clone to commit and force-pushes: the
+			// wire carries old=advertised tip either way (T43).
+			rewind := func(user, pass, commit string) (string, error) {
+				t.Helper()
+				dir := support.CloneRepo(t, s, tree(user, pass))
+				support.Git(t, dir, "reset", "-q", "--hard", commit)
+				return support.GitTry(dir, "push", "--force", "origin", "main")
+			}
+			// reads checks what a fresh clone sees on both faces: the
+			// directory's, and the root's that is woven from it.
+			reads := func(label, want string) {
+				t.Helper()
+				fresh := support.CloneRepo(t, s, tree("alice", "a"))
+				assert.Equal(t, want, support.ReadFile(t, filepath.Join(fresh, "a.txt")), label)
+				support.FsckClean(t, fresh)
+				root := support.CloneRepo(t, s, url("alice", "a"))
+				assert.Equal(t, want, support.ReadFile(t, filepath.Join(root, "lib", "a.txt")), label+", in the root's view")
+				support.FsckClean(t, root)
+			}
+			setSwitch := func(on bool) {
+				t.Helper()
+				code, res := api("admin", "x", http.MethodPut, "/api/v1/repos/treewind/force-push",
+					map[string]any{"enabled": on})
+				require.Equal(t, 200, code, "%v", res)
+			}
+			// rule sets the directory's rule from the owner's circle, with
+			// force push as asked. The store takes the anchor.
+			rule := func(force bool) {
+				t.Helper()
+				require.NoError(t, ms.PutBranchRule(t.Context(), meta.BranchRule{
+					Repo: repo, Anchor: lib, Branch: "main", DirectPush: meta.RuleOwner, Delete: meta.RuleNone,
+					ForcePush: force, Approvals: 1}))
+			}
+			const blocked = "non-fast-forward: update would rewind the timeline"
+
+			// No rule: the switch is the whole question, and it is off.
+			out, err := rewind("alice", "a", v1)
+			require.Error(t, err, "the content guard: %s", out)
+			require.Contains(t, out, blocked)
+			reads("refused", "v3\n")
+
+			// A rule takes the question away from the switch: open, the
+			// switch no longer lets the owner past a rule that keeps force
+			// push closed.
+			setSwitch(true)
+			rule(false)
+			out, err = rewind("alice", "a", v1)
+			require.Error(t, err, "a rule that keeps force push closed is not the switch's to open: %s", out)
+			require.Contains(t, out, blocked)
+			reads("refused under the rule", "v3\n")
+
+			// The rule's own leave needs no switch: with force push on the
+			// owner rewinds, and both views follow — the directory's and the
+			// root's woven from it.
+			setSwitch(false)
+			rule(true)
+			out, err = rewind("alice", "a", v1)
+			require.NoError(t, err, "the rule allows the owner's rewind: %s", out)
+			reads("rewound under the rule's leave", "v1\n")
+
+			// A developer is outside the push row altogether, rewind or
+			// not.
+			advance("v4")
+			out, err = rewind("bob", "b", v1)
+			require.Error(t, err, "a developer pushes a protected branch not at all: %s", out)
+			require.Contains(t, out, "protected branch: open a merge request")
+
+			// An administrator stands above the rule — with force push
+			// closed on it, and the switch closed with it.
+			rule(false)
+			out, err = rewind("admin", "x", v1)
+			require.NoError(t, err, "the administrator's rewind lands: %s", out)
+			reads("rewound by the administrator", "v1\n")
+
+			// The root's rule reaches down and is not loosened from below:
+			// the root keeps force push closed on its main, the directory
+			// opens it on its own, and the chain keeps the root's no.
+			advance("v5")
+			code, res := api("admin", "x", http.MethodPut, "/api/v1/repos/treewind/branch-rules/main",
+				map[string]any{"level": "protected", "approvals": 1})
+			require.Equal(t, 200, code, "%v", res)
+			rule(true)
+			out, err = rewind("alice", "a", v1)
+			require.Error(t, err, "the root's no outranks the directory's yes: %s", out)
+			require.Contains(t, out, blocked)
+			reads("refused by the chain", "v5\n")
+			code, res = api("admin", "x", http.MethodDelete, "/api/v1/repos/treewind/branch-rules/main", nil)
+			require.Equal(t, 200, code, "%v", res)
+
+			// With the rules gone the switch is the question again.
+			require.NoError(t, ms.DeleteBranchRule(t.Context(), repo, lib, "main"))
+			out, err = rewind("alice", "a", v1)
+			require.Error(t, err, "no rule and the switch off: %s", out)
+			require.Contains(t, out, blocked)
+			setSwitch(true)
+			out, err = rewind("alice", "a", v1)
+			require.NoError(t, err, "no rule and the switch on: %s", out)
+			reads("rewound under the switch", "v1\n")
+		})
+	}
 }

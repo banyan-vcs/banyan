@@ -8,7 +8,8 @@ package meta
 // and sync APIs) asks the same question and gets the same answer. Who the
 // writer is gets settled before the question is asked (auth.WriteRank): the
 // policy stack has already admitted the write, and a service administrator
-// never reaches the table.
+// never reaches the table. The rule asked is the timeline's whole chain —
+// its own and every ancestor anchor's, composed to the strictest (§3).
 
 import (
 	"context"
@@ -109,17 +110,62 @@ func (set *RuleSet) At(anchor model.AnchorPath, branch string) (BranchRule, bool
 	return r, ok
 }
 
-// Protects answers whether a rule is set on the timeline (anchor, branch).
+// Effective answers the rule a write to the timeline (anchor, branch) is
+// judged by (docs/design/branch-protection.md §3): the branch's rule on the
+// anchor composed with its rules on every ancestor anchor, each field at its
+// strictest. A rule on the root reaches the branch of that name in every
+// directory — the root's view is woven from the directories, so a protection
+// that stopped at the root would protect nothing — and no directory's rule
+// loosens what an ancestor set. false when no anchor of the chain carries a
+// rule for the branch.
+func (set *RuleSet) Effective(anchor model.AnchorPath, branch string) (BranchRule, bool) {
+	var eff BranchRule
+	found := false
+	for a := ruleAnchor(anchor); ; a = a.Parent() {
+		if r, ok := set.At(a, branch); ok {
+			if found {
+				eff = strictest(eff, r)
+			} else {
+				eff, found = r, true
+			}
+		}
+		if a.IsRoot() {
+			return eff, found
+		}
+	}
+}
+
+// strictest composes two rules of one branch, field by field: the narrower
+// circle on direct_push and on delete, force push only where both allow it,
+// and the larger approval count. A setting the values do not name is the
+// strictest of all — it admits nobody.
+func strictest(a, b BranchRule) BranchRule {
+	if RuleRankVal(b.DirectPush) < RuleRankVal(a.DirectPush) {
+		a.DirectPush = b.DirectPush
+	}
+	if RuleRankVal(b.Delete) < RuleRankVal(a.Delete) {
+		a.Delete = b.Delete
+	}
+	a.ForcePush = a.ForcePush && b.ForcePush
+	if b.Approvals > a.Approvals {
+		a.Approvals = b.Approvals
+	}
+	a.Level = a.levelLabel()
+	return a
+}
+
+// Protects answers whether a rule is set on the timeline's chain — on the
+// anchor (anchor, branch) or on any of its ancestors.
 func (set *RuleSet) Protects(anchor model.AnchorPath, branch string) bool {
-	_, ok := set.At(anchor, branch)
+	_, ok := set.Effective(anchor, branch)
 	return ok
 }
 
 // Refusal judges a write to the timeline (anchor, branch): the reason its
-// rule refuses the writer, or "" when the timeline carries no rule or the
-// writer clears it.
+// composed rule refuses the writer, or "" when no anchor of the chain carries
+// a rule for the branch or the writer clears it.
 func (set *RuleSet) Refusal(anchor model.AnchorPath, branch, rank string, w Write) string {
-	rule, ok := set.At(anchor, branch)
+	rule, ok := set.Effective(anchor, branch)
 	if !ok {
 		return ""
 	}

@@ -181,9 +181,14 @@ T43 钉住（四种回滚形态拒绝 + 拒后 rebase 恢复路线 + 根视图�
 跟着新历史走，被丢掉的提交从历史里消失，目录时间线不动，随后普通推送照常。
 没有规则的分支回滚照旧落地，不重置。API 面（`POST /api/v1/refs`）同判：带规则
 分支上的改写与删除，谁来都要 `force`，不带答 400 `FORCE_REQUIRED`；带了才落地，
-落地后同样重置视图。子树面上的回滚归规则是那份设计的第 6 片。
+落地后同样重置视图。
 
-**仓库级开关（opt-in 受控回滚，T44）**：`PUT /api/v1/repos/<repo>/force-push
+子树时间线上的回滚守卫还是 §6a 的内容前向闸（`sync` 与 rebase 恢复靠它放行内容
+保持的重写），过得去过不去归链上的规则（T166）：链上有规则时规则独自决定——
+`force_push` 开了才落地，库 owner 也不例外地被拒，服务管理员不受约束——仓库级
+force-push 开关不再被问，开着也不算；没有规则的子树分支仍由开关管。
+
+**仓库级开关（opt-in 受控回滚，T44；自 2026-12-08 起只管链上没有规则的子树分支）**：`PUT /api/v1/repos/<repo>/force-push
 {"enabled":true}`（docs/gateway/service-api.md §3.1；运行时生效）。开启后回滚形态的子树 push
 落地为**显式管理性重写**：目录时间线 head 指向回滚链，且 **`/.woven` 织入
 家族整体重置**（ResetWoven）——织入是时间线 tips 的确定性纯函数（合成提交
@@ -280,7 +285,7 @@ v2 会话对照 `protocol_v2_serve_loop`：一次能力广告，随后命令循�
 | ~~浅克隆（deepen）~~ | **已实现**（§3a：deepen N / 加深 / unshallow / 客户端边界上报裁剪，对照 git 2.50 http-backend 参考流字节级实现） | T15/T16 钉住 |
 | `deepen-since` / `deepen-not` | 未广告未实现（`--shallow-since`/`--shallow-exclude`） | 需要时按 §3a 同框架扩展 |
 | 浅仓 push | 拒绝（HTTP 400）——对照参考服务端默认行为（`receive.shallowUpdate=false` → 403），同为干净拒绝 | 完整仓库 push 不受影响 |
-| 子树 force push 重写历史 | 默认拒绝（§6a 内容前向校验）——目录时间线是多股共织的，不允许单方静默重写；仓库级开关（`PUT /api/v1/repos/<repo>/force-push`）opt-in 后放行并重织祖先视图 | 显式回滚走 revert；恢复路线 pull --rebase；受控回滚开开关 |
+| 子树 force push 重写历史 | 默认拒绝（§6a 内容前向校验）——目录时间线是多股共织的，不允许单方静默重写；仓库级开关（`PUT /api/v1/repos/<repo>/force-push`）opt-in 后放行并重织祖先视图；链上有规则时由规则的 `force_push` 决定，开关不被问（T166） | 显式回滚走 revert；恢复路线 pull --rebase；受控回滚开开关或在规则里开 `force_push` |
 | 根仓库 force push 回滚 | 分支带规则：缺省规则拒绝，库 owner 也不行；服务管理员不受规则约束，落地后视图跟着新历史走。不带规则：git 原生放行，不重置 | 规则开 `force_push`（契约那一片起 CLI 与 API 可设）；显式回滚走 revert |
 
 ## 9. 协议兼容矩阵（git 2.50.0.windows.1 实测，集成测试 T13–T16 钉住）

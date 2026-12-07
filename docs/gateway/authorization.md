@@ -394,9 +394,13 @@ console 同步）。数据源是 meta 面的 `MemberStore`（组员表 + 仓库�
 merge-request-only 的做法一致。规则只能更严，不能放宽策略层：清单（§2b）里列着
 的分支，owner 在 static 拓扑下照样推不了，直到清单退役。
 
-规则挂在它所在的锚点上：根的规则只管根的时间线，目录的规则管目录的时间线
-（子仓 clone 的推送、投影引用、带 `sub` 的 commit 与 sync）。主仓规则向下叠加
-取严是那份设计的第 6 片。
+规则按锚点链叠加（那份设计的 §3，T166）：写 (锚点 A, 分支 X) 这条时间线时，生效的
+是 X 在 A 以及 A 的各级祖先锚点上的规则，逐字段取严——`direct_push` 与 `delete`
+取更窄的圈，`force_push` 要都允许，`approvals` 取最大（`meta.RuleSet.Effective`）。
+根的规则管到每一级目录的同名分支：根仓的视图是把各级目录时间线织进来的结果，保护
+停在根上就是空的。目录自己的规则只管这个目录及其下级，根的同名分支不受影响，它也
+放宽不了祖先定下的规矩。子仓 clone 的推送、投影引用、带 `sub` 的 commit 与 sync
+都按链判。
 
 git 面一律拒绝删除默认分支，管理员也一样——wire 上表达不了 force，消息指向
 `banyan branch delete --force`；API 面上删默认分支照旧要 `force`。规则的读写归库
@@ -407,5 +411,11 @@ owner 与服务管理员（`requireRepoOwner`），任何认证成员可读。
 不了（git 面 `non-fast-forward: update would rewind the timeline`）；规则开了
 `force_push`，库 owner 回滚得；服务管理员不受规则约束。带规则分支上的回滚落地后
 网关重置这棵分支的织入家族，视图跟着新历史走。API 面上带规则分支的改写与删除，
-谁来都要 `force`（400 `FORCE_REQUIRED`，管理员也在内），没有规则的分支照旧。测试
-T163（判定函数，表驱动）、T164（真 git 与 API 上的推进与删除）与 T165（回滚）。
+谁来都要 `force`（400 `FORCE_REQUIRED`，管理员也在内），没有规则的分支照旧。
+
+子仓时间线上的回滚守卫仍是内容前向闸（[git-compat.md](git-compat.md) §6a，`sync`
+与 rebase 恢复靠它放行内容保持的重写），过得去过不去归链上的规则：链上有规则时
+规则独自决定——`force_push` 放行，服务管理员不受约束——仓库级 force-push 开关不再
+被问；没有规则的子树分支仍由开关管。放行的回滚落地后重置织入家族，与开关同一条
+路。测试 T163（判定函数，表驱动）、T164（真 git 与 API 上的推进与删除）、T165
+（回滚）与 T166（沿链叠加，含子仓的回滚）。

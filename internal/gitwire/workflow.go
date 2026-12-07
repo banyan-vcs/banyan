@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/banyan-vcs/banyan/internal/merge"
-	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/meta"
+	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/storage"
 )
 
@@ -39,8 +39,12 @@ type subtreeJob struct {
 	branch  string
 	old     model.OID
 	newHead model.OID
-	done    chan struct{}
-	result  jobResult
+	// gate is the push's rule gate: the rewind guard at the end of the
+	// write path asks it. It is read once per push, so the job needs no
+	// request context for it.
+	gate   *pushRules
+	done   chan struct{}
+	result jobResult
 }
 
 type jobResult struct {
@@ -52,7 +56,7 @@ type jobResult struct {
 // for the drainer (docs/design/workflow.md §2.1). The drainer processes queued jobs FIFO —
 // each converging onto the tip left by its predecessor (the merge train) —
 // and exits once the queue is empty, so no goroutine lingers.
-func (s *Server) runSubtreeJob(ctx context.Context, vr VirtualRepo, branch string, old, newHead model.OID) jobResult {
+func (s *Server) runSubtreeJob(ctx context.Context, vr VirtualRepo, branch string, old, newHead model.OID, gate *pushRules) jobResult {
 	s.wfOnce.Do(func() { s.wf = &workflow{queues: map[string]*dirQueue{}} })
 	key := vr.Repo + "|" + string(vr.Sub) + "|" + branch
 	s.wf.mu.Lock()
@@ -63,7 +67,7 @@ func (s *Server) runSubtreeJob(ctx context.Context, vr VirtualRepo, branch strin
 	}
 	s.wf.mu.Unlock()
 
-	job := &subtreeJob{vr: vr, branch: branch, old: old, newHead: newHead, done: make(chan struct{})}
+	job := &subtreeJob{vr: vr, branch: branch, old: old, newHead: newHead, gate: gate, done: make(chan struct{})}
 
 	q.mu.Lock()
 	take := q.idle
@@ -111,7 +115,7 @@ func (s *Server) adoptOrConverge(ctx context.Context, j *subtreeJob) jobResult {
 		return jobResult{err: fmt.Errorf("subtree view %s unavailable (no commits visible at this path)", j.vr.Sub)}
 	}
 	if j.old.IsZero() || s.sameXView(j.vr, j.old, curTip) {
-		if err := s.adoptSubtreePush(ctx, j.vr, j.branch, j.old, j.newHead); err != nil {
+		if err := s.adoptSubtreePush(ctx, j.vr, j.branch, j.old, j.newHead, j.gate); err != nil {
 			return jobResult{err: err}
 		}
 		return jobResult{newHead: j.newHead}
