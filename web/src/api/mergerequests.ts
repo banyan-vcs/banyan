@@ -1,6 +1,7 @@
 // mergeRequests.ts — the merge-request API client (docs/design/merge-requests.md).
-// The wire shapes mirror the gateway's /api/v1/repos/<repo>/merge-requests,
-// /branch-rules, and the workspace-wide /api/v1/merge-requests faces.
+// The wire shapes mirror the gateway's /api/v1/repos/<repo>/merge-requests
+// and the workspace-wide /api/v1/merge-requests faces. The branch rules a
+// target is judged by live in branchrules.ts.
 import { api } from "./client";
 
 export interface MergeRequestInfo {
@@ -27,14 +28,11 @@ export interface MergeRequestView extends MergeRequestInfo {
   approvals: string[];
   required_approvals: number;
   rule_level?: string;
+  // The target's settings beside its label (docs/design/branch-protection.md §8)
+  rule_direct_push?: string;
+  rule_delete?: string;
+  rule_force_push?: boolean;
   blocking?: string[]; // reviewers whose latest verdict is request-changes
-}
-
-export interface BranchRule {
-  repo: string;
-  branch: string;
-  level: "protected" | "merge-request-only" | string;
-  approvals: number;
 }
 
 export const listMergeRequests = (repo: string, state = ""): Promise<MergeRequestInfo[]> =>
@@ -72,20 +70,6 @@ export const closeMergeRequest = (repo: string, iid: number | string): Promise<M
 
 export const reopenMergeRequest = (repo: string, iid: number | string): Promise<MergeRequestInfo> =>
   api<MergeRequestInfo>(`/api/v1/repos/${encodeURIComponent(repo)}/merge-requests/${iid}/reopen`, { method: "POST", body: "{}" });
-
-export const branchRules = (repo: string): Promise<BranchRule[]> =>
-  api<{ repo: string; rules: BranchRule[] }>(`/api/v1/repos/${encodeURIComponent(repo)}/branch-rules`).then(
-    (r) => r.rules ?? [],
-  );
-
-export const putBranchRule = (repo: string, branch: string, level: string, approvals: number): Promise<BranchRule> =>
-  api<BranchRule>(`/api/v1/repos/${encodeURIComponent(repo)}/branch-rules/${encodeURIComponent(branch)}`, {
-    method: "PUT",
-    body: JSON.stringify({ level, approvals }),
-  });
-
-export const deleteBranchRule = (repo: string, branch: string): Promise<unknown> =>
-  api(`/api/v1/repos/${encodeURIComponent(repo)}/branch-rules/${encodeURIComponent(branch)}`, { method: "DELETE" });
 
 // --- the discussion ledger (docs/design/merge-requests.md §review) ---
 

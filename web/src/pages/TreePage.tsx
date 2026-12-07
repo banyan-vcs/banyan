@@ -3,7 +3,7 @@
 // file opens the FilePanel (plain view, the Monaco editor view, and the
 // online edit that rides the server-side assembly) with a blame entry.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, qs } from "../api/client";
 import { branchesOf, listRefs } from "../api/gitrefs";
@@ -32,6 +32,10 @@ export function TreePage(): ReactNode {
   const branches = branchesOf(refs.data || { refs: [], capabilities: "", defaultBranch: "" });
   const ref = params.get("ref") || refs.data?.defaultBranch || branches[0]?.name || "";
   const headOid = branches.find((b) => b.name === ref)?.oid || "";
+  // An edit that went through a merge request says so here: the page
+  // outlives its queries' refresh, the file panel does not.
+  const [opened, setOpened] = useState(0);
+  useEffect(() => setOpened(0), [repo, ref, path]);
 
   const tree = useQuery({
     queryKey: ["tree", repo, ref, path],
@@ -144,6 +148,12 @@ export function TreePage(): ReactNode {
         </table>
       )}
 
+      {opened > 0 && (
+        <p className="ok-text">
+          <Link to={`${base}/-/merge_requests/${opened}`}>{t("merge request !{0} opened", opened)}</Link>
+        </p>
+      )}
+
       {tree.isError && path !== "" && (
         <>
           {resolved.isPending && <Spinner label={t("resolving…")} />}
@@ -160,7 +170,8 @@ export function TreePage(): ReactNode {
                   name={crumbs[crumbs.length - 1] || ""}
                   bytes={new Uint8Array(blob.data as ArrayBuffer)}
                   size={resolved.data.size}
-                  onSaved={() => {
+                  onSaved={(iid) => {
+                    setOpened(iid);
                     qc.invalidateQueries({ queryKey: ["refs", repo] });
                     qc.invalidateQueries({ queryKey: ["resolve", repo] });
                     qc.invalidateQueries({ queryKey: ["object", repo] });

@@ -126,8 +126,8 @@ export function MergeRequestPage(): ReactNode {
 
   const open = view0?.state === "open";
   const approvedByMe = !!view0?.approvals?.includes(me);
-  // The target rule's count is the bar under either level
-  // (docs/design/branch-protection.md §4); no rule, no bar.
+  // The target rule's count is the bar (docs/design/branch-protection.md
+  // §4); no rule, no bar.
   const approvalsNeeded = view0?.rule_level ? view0.required_approvals : 0;
   const approvalsMet = !approvalsNeeded || (view0?.approvals?.length ?? 0) >= approvalsNeeded;
   const blocking = view0?.blocking || [];
@@ -247,8 +247,21 @@ export function MergeRequestPage(): ReactNode {
             )}
             {open && view0?.rule_level && (
               <p className="muted">
-                {t("target rule: ")}<code>{view0.rule_level}</code>
-                {approvalsNeeded > 0 && t(" — needs {0} approval(s) from others", approvalsNeeded)}
+                {approvalsNeeded > 0
+                  ? t(
+                      "target rule: direct push {0}, delete {1}, force push {2}, approvals {3}/{4}",
+                      view0.rule_direct_push,
+                      view0.rule_delete,
+                      view0.rule_force_push ? t("on") : t("off"),
+                      view0.approvals?.length ?? 0,
+                      approvalsNeeded,
+                    )
+                  : t(
+                      "target rule: direct push {0}, delete {1}, force push {2}, no approvals needed",
+                      view0.rule_direct_push,
+                      view0.rule_delete,
+                      view0.rule_force_push ? t("on") : t("off"),
+                    )}
               </p>
             )}
             {open && (

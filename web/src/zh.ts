@@ -122,8 +122,10 @@ export const zh: Record<string, string> = {
   "conflicts: ": "冲突：",
   "the branches conflict": "分支间存在冲突",
   " — resolve on the source side, the check is live.": "——请在源分支解决，检查是实时的。",
-  "target rule: ": "目标分支规则：",
-  " — needs {0} approval(s) from others": "——还需他人 {0} 票审批",
+  "target rule: direct push {0}, delete {1}, force push {2}, approvals {3}/{4}":
+    "目标分支规则：直接推送 {0}，删除 {1}，强推 {2}，审批 {3}/{4}",
+  "target rule: direct push {0}, delete {1}, force push {2}, no approvals needed":
+    "目标分支规则：直接推送 {0}，删除 {1}，强推 {2}，不需要审批",
   merge: "合并",
   "revoke my approval": "撤回我的审批",
   approve: "批准",
@@ -338,19 +340,31 @@ export const zh: Record<string, string> = {
   enabled: "已启用",
   disabled: "已禁用",
   "Branch Protection": "分支保护",
+  "it governs the subtree branches that carry no rule; a branch under a rule takes the rule's force-push setting.":
+    "它管的是没有规则的子树分支；带规则的分支看规则自己的强推设置。",
   "Rules": "规则",
-  "{0}: the repository owner pushes directly, nobody else does, and nobody deletes the branch; {1}: nobody pushes, the owner included. Under either, a merge request with the rule's approvals is the way in, and a service administrator stands above the rule.":
-    "{0}：库 owner 可以直推，其他人不行，而且谁都不能删这个分支；{1}：谁都不能直推，库 owner 也不行。两种之下，凑齐规则所要审批数的合并请求都是入口，服务管理员不受规则约束。",
-  level: "级别",
-  clear: "清除",
+  "each rule is four settings on one timeline. {0} — who commits to the branch directly: {1}, the repository owner, or every developer. {2} — who deletes it. {3} — whether a rewind may land. {4} — the approvals a merge request needs before it merges. A new rule takes the defaults: the owner pushes, nobody deletes, no rewind, one approval. A rule on {5} covers the branch of that name in every directory, and a directory's own rule only tightens it. A service administrator stands above every rule.":
+    "每条规则是同一条时间线上的四个设置。{0}——谁可以直接向这个分支提交：{1}、库 owner，或所有开发者。{2}——谁可以删除它。{3}——是否允许回滚落地。{4}——合并请求合并前需要的审批数。新规则取缺省：owner 直推，谁都不能删，不许回滚，一个审批。{5} 上的规则管到每个目录的同名分支，目录自己的规则只会更严。服务管理员不受规则约束。",
+  "the repository owner or a service administrator changes the rules; you read them here.":
+    "规则由库 owner 或服务管理员修改；这里只读。",
+  timeline: "时间线",
+  "direct push": "直接推送",
+  "force push": "强推",
+  on: "开",
+  off: "关",
+  "add rule": "添加规则",
+  "a directory's own timeline takes its rule from the command line: {0}": "目录自己的时间线用命令行设规则：{0}",
   "branch…": "分支…",
   "no rules — every branch takes the policy default.": "暂无规则——所有分支走策略默认值。",
-  "required approvals": "所需审批数",
-  "set rule": "设置规则",
   "an organizational label only — it folders the repository list and nothing else; the name and every URL stay untouched.":
     "仅是组织标签——只为仓库列表分拣目录，别无其他；名称与所有 URL 一概不动。",
   "— no group —": "— 无分组 —",
   move: "移动",
+  Owner: "库 owner",
+  "who may change the branch rules and the member table — the service administrators may too. To transfer it: {0}":
+    "库 owner 可以改分支规则和成员表，服务管理员也可以。转让走命令行：{0}",
+  "owner ": "库 owner ",
+  "no owner yet — a service administrator names the first one.": "尚无 owner——第一位由服务管理员指定。",
   Group: "分组",
   Rename: "重命名",
   rename: "重命名",
@@ -415,6 +429,15 @@ export const zh: Record<string, string> = {
   "commit message (default: edit {0})": "提交信息（默认：edit {0}）",
   "commit message (default: {0})": "提交信息（默认：{0}）",
   "commit to {0}": "提交到 {0}",
+  "where the commit goes": "提交到哪里",
+  "new branch + merge request": "新分支 + 合并请求",
+  "new branch: {0}": "新分支：{0}",
+  "open a merge request to {0}": "向 {0} 发起合并请求",
+  "merge request !{0} opened": "已发起合并请求 !{0}",
+  "a branch name is one word: no spaces, no slashes.": "分支名是一个词：不能有空格和斜杠。",
+  "{0} takes your change through a merge request: the edit lands on the new branch, the request targets {0}.":
+    "{0} 的改动走合并请求：编辑落在新分支上，合并请求以 {0} 为目标。",
+  "the edit lands on the new branch and the request targets {0}.": "编辑落在新分支上，合并请求以 {0} 为目标。",
   cancel: "取消",
   "commits through the server-side assembly (the thin CLI's publish path) — branch protections apply.":
     "经由服务端组装提交（瘦 CLI 的发布路径）——分支保护照常生效。",

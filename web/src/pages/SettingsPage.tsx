@@ -1,6 +1,6 @@
 // SettingsPage.tsx — the repository settings area's general page
-// (/r/<repo>/settings): size, the display one-liner, the group label,
-// rename and a repack trigger (all require the admin rank; a 403
+// (/r/<repo>/settings): size, the display one-liner, the group label, the
+// owner, rename and a repack trigger (all require the admin rank; a 403
 // downgrades the page to read-only). The guards live one step deeper —
 // Branch Protection at /r/<repo>/settings/branch-protection — and the
 // member table is a first-class destination of its own (/r/<repo>/members).
@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { useState, type ReactNode } from "react";
 import { api } from "../api/client";
+import { repoOwner } from "../api/branchrules";
 import type { GroupsResponse } from "../api/groups";
 import { can, useMode } from "../mode";
 import { useT } from "../i18n";
@@ -47,6 +48,9 @@ export function SettingsPage(): ReactNode {
     queryFn: () => api<{ repo: string; bytes: number; packs: number }>(`/api/v1/repos/${encodeURIComponent(repo)}/size`),
     retry: false,
   });
+  // The repository owner (docs/design/branch-protection.md §6): shown
+  // here, transferred through the CLI or the API.
+  const owner = useQuery({ queryKey: ["repo-owner", repo], queryFn: () => repoOwner(repo), retry: false });
   // The group label (docs/design/data-model.md §15): read the current
   // label, offer every group, PUT the choice. The label decides whose
   // members the repository inherits, so the write is the repository owner's
@@ -150,6 +154,24 @@ export function SettingsPage(): ReactNode {
               {t("save")}
             </button>
           </form>
+        )}
+      </section>
+
+      <section>
+        <h2>{t("Owner")}</h2>
+        <p className="muted">{t("who may change the branch rules and the member table — the service administrators may too. To transfer it: {0}", <code>banyan repo edit --owner &lt;user&gt;</code>)}</p>
+        {owner.isPending && <Spinner />}
+        {owner.isSuccess && (
+          <p className="pad">
+            {owner.data.owner ? (
+              <>
+                {t("owner ")}
+                <code>{owner.data.owner}</code>
+              </>
+            ) : (
+              t("no owner yet — a service administrator names the first one.")
+            )}
+          </p>
         )}
       </section>
 
