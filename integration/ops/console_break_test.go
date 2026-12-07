@@ -76,8 +76,6 @@ func TestConsoleCloneMidStreamBreakAborts(t *testing.T) {
 	require.Equal(t, 201, code, "%v", out)
 	code, _ = s.call(t, "PUT", "/api/v1/repos/brk/repo/members/alice", root, map[string]string{"role": "developer"})
 	require.Equal(t, 200, code)
-	code, _ = s.call(t, "PATCH", "/api/v1/repos/brk/repo", root, map[string][]string{"protected_branches": {}})
-	require.Equal(t, 200, code)
 
 	src := t.TempDir()
 	support.Git(t, src, "init", "-b", "main", ".")

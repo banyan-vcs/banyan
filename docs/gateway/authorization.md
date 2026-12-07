@@ -134,9 +134,9 @@ reset-password {user}`（admin）把一个表账号的密码换成**新随机值
 
 受保护分支"谁能推"在各拓扑下当时并不一致——console 快照拓扑是 owner+，
 static 拓扑是仅 admin（加上这一条例外）。2026-12-05 核对后没有把 static
-改成 owner 模型，见 §5。分支保护重设计之后 static 拓扑由规则回答（§8f）；
-console 快照的项目保护清单还在，随 docs/design/branch-protection.md 第 10 片
-退役。
+改成 owner 模型，见 §5。分支保护重设计之后两处都只剩规则（§8f）：static
+拓扑由规则回答，console 快照的项目保护清单同日退役（第 10 片，T170），
+残留的清单在 console 启动时转成缺省规则。
 
 ## 3. 个人分支命名空间：monorepo 分支过多解法
 
@@ -176,7 +176,7 @@ console 前置的无状态网关（`auth.upstream` + `RemoteMeta`）走同一条
   2026-12-05 核对时取舍过——让 owner 可推、并把建仓者记为 owner 会使新建的仓
   自动成为受管仓——当时只放开了空仓的首笔提交，owner 模型未采纳；分支保护
   重设计之后仓库记录上有了 owner 字段，归规则判定用。console 快照拓扑的
-  项目保护清单还在（第 10 片退役）；
+  项目保护清单也退役了（T170：启动时转成规则）；
 - 仓级分支规则自 2026-12-07 起走统一判定（§8f，docs/design/branch-protection.md
   §4，T163/T164）：`protected` 是缺省规则——库 owner 直推、其他人经 merge
   request、没人能删，审批数对所有规则生效；规则是库 owner 或服务管理员的

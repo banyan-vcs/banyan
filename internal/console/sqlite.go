@@ -133,6 +133,9 @@ CREATE INDEX IF NOT EXISTS idx_members_user ON members(user_id);
 // consoleSteps is the console's migration history (ledger:
 // console_migrations) — schemaV1 is the shipped shape, kept verbatim; the
 // same replayable-steps posture as the metadata plane and the web tier.
+// nodes.protected's default ('["main"]') belongs to the retired protected
+// list; every insert names the column, and a project created today starts
+// empty (docs/design/branch-protection.md §7).
 var consoleSteps = []ddl.Step{
 	{Name: "0001-console-tables", Up: func(q ddl.Q) error {
 		return q.Exec(schemaV1)
@@ -280,7 +283,7 @@ func (d *DB) CreateGroup(ctx context.Context, name string) (Node, error) {
 	if !ValidSegment(name) {
 		return Node{}, fmt.Errorf("%w: bad group name %q", ErrInvalid, name)
 	}
-	return d.insertNode(ctx, KindGroup, 0, name, "", Private, `["main"]`)
+	return d.insertNode(ctx, KindGroup, 0, name, "", Private, `[]`)
 }
 
 func (d *DB) CreateProject(ctx context.Context, groupID int64, name, repoUID string) (Node, error) {
@@ -290,7 +293,7 @@ func (d *DB) CreateProject(ctx context.Context, groupID int64, name, repoUID str
 	if repoUID == "" {
 		return Node{}, fmt.Errorf("%w: repo_uid required", ErrInvalid)
 	}
-	return d.insertNode(ctx, KindProject, groupID, name, repoUID, Private, `["main"]`)
+	return d.insertNode(ctx, KindProject, groupID, name, repoUID, Private, `[]`)
 }
 
 func (d *DB) CreateSubproject(ctx context.Context, projectID int64, path string) (Node, error) {
@@ -393,7 +396,9 @@ func (d *DB) SetVisibility(ctx context.Context, id int64, vis string) error {
 	return d.updateNode(ctx, id, "visibility", vis)
 }
 
-// SetProtected stores the protected-branch list (JSON array).
+// SetProtected stores a project's protected list (JSON array) — the retired
+// mechanism's remainder, which only the conversion empties
+// (docs/design/branch-protection.md §7).
 func (d *DB) SetProtected(ctx context.Context, id int64, branches []string) error {
 	for _, b := range branches {
 		if b == "" || strings.ContainsAny(b, " \t\n") {
@@ -407,7 +412,8 @@ func (d *DB) SetProtected(ctx context.Context, id int64, branches []string) erro
 	return d.updateNode(ctx, id, "protected", string(raw))
 }
 
-// ProtectedBranches decodes the project's protected list.
+// ProtectedBranches decodes the project's protected list: the names still
+// to become rules.
 func (n *Node) ProtectedBranches() []string {
 	var out []string
 	_ = json.Unmarshal([]byte(n.Protected), &out)

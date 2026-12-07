@@ -46,9 +46,9 @@ advertised OID 为 merge_commit**（可分享链接必须在 fresh clone 里可�
 
 | level | 直推与删除 | merge request 合并 |
 |---|---|---|
-| （无规则） | 按策略（developer+；console 快照的清单保护时 owner+） | 分支感知 CanPush（同直推语义） |
+| （无规则） | 按策略（developer+） | 分支感知 CanPush（同直推语义；个人分支归其主人） |
 | `protected` | 库 owner 直推，其他人拒；没人能删，owner 也不行；也没人能回滚 | developer+，且 approvals 达标（规则写几是几，没写是 0） |
-| `merge-request-only` | 谁都不能直推，库 owner 也在内；也不能删 | developer+，且 approvals 达标（不填是 1）；规则在合并路径上超越快照保护（否则默认 protected ["main"] 下形同虚设） |
+| `merge-request-only` | 谁都不能直推，库 owner 也在内；也不能删 | developer+，且 approvals 达标（不填是 1） |
 
 服务管理员不受规则约束，直推、删除、回滚、改规则都放行（合并路径上的审批数照数；API 面上带规则分支的回滚与删除照旧要 `force`）。写入者的档位由策略栈回答：策略层先裁（令牌域、成员门、个人命名空间、子树规则），放行的写者算开发者，库 owner 的三种来法（仓库记录上的人、直系 owner 档、经组继承的 owner 档）升到 owner；dev 面没有身份，人人都是开发者。规则按锚点链叠加（2026-12-08）：写一条目录时间线时，生效的是该分支在这一级锚点及其各级祖先上的规则，逐字段取严——根的规则管到每一级目录的同名分支，目录的规则只管自己与下级、放宽不了根的；子仓 clone 的推送、`refs/banyan/tree/<dir>` 投影推送、带 `sub` 的 commit 与 sync 都按链判定。
 
@@ -125,8 +125,8 @@ line, side, anchor_oid, resolved, resolved_by, created_at)`——ID 每 merge re
 - merge-request-only 规则不参与快照 v2——执法点即数据点，都在 gateway。
 - `protected` 档自 2026-12-07 起有自己的执法点（§3，T164）：直推、删除、合并都
   按规则的四个设置判。static 的全局清单（仅 admin，空仓首笔除外）2026-12-08
-  退役（T169，docs/gateway/authorization.md §2b）；console 快照的 per-repo 清单
-  （项目设置里的保护分支，owner+）随后在第 10 片退役，之前它仍是策略层的一份
-  判定。
+  退役（T169，docs/gateway/authorization.md §2b），console 快照的 per-repo 清单
+  （项目设置里的保护分支，owner+）同日退役（T170）：残留的清单在 console
+  启动时转成缺省规则，规则是唯一机制。
 - 预留-定稿间进程崩溃会留下 state=merged 而 merge_commit 为空的 merge request（诚实窗口，
   文档记录；恢复=手工 reopen）。

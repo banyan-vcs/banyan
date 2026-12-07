@@ -114,8 +114,9 @@ func (d *DB) CanFetch(ctx context.Context, u User, loc Location) (bool, error) {
 }
 
 // CanPush decides coarse push access: Developer at the requested anchor.
-// (Protected-branch and personal-branch precision lives in the gateway's
-// snapshot enforcement, docs/web/console.md §5.)
+// (The personal-branch rule lives in the gateway's snapshot enforcement,
+// docs/web/console.md §5; what a branch's rule says is the gateway's own
+// question after that, docs/design/branch-protection.md §4.)
 func (d *DB) CanPush(ctx context.Context, u User, loc Location) (bool, error) {
 	if u.ID == 0 {
 		return false, nil
@@ -142,8 +143,8 @@ func (d *DB) CanManageMembers(ctx context.Context, actor User, loc Location) (bo
 }
 
 // CanAdminProject gates project lifecycle actions (rename, visibility,
-// archive, protected config) and subproject registration: Maintainer or
-// above on the project chain.
+// archive) and subproject registration: Maintainer or above on the project
+// chain.
 func (d *DB) CanAdminProject(ctx context.Context, actor User, loc Location) (bool, error) {
 	if actor.Admin {
 		return true, nil
@@ -225,9 +226,8 @@ func (d *DB) BuildSnapshot(ctx context.Context) (auth.UpstreamSnapshot, error) {
 			return snap, err
 		}
 		r := auth.UpstreamRepo{
-			Public:            p.Visibility == Public,
-			ProtectedBranches: p.ProtectedBranches(),
-			Anchors:           map[string]auth.UpstreamAnchor{},
+			Public:  p.Visibility == Public,
+			Anchors: map[string]auth.UpstreamAnchor{},
 		}
 		for _, a := range anchors {
 			members := make(map[string]string, len(a.Members))

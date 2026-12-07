@@ -84,11 +84,12 @@ type UpstreamSnapshot struct {
 	Repos   map[string]UpstreamRepo `json:"repos"` // repo_uid → policy
 }
 
-// UpstreamRepo is one repository's policy surface.
+// UpstreamRepo is one repository's policy surface. Branch protection is
+// not in it: that is the gateway's own rules
+// (docs/design/branch-protection.md §7).
 type UpstreamRepo struct {
-	Public            bool                      `json:"public"`
-	ProtectedBranches []string                  `json:"protected_branches"`
-	Anchors           map[string]UpstreamAnchor `json:"anchors"` // "" = repo root
+	Public  bool                      `json:"public"`
+	Anchors map[string]UpstreamAnchor `json:"anchors"` // "" = repo root
 }
 
 // UpstreamAnchor carries the direct memberships at one anchor; effective
@@ -308,6 +309,10 @@ func (p *UpstreamPolicy) CanFetch(id Identity, repo, sub string) bool {
 	return p.effRole(id, r, wireSub(sub)) >= RoleRank("reporter")
 }
 
+// CanPush answers the policy's half of a push
+// (docs/design/branch-protection.md §4): the writer's role at the anchor
+// and the personal namespaces. What a branch's rule says is asked after
+// this at the enforcement point.
 func (p *UpstreamPolicy) CanPush(id Identity, repo, sub, branch string) bool {
 	r, ok := p.repo(repo)
 	if !ok || id.Anonymous() {
@@ -323,17 +328,9 @@ func (p *UpstreamPolicy) CanPush(id Identity, repo, sub, branch string) bool {
 	if owner, _, ok := strings.Cut(branch, "/"); ok && p.knownUser(owner) {
 		return owner == id.User || p.isAdmin(id)
 	}
-	// Protected branches guard the project's integration branch at the ROOT
-	// anchor. Subtree timelines have their own collaboration semantics
-	// (convergence queues, docs/design/workflow.md); pushing a subtree's main is ordinary
-	// anchor-granularity work, not an integration-branch move.
-	if sub == "" {
-		for _, b := range r.ProtectedBranches {
-			if b == branch {
-				return rank >= RoleRank("owner")
-			}
-		}
-	}
+	// What a branch's rule says is asked after this at the enforcement
+	// point (docs/design/branch-protection.md §4): the policy answers who
+	// is a developer here, the rule who may write that branch.
 	return rank >= RoleRank("developer")
 }
 
@@ -352,9 +349,9 @@ func (p *UpstreamPolicy) knownUser(u string) bool {
 }
 
 // CanAdmin (auth.AdminChecker): the console's global admins (snapshot
-// Admins). Repo ownership already grants push-to-protected — management of
-// the serving plane itself (repack, backup, cluster ops) stays with the
-// platform admins.
+// Admins). A repository's rules are its owner's to set
+// (docs/design/branch-protection.md §6); management of the serving plane
+// itself (repack, backup, cluster ops) stays with the platform admins.
 func (p *UpstreamPolicy) CanAdmin(id Identity, _ string) bool {
 	return !id.Anonymous() && p.isAdmin(id)
 }

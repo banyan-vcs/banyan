@@ -4,8 +4,8 @@
 > 的"分支保护三档"。设计对过三轮，取舍已定（§10）；实现按 §11 的切片逐个
 > 进行，已落地：第 1 片（T160）、第 2 片（T161）、第 3 片（T162）、第 4 片（T163、
 > T164）、第 5 片（T165）、第 6 片（T166）、第 7 片（T167）、第 8 片（T168）、
-> 第 9 片（T169）。子仓的分支面与 merge request 见
-> [subtree-parity.md](subtree-parity.md)。
+> 第 9 片（T169）、第 10 片（T170）——十片都已落地。子仓的分支面与 merge
+> request 见 [subtree-parity.md](subtree-parity.md)。
 
 merge request 落地时带进来的分支保护只有两档：`protected` 是一条记录，没有执法点；
 `merge-request-only` 才真拦人。部署级清单 `auth.protected_branches` 又在策略层另行
@@ -204,7 +204,9 @@ force-push 开关、改名、删仓、钩子这些管理面不动，仍是服务
 - console 的项目保护清单（`protected` 列，默认 `["main"]`）：console 启动时把每个项目
   清单里的名字转成该仓的缺省规则，然后清空这一列。靠"转完即空"保证幂等，重启不会把
   owner 特意删掉的规则又建回来。快照 v2 的 `protected_branches` 与 `UpstreamPolicy` 里
-  对应的 owner+ 判定随后删除。
+  对应的 owner+ 判定随后删除。实现时定下两处（2026-12-08，T170）：新建的项目不再带
+  缺省清单，与 §0 的"新仓库默认不加保护"一致；转换以 `console` 服务身份写规则，网关
+  拒写时该项目保留清单、启动后重试，已经带规则的名字不重写。
 
 ## 8. 契约、CLI 与 Web
 

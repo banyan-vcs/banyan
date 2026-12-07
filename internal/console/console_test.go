@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
@@ -259,8 +260,10 @@ func sha256Hex(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// T49g: the snapshot carries the raw surface — anchors with direct members,
-// protected defaults, public flag — for the gateway to aggregate.
+// T49g: the snapshot carries the raw surface — anchors with direct members
+// and the public flag — for the gateway to aggregate. The protected list
+// left it (T170, docs/design/branch-protection.md §7): protection is the
+// gateway's rules.
 func TestBuildSnapshot(t *testing.T) {
 	db := seed(t, map[string]map[string]Role{
 		"":    {"alice": RoleOwner},
@@ -275,10 +278,12 @@ func TestBuildSnapshot(t *testing.T) {
 	require.ElementsMatch(t, []string{"root", "console"}, snap.Admins)
 	require.ElementsMatch(t, []string{"root", "alice", "bob", "carol"}, snap.Users)
 
+	raw, err := json.Marshal(snap)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "protected_branches")
 	r, ok := snap.Repos["p_test01"]
 	require.True(t, ok)
 	require.False(t, r.Public)
-	require.Equal(t, []string{"main"}, r.ProtectedBranches)
 	require.Equal(t, map[string]string{"alice": "owner"}, r.Anchors[""].Members)
 	require.Equal(t, map[string]string{"bob": "maintainer"}, r.Anchors["a/b"].Members)
 	require.Empty(t, r.Anchors["a"].Members) // registered but memberless

@@ -164,9 +164,8 @@ them are in `references/json-and-errors.md`.
 8. Never self-approve. The author of a merge request cannot approve it or
    request changes on it; a second account has to.
 9. Protection is the server's. `branch rule ls` before writing to a branch
-   you did not create: a rule on it is what refuses the write. (Behind a
-   console, a project's settings may still protect every `main`.) A rule
-   is four settings:
+   you did not create: a rule on it is what refuses the write. A rule is
+   four settings:
    who pushes directly (`none`, `owner` or `developer`), who deletes,
    whether a rewind may land (`force push`), and the approvals a merge
    needs. The default rule is owner / none / off / 1 — the repository

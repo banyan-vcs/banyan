@@ -15,7 +15,6 @@ func testSnapshot() *UpstreamSnapshot {
 		Users:   []string{"root", "alice", "bob"},
 		Repos: map[string]UpstreamRepo{
 			"p_x": {
-				ProtectedBranches: []string{"main"},
 				Anchors: map[string]UpstreamAnchor{
 					"":             {Members: map[string]string{"alice": "owner", "bob": "developer"}},
 					"services/api": {Members: map[string]string{"carol": "maintainer"}},
@@ -77,10 +76,15 @@ func TestUpstreamPolicyDecisions(t *testing.T) {
 	require.False(t, p.CanFetch(idOf("carol"), "p_x", ""))
 	require.True(t, p.CanFetch(idOf("carol"), "p_x", "services/api"))
 
-	// Push: developer on ordinary branches, protected main needs owner.
+	// Push: a developer on any branch — main included, its name protects
+	// nothing at the policy layer (T170, docs/design/branch-protection.md
+	// §7); what a branch's rule says is the gateway's own question. Below
+	// developer nothing pushes.
 	require.True(t, p.CanPush(idOf("bob"), "p_x", "", "feature"))
-	require.False(t, p.CanPush(idOf("bob"), "p_x", "", "main"))
+	require.True(t, p.CanPush(idOf("bob"), "p_x", "", "main"))
 	require.True(t, p.CanPush(idOf("alice"), "p_x", "", "main"))
+	require.False(t, p.CanPush(idOf("carol"), "p_x", "", "feature"), "no role at the root")
+	require.True(t, p.CanPush(idOf("carol"), "p_x", "services/api", "main"), "maintainer at her anchor")
 	// Admin sees and does everything (docs/gateway/authorization.md §3).
 	require.True(t, p.CanPush(idOf("root"), "p_x", "", "main"))
 

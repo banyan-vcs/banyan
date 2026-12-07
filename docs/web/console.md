@@ -24,16 +24,17 @@ git/CLI/Web ──HTTP──▶ banyand console
                        │ 签名身份头（凭据不下放）
                        ▼
                      banyand（gateway：gitwire + rpc 核心）
-                       │ 深度执行：protected / personal / want 覆盖
+                       │ 深度执行：分支规则 / personal / want 覆盖
                        ▼
                      refs 服务 + ScatteredStore
 ```
 
 两层执行、互不重复：console 负责**身份 + 路径 + 仓库级粗粒度门**
 （无任何访问权的路径一律 404，不泄露存在性）；网关继续承担**深度
-检查**（保护分支、个人分支可见性、隐藏分支 want 覆盖、锚点粒度
-fetch 限制），依据是从 console 同步的快照（§5）。规则只在 console
-定义、以快照形态到达网关——延续 docs/gateway/authorization.md §4"规则永不复制到网关，
+检查**（分支规则、个人分支可见性、隐藏分支 want 覆盖、锚点粒度
+fetch 限制）。角色与可见性依据从 console 同步的快照（§5）；分支规则
+是网关自己的数据（docs/design/branch-protection.md），不经快照，经
+透传写入。延续 docs/gateway/authorization.md §4"规则永不复制到网关，
 网关跑同一抽象 + 同步的状态"的原则。
 
 代理纪律（T46 教训）：console 对 git 流量是**流式转发**
@@ -98,7 +99,7 @@ members(id, node_id, user_id, role, created_at,
 | 角色 | fetch | push | 管理动作 |
 |---|---|---|---|
 | Owner | ✓ | ✓ | 节点成员管理、删项目/子项目 |
-| Maintainer | ✓ | ✓ | 建子项目、protected 配置 |
+| Maintainer | ✓ | ✓ | 建子项目 |
 | Developer | ✓ | ✓ | — |
 | Reporter | ✓ | — | — |
 
@@ -122,10 +123,14 @@ effectiveRole(user, P) = max{ role | memberships(user, n), n ∈ chain(P) }
 
 管理动作的门：管某节点成员 = 链上任一 Owner 或实例 admin；建子项目
 = 链上任一 Maintainer+。解析成本 O(链长×一次索引查询)，链长 ≤ 16。
-**保护分支只在根锚点生效**（实现期定案）：它守的是项目集成分支；
-子树时间线有自己的协作语义（收敛队列，docs/design/workflow.md），推子树的 main 是
-锚点粒度的日常工作，不算动集成分支。单段子项目名不得占用网关运维
-子资源（placement/size/hooks/rename/force-push）与 `members`。
+分支保护是网关上的规则，不再是项目设置里的一份清单（2026-12-08 退役，
+T170，docs/design/branch-protection.md §7）：项目行上残留的清单在
+console 启动时转成该仓每个名字的缺省规则，转完即空，重启不会把 owner
+后来删掉的规则又建回来；新建的项目没有规则。规则经透传写
+（`PUT/DELETE /repos/{g}/{p}/branch-rules/{branch}`），写的人是根锚点上
+的 Owner 与实例 admin——这是网关的判定。根上的规则向下管到每个子项目
+锚点的同名分支。单段子项目名不得占用网关运维子资源（placement/size/
+hooks/rename/force-push/merge-requests/branch-rules/owner）与 `members`。
 
 ## 5. 认证与授权流
 
@@ -139,8 +144,9 @@ effectiveRole(user, P) = max{ role | memberships(user, n), n ∈ chain(P) }
   pseudo-identity `anonymous` 通过（单一执行路径，gitwire 不为
   匿名开口子）。
 - **快照 v2**：console 暴露 `/internal/authz/policy/v2`（集群内部面），
-  按 repo_uid 输出 {public, protected_branches, anchors{锚点→直接
-  成员}}与用户名/admin 集（个人分支归属判定）。网关侧 UpstreamPolicy
+  按 repo_uid 输出 {public, anchors{锚点→直接成员}}与用户名/admin 集
+  （个人分支归属判定）；分支保护不在快照里，自 T170 起是网关的规则。
+  网关侧 UpstreamPolicy
   以同一前缀-max 公式聚合；demo StaticPolicy 路径与格式不动。TTL 10s
   + 未知仓触发一次带限流的强制刷新 + **变更踢**：console 的每次
   策略变更同步 POST 网关 `/internal/authz/refresh`（管理动作零延迟
@@ -154,10 +160,10 @@ effectiveRole(user, P) = max{ role | memberships(user, n), n ∈ chain(P) }
 |---|---|
 | 自身 | `GET /me`（用户+可达项目树）、`GET/POST/DELETE /me/tokens` |
 | 实例 admin | `GET/POST /users`、`GET/POST /groups` |
-| 项目 | `GET/POST /repos/{group}/{project}`（POST 建项目=产品库+物理仓两跳）、`DELETE`（归档）、`PATCH`（改名/visibility） |
+| 项目 | `GET/POST /repos/{group}/{project}`（POST 建项目=产品库+物理仓两跳）、`DELETE`（归档）、`PATCH`（改名/visibility；`protected_branches` 已退役，带了答 400 并指向 branch-rules） |
 | 成员 | `GET/PUT/DELETE /repos/{g}/{p}[/path]/members/{user}`（body 带 role） |
 | 子项目 | `POST /repos/{g}/{p}/{path}`（可选 bootstrap） |
-| 透传 | 存储运维端点（repos 的 placement/size/hooks/repack、objects、fetch-trees…）console 做**参数映射**（逻辑名→repo_uid）后原样转发网关，CLI 无感切换 |
+| 透传 | 存储运维端点（repos 的 placement/size/hooks/repack、objects、fetch-trees…）与分支规则、库 owner（repos 的 branch-rules、owner）console 做**参数映射**（逻辑名→repo_uid）后原样转发网关，CLI 无感切换 |
 
 错误信封沿用 docs/gateway/service-api.md §3.2；无权限访问不存在的资源同样 404。
 
@@ -169,7 +175,9 @@ effectiveRole(user, P) = max{ role | memberships(user, n), n ∈ chain(P) }
 - **M6.2 ✅（2026-10-26）** console 服务（现 `banyand console` 子命令）：CRUD API + 逻辑路由 + 流式
   代理 + 签名身份 + 快照 v2 + 变更踢（/internal/authz/refresh）。
   测试 T50：真实 git 客户端经 console clone/push（根+子项目）；
-  保护分支 PATCH 即时生效；Reporter 拒 push；锚点级授予后过且根
+  规则经透传写入后即时生效（当时是保护分支清单的 PATCH，2026-12-08
+  随 T170 换成规则，清单在启动时转换）；Reporter 拒 push；锚点级
+  授予后过且根
   404；public 匿名 fetch；PAT 吊销即失效；64MiB 软限制下全链路
   存活（代理贡献经直连网关隔离实验证零）。banyand 侧 auth.upstream
   接线（与 remote/demo 模式互斥）。

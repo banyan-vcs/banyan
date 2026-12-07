@@ -19,7 +19,7 @@ type Role string
 const (
 	RoleReporter   Role = "reporter"   // fetch only
 	RoleDeveloper  Role = "developer"  // fetch + push
-	RoleMaintainer Role = "maintainer" // + subprojects, protected config
+	RoleMaintainer Role = "maintainer" // + subprojects
 	RoleOwner      Role = "owner"      // + members, delete
 )
 
@@ -89,9 +89,13 @@ type Node struct {
 	Segment    string
 	RepoUID    string // projects only: immutable physical repo name
 	Visibility string // projects only: "private" (default) | "public"
-	Protected  string // projects only: JSON array of protected branch names
-	Archived   bool
-	CreatedAt  int64
+	// Protected is a project's protected list on its way out: the names
+	// still to become the default rule on the gateway before the list is
+	// emptied (Server.ConvertProtected, docs/design/branch-protection.md
+	// §7). A project created today starts empty — protection is a rule now.
+	Protected string
+	Archived  bool
+	CreatedAt int64
 }
 
 const (

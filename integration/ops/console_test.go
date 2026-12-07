@@ -1,8 +1,9 @@
 // console_test.go (T50, docs/web/console.md): the product control plane end to end with
 // real git clients — logical {group}/{project}[/path] routing, PAT
 // authentication, additive inheritance (a subtree-only grant works at the
-// anchor), protected-branch deep enforcement on the gateway, public
-// visibility, token revocation, and the streaming-proxy memory discipline.
+// anchor), branch rules reached through the passthrough and enforced on the
+// gateway, public visibility, token revocation, and the streaming-proxy
+// memory discipline. T170 adds the retired protected list's conversion.
 package ops
 
 import (
@@ -41,6 +42,7 @@ import (
 type consoleStack struct {
 	gateway  *httptest.Server
 	console  *httptest.Server
+	cs       *console.Server
 	db       *console.DB
 	secret   []byte
 	objects  *storage.ObjectService
@@ -69,7 +71,8 @@ func newConsoleStack(t *testing.T) *consoleStack {
 
 	secret := []byte("it-console-secret")
 	csMux := http.NewServeMux()
-	console.NewServer(db, gateway.URL, secret).Register(csMux)
+	cs := console.NewServer(db, gateway.URL, secret)
+	cs.Register(csMux)
 	consoleSrv := httptest.NewServer(csMux)
 	t.Cleanup(consoleSrv.Close)
 
@@ -79,7 +82,7 @@ func newConsoleStack(t *testing.T) *consoleStack {
 	gw.Auth, api.Auth = up, up
 
 	return &consoleStack{
-		gateway: gateway, console: consoleSrv, db: db, secret: secret, objects: objects,
+		gateway: gateway, console: consoleSrv, cs: cs, db: db, secret: secret, objects: objects,
 		tokens: map[string]string{}, tokenIDs: map[string]int64{},
 	}
 }
@@ -174,23 +177,32 @@ func TestConsoleE2E(t *testing.T) {
 	support.Git(t, work, "add", ".")
 	support.Git(t, work, "commit", "-m", "init")
 
-	// The project default protects main; a developer cannot create it.
-	_, err := support.GitTry(work, "push", "origin", "HEAD:refs/heads/main")
-	require.Error(t, err, "protected main must reject a developer's first push")
-	code, _ = s.call(t, "PATCH", "/api/v1/repos/mobile/app", root, map[string][]string{"protected_branches": {}})
-	require.Equal(t, 200, code)
+	// A new project carries no rule, so the developer's first push to main
+	// lands (docs/design/branch-protection.md §0).
 	support.Git(t, work, "push", "origin", "HEAD:refs/heads/main")
 
-	// Re-arm protection: further developer pushes to main are denied by the
-	// gateway's deep check (snapshot v2 + signed identity).
-	code, _ = s.call(t, "PATCH", "/api/v1/repos/mobile/app", root, map[string][]string{"protected_branches": {"main"}})
-	require.Equal(t, 200, code)
+	// Protection is a rule on the gateway, reached through the console's
+	// passthrough like any other repository call. With the default rule on
+	// main the developer's next push bounces there, on the signed identity.
+	code, out = s.call(t, "PUT", "/api/v1/repos/mobile/app/branch-rules/main", root, map[string]any{"level": "protected"})
+	require.Equal(t, 200, code, "%v", out)
+	require.Equal(t, "owner", out["direct_push"])
 	support.Write(t, filepath.Join(work, "README.md"), "# app v2\n")
 	support.Git(t, work, "add", "README.md")
 	support.Git(t, work, "commit", "-m", "v2")
 	out2, err := support.GitTry(work, "push", "origin", "HEAD:refs/heads/main")
-	require.Error(t, err, "developer push to protected main must fail: %s", out2)
-	require.Contains(t, out2, "permission denied")
+	require.Error(t, err, "developer push to a ruled main must fail: %s", out2)
+	require.Contains(t, out2, "protected branch: open a merge request")
+
+	// The retired list is refused by name on the project PATCH (T170).
+	code, out = s.call(t, "PATCH", "/api/v1/repos/mobile/app", root, map[string]any{"protected_branches": []string{"main"}})
+	require.Equal(t, 400, code, "%v", out)
+	// The rule goes again before the subtree work below: a root rule reaches
+	// down to every directory's branch of the same name, and that work
+	// pushes main at its own anchor.
+	code, out = s.call(t, "DELETE", "/api/v1/repos/mobile/app/branch-rules/main", root, nil)
+	require.Equal(t, 200, code, "%v", out)
+	support.Git(t, work, "push", "origin", "HEAD:refs/heads/main")
 
 	// --- subproject: register services/auth, bob's subtree-only story ---
 	code, out = s.call(t, "POST", "/api/v1/repos/mobile/app/services/auth", root, nil)
@@ -245,6 +257,78 @@ func TestConsoleE2E(t *testing.T) {
 	require.Contains(t, out, "bytes")
 }
 
+// TestConsoleProtectedListsConvert (T170, docs/design/branch-protection.md
+// §7): the protected list a project carries from before becomes the default
+// rule on each named branch of its repository — written once, by the
+// console as its service identity — and from then on the rule is what
+// refuses a developer. Converted means empty: a rule the owner removes
+// afterwards is not rebuilt by the next conversion.
+func TestConsoleProtectedListsConvert(t *testing.T) {
+	support.NeedGit(t)
+	s := newConsoleStack(t)
+	root := s.addUser(t, "root", true)
+	s.addUser(t, "alice", false)
+	code, out := s.call(t, "POST", "/api/v1/groups", root, map[string]string{"name": "old"})
+	require.Equal(t, 201, code, "%v", out)
+	code, out = s.call(t, "POST", "/api/v1/repos/old", root, map[string]string{"name": "site"})
+	require.Equal(t, 201, code, "%v", out)
+	code, _ = s.call(t, "PUT", "/api/v1/repos/old/site/members/alice", root, map[string]string{"role": "developer"})
+	require.Equal(t, 200, code)
+	// The list the retired mechanism left on the project's row.
+	ctx := context.Background()
+	loc, err := s.db.Resolve(ctx, "old", "site", "")
+	require.NoError(t, err)
+	require.NoError(t, s.db.SetProtected(ctx, loc.Project.ID, []string{"main", "release"}))
+
+	// The repository's owner seeds it: main and release at one commit.
+	src := t.TempDir()
+	support.Git(t, src, "init", "-q", "-b", "main", ".")
+	support.Write(t, filepath.Join(src, "README.md"), "# site\n")
+	support.Git(t, src, "add", "-A")
+	support.Git(t, src, "commit", "-qm", "seed")
+	support.Git(t, src, "push", "-q", s.gitURL("/old/site.git", "root"), "main")
+	support.Git(t, src, "branch", "-q", "release")
+	support.Git(t, src, "push", "-q", s.gitURL("/old/site.git", "root"), "release")
+
+	// The conversion: both names carry the rule's defaults afterwards, and
+	// the list is gone.
+	require.NoError(t, s.cs.ConvertProtected(ctx))
+	code, out = s.call(t, "GET", "/api/v1/repos/old/site/branch-rules", root, nil)
+	require.Equal(t, 200, code, "%v", out)
+	rules, _ := out["rules"].([]any)
+	require.Len(t, rules, 2)
+	for _, raw := range rules {
+		rule, _ := raw.(map[string]any)
+		require.Equal(t, "owner", rule["direct_push"], "%v", rule)
+		require.Equal(t, "none", rule["delete"], "%v", rule)
+		require.Equal(t, float64(1), rule["approvals"], "%v", rule)
+	}
+	loc, err = s.db.Resolve(ctx, "old", "site", "")
+	require.NoError(t, err)
+	require.Empty(t, loc.Project.ProtectedBranches())
+
+	// The rule is what refuses the developer now — on the gateway, with the
+	// identity the console signed.
+	support.AppendLine(t, filepath.Join(src, "README.md"), "by alice\n")
+	support.Git(t, src, "commit", "-qam", "by alice")
+	pushed, err := support.GitTry(src, "push", "-q", s.gitURL("/old/site.git", "alice"), "main")
+	require.Error(t, err, "a developer does not push a converted branch: %s", pushed)
+	require.Contains(t, pushed, "protected branch: open a merge request")
+	pushed, err = support.GitTry(src, "push", "-q", s.gitURL("/old/site.git", "alice"), "main:release")
+	require.Error(t, err, "release too: %s", pushed)
+	require.Contains(t, pushed, "protected branch: open a merge request")
+	support.Git(t, src, "push", "-q", s.gitURL("/old/site.git", "root"), "main")
+
+	// Converted means empty: the owner removes main's rule, and a second
+	// conversion leaves it removed.
+	code, out = s.call(t, "DELETE", "/api/v1/repos/old/site/branch-rules/main", root, nil)
+	require.Equal(t, 200, code, "%v", out)
+	require.NoError(t, s.cs.ConvertProtected(ctx))
+	code, out = s.call(t, "GET", "/api/v1/repos/old/site/branch-rules", root, nil)
+	require.Equal(t, 200, code, "%v", out)
+	require.Len(t, out["rules"], 1)
+}
+
 // TestConsoleMemoryChain: the console proxy streams — a 20 MiB incompressible
 // clone through the product plane stays flat under a 64 MiB soft heap limit
 // (the T46 discipline extends to the new front).
@@ -285,8 +369,6 @@ func TestConsoleMemoryChain(t *testing.T) {
 	code, out = s.call(t, "POST", "/api/v1/repos/big", root, map[string]string{"name": "repo"})
 	require.Equal(t, 201, code, "%v", out)
 	code, _ = s.call(t, "PUT", "/api/v1/repos/big/repo/members/alice", root, map[string]string{"role": "developer"})
-	require.Equal(t, 200, code)
-	code, _ = s.call(t, "PATCH", "/api/v1/repos/big/repo", root, map[string][]string{"protected_branches": {}})
 	require.Equal(t, 200, code)
 
 	src := t.TempDir()
