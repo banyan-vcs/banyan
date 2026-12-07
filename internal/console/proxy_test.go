@@ -6,10 +6,12 @@ package console
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -68,6 +70,99 @@ func TestProxyRelaysCompleteBody(t *testing.T) {
 	got, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	require.Len(t, got, len(body))
+}
+
+// wideningBody holds the transport in the window TestProxyResponseOutlivesTheRequestBody
+// is about: after the request's last byte is on the wire and before the
+// read that follows it. raw is the server's own body, polled for its close.
+type wideningBody struct {
+	io.ReadCloser
+	raw   io.ReadCloser
+	stage int // 0: before the end, 1: every byte is out, 2: let through
+}
+
+func (b *wideningBody) Read(p []byte) (int, error) {
+	if b.stage == 2 {
+		return b.ReadCloser.Read(p)
+	}
+	if b.stage == 0 {
+		n, err := b.ReadCloser.Read(p)
+		if err != io.EOF {
+			return n, err
+		}
+		b.stage = 1
+		if n > 0 {
+			return n, nil // the end waits one read, so these bytes are written first
+		}
+	}
+	// Every byte is on the wire by now. Hold until the server has closed
+	// the client's request body — it does so when the handler writes the
+	// first bytes of the response — and answer the read as the body would
+	// have.
+	b.stage = 2
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := b.raw.Read(p); err == http.ErrBodyReadAfterClose {
+			break
+		}
+		if time.Now().After(deadline) {
+			return 0, errors.New("the server never closed the request body")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return b.ReadCloser.Read(p)
+}
+
+// TestProxyResponseOutlivesTheRequestBody — T171. The transport writes the
+// upstream request from its own goroutine: the body goes straight to the
+// connection, and once its last byte is out the transport reads the body
+// once more to learn where it ends. Between those two reads this server
+// may already be answering — the handler has the upstream's first bytes
+// and writes them, and net/http closes the request body of a request it
+// considers read. The read of a closed body is http.ErrBodyReadAfterClose,
+// which the transport takes for a failed request write and answers by
+// closing the upstream connection: under a response that was streaming
+// fine. The client's clone ends with "transfer closed with outstanding
+// read data remaining". The window is a few instructions wide; only a
+// loaded machine loses it (CI lost roughly one clone in three, a quiet
+// one never). The test widens it to a certainty: the request's end must
+// not reach the upstream's connection as a failure.
+func TestProxyResponseOutlivesTheRequestBody(t *testing.T) {
+	const responseSize = 256 << 10
+	payload := bytes.Repeat([]byte{0x5a}, 64<<10)
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, err := io.Copy(io.Discard, r.Body)
+		require.NoError(t, err)
+		require.Equal(t, int64(len(payload)), got, "the upstream must get the whole request")
+		w.Header().Set("Content-Type", "application/x-git-upload-pack-result")
+		w.WriteHeader(http.StatusOK)
+		chunk := bytes.Repeat([]byte{0x2e}, 16<<10)
+		for sent := 0; sent < responseSize; sent += len(chunk) {
+			_, _ = w.Write(chunk)
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush() // the handler relays while the request's end is still unsettled
+			}
+		}
+	}))
+	defer gw.Close()
+
+	s := &Server{Gateway: gw.URL, Secret: []byte("t-secret")}
+	orig := upstreamBody
+	upstreamBody = func(r *http.Request) io.ReadCloser {
+		return &wideningBody{ReadCloser: orig(r), raw: r.Body}
+	}
+	t.Cleanup(func() { upstreamBody = orig })
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.proxyToGateway(w, r, "/r/p_test01.git/git-upload-pack", "", "alice")
+	}))
+	defer front.Close()
+
+	resp, err := http.Post(front.URL, "application/x-git-upload-pack-request", bytes.NewReader(payload))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	got, err := io.ReadAll(resp.Body)
+	require.NoError(t, err, "a request whose body the server closed early is not a failed write: the response must arrive whole")
+	require.Len(t, got, responseSize)
 }
 
 // TestProxyAbortsOnImmediateUpstreamDeath: headers arrive, then the gateway

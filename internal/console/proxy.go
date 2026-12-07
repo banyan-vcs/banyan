@@ -149,6 +149,51 @@ var hopHeaders = []string{
 	"Proxy-Authorization", "Te", "Trailer", "Transfer-Encoding", "Upgrade",
 }
 
+// clientBody is the client's request body as the upstream request carries it.
+//
+// The transport writes the upstream request from its own goroutine: the
+// body goes straight to the connection, and once its last byte is out the
+// transport reads the body once more to learn where it ends. Between those
+// two reads this server may already be answering — the handler has the
+// upstream's first bytes and writes them, and net/http closes the request
+// body of a request it considers read (chunkWriter.writeHeader). The read
+// of a closed body is http.ErrBodyReadAfterClose, which the transport takes
+// for a failed request write and answers by closing the upstream
+// connection — under a response that was streaming fine: the client's
+// clone ends with "transfer closed with outstanding read data remaining"
+// (pitfall 79, its loud form). The window is a few instructions wide;
+// only a loaded machine loses it — CI lost roughly one clone in three, a
+// quiet one never.
+//
+// The body here remembers the end it delivered: what the transport asks
+// after that is answered without the server's body. A body the server
+// closes before its end is still an error — those bytes never reached the
+// upstream, and the request is not the one the client sent.
+type clientBody struct {
+	io.ReadCloser
+	ended bool // the transport's goroutine alone reads and writes it
+}
+
+func (b *clientBody) Read(p []byte) (int, error) {
+	if b.ended {
+		return 0, io.EOF
+	}
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF {
+		b.ended = true
+	}
+	return n, err
+}
+
+// upstreamBody answers the body the upstream request carries for a client
+// request. A test swaps it to widen the window clientBody closes.
+var upstreamBody = func(r *http.Request) io.ReadCloser {
+	if r.Body == nil || r.Body == http.NoBody {
+		return r.Body
+	}
+	return &clientBody{ReadCloser: r.Body}
+}
+
 // proxyToGateway streams one request to the gateway under a signed identity.
 // Bodies flow through chunk-by-chunk (no whole-buffer anywhere — the T46
 // discipline applies to the product plane as much as to the storage plane),
@@ -158,7 +203,7 @@ func (s *Server) proxyToGateway(w http.ResponseWriter, r *http.Request, path, qu
 	if query != "" {
 		url += "?" + query
 	}
-	out, err := http.NewRequestWithContext(r.Context(), r.Method, url, r.Body)
+	out, err := http.NewRequestWithContext(r.Context(), r.Method, url, upstreamBody(r))
 	if err != nil {
 		http.Error(w, "proxy: "+err.Error(), http.StatusInternalServerError)
 		return
