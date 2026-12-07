@@ -117,12 +117,16 @@ the second one fails the first stays, and the message says so.
 
 branch protection: ls | set | delete
 
-A branch rule is a branch's protection level and the approvals a merge
-into it needs. protected: a record that owners push to the branch
-directly; who actually may push is the deployment's policy (the console
-project's protected branches, or auth protected_branches), not this rule.
-merge-request-only: nobody does; changes arrive through a merge request
-with the approvals, and one is the default.
+A branch rule is a branch's protection and the approvals a merge into
+it needs. protected: the repository owner pushes to the branch directly,
+nobody else does, and nobody deletes it. merge-request-only: nobody
+pushes, the owner included; changes arrive through a merge request. Under
+either a merge request is any developer's to merge once the approvals
+stand, and a service administrator stands above the rule. A branch
+without a rule takes the deployment's own policy.
+
+Setting and removing a rule takes the repository owner or a service
+administrator.
 
 The repository is -R's, or the enclosing workspace's.
 
@@ -150,7 +154,7 @@ Flags:
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
-| `--approvals` | int |  | approvals a merge into the branch needs, 0 to 9 (default: 1 for merge-request-only) |
+| `--approvals` | int |  | approvals a merge into the branch needs, 0 to 9, under either level (0 means 1 for merge-request-only) |
 | `--level` | string |  | protected or merge-request-only (required) |
 
 ## banyan cat

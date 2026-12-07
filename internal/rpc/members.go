@@ -117,7 +117,7 @@ func (s *Server) handleRepoMembers(w http.ResponseWriter, r *http.Request, repo 
 		if !ok {
 			return
 		}
-		if !s.requireRepoOwner(w, r, repo) {
+		if !s.requireRepoOwner(w, r, repo, "membership") {
 			return
 		}
 		if err := mstore.SetRepoMember(r.Context(), repo, meta.Member{

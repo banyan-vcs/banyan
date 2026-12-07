@@ -339,8 +339,8 @@ export const zh: Record<string, string> = {
   disabled: "已禁用",
   "Branch Protection": "分支保护",
   "Rules": "规则",
-  "{0} is a record that owners push directly — who may push is the deployment's policy, not this rule; {1} accepts no direct push at all — merge requests with the approval count are the only way in.":
-    "{0} 只是记下 owner 可直推——谁能推由部署自己的策略决定，不是这条规则；{1} 完全不接受直推——达到审批数的合并请求是唯一入口。",
+  "{0}: the repository owner pushes directly, nobody else does, and nobody deletes the branch; {1}: nobody pushes, the owner included. Under either, a merge request with the rule's approvals is the way in, and a service administrator stands above the rule.":
+    "{0}：库 owner 可以直推，其他人不行，而且谁都不能删这个分支；{1}：谁都不能直推，库 owner 也不行。两种之下，凑齐规则所要审批数的合并请求都是入口，服务管理员不受规则约束。",
   level: "级别",
   clear: "清除",
   "branch…": "分支…",

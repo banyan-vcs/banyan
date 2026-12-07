@@ -1,9 +1,9 @@
-// merge request protection matrix (docs/design/merge-requests.md): the merge-request-only level
-// rejects EVERY direct write — git push, JSON ref CAS, the commit API —
-// even from the admin; the merge-request path is the only way in, and its
-// approval gate counts other people. A protected target keeps the snapshot
-// semantics: merging demands owner rank, the same permission a direct push
-// would need.
+// merge request protection matrix (docs/design/branch-protection.md §4): a
+// rule refuses every direct write — git push, JSON ref CAS, the commit API —
+// from everybody but a service administrator, who stands above the rules;
+// the merge request path is the way in, and its approval gate counts other
+// people. A target without a rule keeps the snapshot semantics: merging
+// demands the rank a direct push would need.
 package authz
 
 import (
@@ -53,44 +53,67 @@ func errmsg(res map[string]any) string {
 func TestMergeRequestBranchProtection(t *testing.T) {
 	support.NeedGit(t)
 	s, _ := newAuthServer(t)
+	admin := credURL(s, "admin", "x", "/r/rulegate.git")
+	alice := credURL(s, "alice", "a", "/r/rulegate.git")
 
-	// Seed main as admin, branch feat as admin (ordinary branches: any
-	// authenticated pusher with rank — StaticPolicy grants all users
-	// developer rank on ordinary branches).
+	// Seed main as admin (snapshot-protected on this plane), and feat and
+	// stage off it — ordinary branches a developer may push.
 	src := t.TempDir()
 	support.Git(t, src, "init", "-q", "-b", "main", ".")
 	support.Write(t, filepath.Join(src, "f.txt"), "base\n")
 	support.Git(t, src, "add", "-A")
 	support.Git(t, src, "commit", "-qm", "seed")
-	support.Git(t, src, "push", "-q", credURL(s, "admin", "x", "/r/rulegate.git"), "main")
+	support.Git(t, src, "push", "-q", admin, "main")
 	support.Git(t, src, "checkout", "-q", "-b", "feat")
 	support.Write(t, filepath.Join(src, "g.txt"), "feat\n")
 	support.Git(t, src, "add", "-A")
 	support.Git(t, src, "commit", "-qm", "feat")
-	support.Git(t, src, "push", "-q", credURL(s, "admin", "x", "/r/rulegate.git"), "feat")
+	support.Git(t, src, "push", "-q", admin, "feat")
+	support.Git(t, src, "checkout", "-q", "-b", "stage", "main")
+	support.Git(t, src, "push", "-q", admin, "stage")
+	seed := strings.TrimSpace(support.Git(t, src, "rev-parse", "stage"))
 
-	// merge-request-only on main (admin writes the rule).
-	code, rule := mergeRequestAPI(t, s, "admin", "x", "PUT", "/api/v1/repos/rulegate/branch-rules/main",
-		map[string]any{"level": "merge-request-only", "approvals": 1})
-	require.Equal(t, 200, code, "%v", rule)
+	// merge-request-only on main, on stage — a branch the snapshot does not
+	// protect, so the rule is the only thing refusing a developer there —
+	// and on a branch that does not exist yet (admin writes the rules).
+	for _, branch := range []string{"main", "stage", "api-made"} {
+		code, rule := mergeRequestAPI(t, s, "admin", "x", "PUT", "/api/v1/repos/rulegate/branch-rules/"+branch,
+			map[string]any{"level": "merge-request-only", "approvals": 1})
+		require.Equal(t, 200, code, "%v", rule)
+	}
 
-	// Direct git push bounces for EVERYONE — the admin included.
+	// A developer's direct push bounces on the rule — over git...
+	support.Git(t, src, "commit", "-q", "--allow-empty", "-m", "stage moves")
+	out, err := support.GitTry(src, "push", alice, "stage")
+	require.Error(t, err, "the developer's direct push must bounce: %s", out)
+	require.Contains(t, out, "protected branch: open a merge request")
+
+	// ...through the JSON ref CAS, for an update and for a branch born
+	// under its rule...
+	code, res := mergeRequestAPI(t, s, "alice", "a", "POST", "/api/v1/refs",
+		map[string]any{"repo": "rulegate", "name": "refs/heads/stage", "old": seed, "new": "0000000000000000000000000000000000000001"})
+	require.Equal(t, 403, code, "%v", res)
+	require.Contains(t, errmsg(res), "protected branch: open a merge request")
+	code, res = mergeRequestAPI(t, s, "alice", "a", "POST", "/api/v1/refs",
+		map[string]any{"repo": "rulegate", "name": "refs/heads/api-made", "new": seed})
+	require.Equal(t, 403, code, "%v", res)
+	require.Contains(t, errmsg(res), "protected branch: open a merge request")
+
+	// ...and through the commit API.
+	code, res = mergeRequestAPI(t, s, "alice", "a", "POST", "/api/v1/commit",
+		map[string]any{"repo": "rulegate", "branch": "stage", "message": "api commit", "changes": []map[string]any{}})
+	require.Equal(t, 403, code, "%v", res)
+	require.Contains(t, errmsg(res), "protected branch: open a merge request")
+
+	// The rule does not bind a service administrator: the same writes go
+	// through — the branch is born, and main takes a direct push.
+	code, res = mergeRequestAPI(t, s, "admin", "x", "POST", "/api/v1/refs",
+		map[string]any{"repo": "rulegate", "name": "refs/heads/api-made", "new": seed})
+	require.Equal(t, 200, code, "%v", res)
 	support.Git(t, src, "checkout", "-q", "main")
 	support.Write(t, filepath.Join(src, "f.txt"), "direct\n")
-	support.Git(t, src, "commit", "-qam", "direct push attempt")
-	out, err := support.GitTry(src, "push", credURL(s, "admin", "x", "/r/rulegate.git"), "main")
-	require.Error(t, err, "the admin's direct push must bounce: %s", out)
-	require.Contains(t, out, "merge-request-only: merge via a merge request")
-
-	// The JSON ref CAS and the commit API are fenced the same way.
-	code, res := mergeRequestAPI(t, s, "admin", "x", "POST", "/api/v1/refs",
-		map[string]any{"repo": "rulegate", "name": "refs/heads/main", "new": "0000000000000000000000000000000000000001"})
-	require.Equal(t, 403, code, "%v", res)
-	require.Contains(t, errmsg(res), "merge-request-only")
-	code, res = mergeRequestAPI(t, s, "admin", "x", "POST", "/api/v1/commit",
-		map[string]any{"repo": "rulegate", "message": "api commit", "changes": []map[string]any{}})
-	require.Equal(t, 403, code, "%v", res)
-	require.Contains(t, errmsg(res), "merge-request-only")
+	support.Git(t, src, "commit", "-qam", "direct push by the administrator")
+	support.Git(t, src, "push", "-q", admin, "main")
 
 	// The merge request path works: alice opens, bob approves (the author cannot),
 	// alice merges — the approval count is the gate, not rank.
@@ -111,12 +134,18 @@ func TestMergeRequestBranchProtection(t *testing.T) {
 	mergeOID, _ := merged["merge_commit"].(string)
 	require.NotEmpty(t, mergeOID)
 
-	// The merged main carries both sides, and the rule still fences the
-	// next direct push.
-	remote := support.Git(t, t.TempDir(), "ls-remote", credURL(s, "admin", "x", "/r/rulegate.git"), "refs/heads/main")
+	// The merged main carries both sides — the administrator's direct push
+	// and the request — and the rule outlives it: still fencing a
+	// developer's direct push.
+	remote := support.Git(t, t.TempDir(), "ls-remote", admin, "refs/heads/main")
 	require.Contains(t, remote, mergeOID)
-	out, err = support.GitTry(src, "push", credURL(s, "admin", "x", "/r/rulegate.git"), "main")
-	require.Error(t, err, "still merge-request-only after the merge: %s", out)
+	landed := t.TempDir()
+	support.Git(t, "", "clone", "-q", admin, landed)
+	require.Contains(t, support.ReadFile(t, filepath.Join(landed, "f.txt")), "direct")
+	require.Contains(t, support.ReadFile(t, filepath.Join(landed, "g.txt")), "feat")
+	out, err = support.GitTry(src, "push", alice, "stage")
+	require.Error(t, err, "still fenced after the merge: %s", out)
+	require.Contains(t, out, "protected branch: open a merge request")
 }
 
 func TestMergeRequestProtectedTargetNeedsOwner(t *testing.T) {
@@ -149,27 +178,31 @@ func TestMergeRequestProtectedTargetNeedsOwner(t *testing.T) {
 }
 
 // TestMergeRequestRuleGatesAndWithdrawal: the rule surface's rank gates (members
-// read, admins write), the exact-branch scoping of an merge-request-only rule (other
-// branches push freely, the ruled branch survives deletion), and the live
-// approval bar — a withdrawn approval re-arms the merge refusal.
+// read, the repository owner and the administrators write), the exact-branch scoping of an
+// merge-request-only rule (other branches push freely, the ruled branch survives a
+// developer's deletion), the default branch's own guard, and the live approval
+// bar — a withdrawn approval re-arms the merge refusal.
 func TestMergeRequestRuleGatesAndWithdrawal(t *testing.T) {
 	support.NeedGit(t)
 	s, _ := newAuthServer(t)
+	admin := credURL(s, "admin", "x", "/r/withdrawal.git")
+	alice := credURL(s, "alice", "a", "/r/withdrawal.git")
 
 	src := t.TempDir()
 	support.Git(t, src, "init", "-q", "-b", "main", ".")
 	support.Write(t, filepath.Join(src, "f.txt"), "base\n")
 	support.Git(t, src, "add", "-A")
 	support.Git(t, src, "commit", "-qm", "seed")
-	support.Git(t, src, "push", "-q", credURL(s, "admin", "x", "/r/withdrawal.git"), "main")
+	support.Git(t, src, "push", "-q", admin, "main")
 	support.Git(t, src, "checkout", "-q", "-b", "feat")
 	support.Write(t, filepath.Join(src, "g.txt"), "feat\n")
 	support.Git(t, src, "add", "-A")
 	support.Git(t, src, "commit", "-qm", "feat")
-	support.Git(t, src, "push", "-q", credURL(s, "admin", "x", "/r/withdrawal.git"), "feat")
+	support.Git(t, src, "push", "-q", admin, "feat")
 
-	// Rule management: members read (the settings page renders for them),
-	// only admins write.
+	// Rule management: members read (the settings page renders for them);
+	// the owner — admin here, whose push created the repository — and the
+	// administrators write. alice is neither.
 	code, res := mergeRequestAPI(t, s, "alice", "a", "PUT", "/api/v1/repos/withdrawal/branch-rules/main",
 		map[string]any{"level": "merge-request-only", "approvals": 1})
 	require.Equal(t, 403, code, "a developer cannot write rules", "%v", res)
@@ -184,15 +217,29 @@ func TestMergeRequestRuleGatesAndWithdrawal(t *testing.T) {
 	require.Equal(t, 200, code)
 	require.Len(t, rules["rules"], 1)
 
-	// Exact-branch scoping: main is fenced (updates AND deletion bounce),
-	// feat pushes freely.
+	// Exact-branch scoping: feat pushes freely; stage, ruled the same way,
+	// survives a developer's deletion — the rule's delete row — while the
+	// administrator's goes through, above the rule.
+	support.Git(t, src, "checkout", "-q", "main")
+	support.Git(t, src, "branch", "stage")
+	support.Git(t, src, "push", "-q", admin, "stage")
+	code, res = mergeRequestAPI(t, s, "admin", "x", "PUT", "/api/v1/repos/withdrawal/branch-rules/stage",
+		map[string]any{"level": "merge-request-only", "approvals": 1})
+	require.Equal(t, 200, code, "%v", res)
 	support.Git(t, src, "checkout", "-q", "feat")
 	support.Write(t, filepath.Join(src, "g.txt"), "feat2\n")
 	support.Git(t, src, "commit", "-qam", "feat moves")
-	support.Git(t, src, "push", "-q", credURL(s, "admin", "x", "/r/withdrawal.git"), "feat")
-	out, err := support.GitTry(src, "push", credURL(s, "admin", "x", "/r/withdrawal.git"), ":main")
-	require.Error(t, err, "deleting an merge-request-only branch must bounce: %s", out)
-	require.Contains(t, out, "merge-request-only: merge via a merge request")
+	support.Git(t, src, "push", "-q", admin, "feat")
+	out, err := support.GitTry(src, "push", alice, ":stage")
+	require.Error(t, err, "deleting a ruled branch must bounce: %s", out)
+	require.Contains(t, out, "protected branch: deletion is blocked")
+	support.Git(t, src, "push", "-q", admin, ":stage")
+
+	// The default branch is not deleted over git by anyone: the wire cannot
+	// carry the force the API demands for it.
+	out, err = support.GitTry(src, "push", admin, ":main")
+	require.Error(t, err, "the default branch must bounce: %s", out)
+	require.Contains(t, out, "the default branch is not deleted over git")
 
 	// The live approval bar: approve, withdraw (the count drops), refuse,
 	// re-approve, land.
@@ -212,9 +259,17 @@ func TestMergeRequestRuleGatesAndWithdrawal(t *testing.T) {
 	require.Equal(t, 200, code, "%v", merged)
 	require.Equal(t, "merged", merged["state"])
 
-	// The rule outlives the merge — still listed, still fencing.
-	out, err = support.GitTry(src, "push", credURL(s, "admin", "x", "/r/withdrawal.git"), "main")
-	require.Error(t, err, "still merge-request-only after the merge: %s", out)
+	// The rule outlives the merge — still listed (stage's outlives its
+	// branch too, until it is removed) — and does not bind the
+	// administrator, whose direct push now lands.
+	code, rules = mergeRequestAPI(t, s, "alice", "a", "GET", "/api/v1/repos/withdrawal/branch-rules", nil)
+	require.Equal(t, 200, code)
+	require.Len(t, rules["rules"], 2)
+	support.Git(t, src, "checkout", "-q", "main")
+	support.Git(t, src, "pull", "-q", admin, "main")
+	support.Write(t, filepath.Join(src, "f.txt"), "after the merge\n")
+	support.Git(t, src, "commit", "-qam", "administrator after the merge")
+	support.Git(t, src, "push", "-q", admin, "main")
 }
 
 // TestMergeRequestTokenScopeCeiling: PAT scopes ride the merge request face unchanged — a read

@@ -107,7 +107,7 @@ func (s *Server) handleRepoGroup(w http.ResponseWriter, r *http.Request, repo st
 			writeServiceErr(w, err)
 			return
 		}
-		if !s.requireRepoOwner(w, r, repo) {
+		if !s.requireRepoOwner(w, r, repo, "membership") {
 			return
 		}
 		if err := gs.SetRepoGroup(r.Context(), repo, req.Group); err != nil {

@@ -1,0 +1,121 @@
+package meta
+
+// Judging one write against a rule (docs/design/branch-protection.md §4).
+//
+// The judgement is a pure function of three things — the rule, what the
+// writer does to the timeline, and where the writer stands — so every
+// enforcement point (the git wire's receive-pack, the ref CAS, the commit
+// and sync APIs) asks the same question and gets the same answer. Who the
+// writer is gets settled before the question is asked (auth.WriteRank): the
+// policy stack has already admitted the write, and a service administrator
+// never reaches the table.
+
+import (
+	"context"
+
+	"github.com/banyan-vcs/banyan/internal/model"
+)
+
+// Write is what a writer does to one timeline. Creating a branch and moving
+// it forward sit on the same row of the table, so they are not told apart;
+// a deletion is judged before anything else.
+type Write struct {
+	// Rewind is an update that is not a fast-forward.
+	Rewind bool
+	// Delete removes the timeline.
+	Delete bool
+}
+
+// The reasons a rule refuses a write. They are values, not prose: the API's
+// error and the git face's report line are both chosen by them.
+const (
+	RefuseMergeRequest = "merge-request-required"
+	RefuseForcePush    = "force-push-blocked"
+	RefuseDelete       = "delete-blocked"
+)
+
+// Judge answers why a writer of rank — RuleOwner, or RuleDeveloper for
+// anybody the policy admits — may not make the write on a branch under this
+// rule; "" admits it. A rule names the narrowest circle that lets the
+// writer in (admits), a rewind needs the rule's own leave on top of the
+// push, and a writer who is nobody (RuleNone, or an unknown value) is
+// refused every write.
+func (r BranchRule) Judge(rank string, w Write) string {
+	setting, refusal := r.DirectPush, RefuseMergeRequest
+	if w.Delete {
+		setting, refusal = r.Delete, RefuseDelete
+	}
+	if !admits(setting, rank) {
+		return refusal
+	}
+	if !w.Delete && w.Rewind && !r.ForcePush {
+		return RefuseForcePush
+	}
+	return ""
+}
+
+// admits answers whether a rule's setting lets the writer in. The three
+// values name circles that widen — nobody, the repository owner, every
+// developer with the owner among them — and a writer stands at the narrowest
+// circle that holds them: an owner clears "owner" and "developer" alike, a
+// developer clears "developer" only.
+func admits(setting, rank string) bool {
+	return RuleRankVal(setting) > 0 && RuleRankVal(rank) > 0 && RuleRankVal(setting) >= RuleRankVal(rank)
+}
+
+// RefusalText is the sentence a refusal explains itself with — the same on
+// the git face and in the API's message.
+func RefusalText(reason string) string {
+	switch reason {
+	case RefuseForcePush:
+		return "non-fast-forward: update would rewind the timeline"
+	case RefuseDelete:
+		return "protected branch: deletion is blocked"
+	case RefuseMergeRequest:
+		return "protected branch: open a merge request"
+	}
+	return "protected branch"
+}
+
+// RuleSet is a repository's rules read once and matched in memory: a push
+// reads them per push, not per ref.
+type RuleSet struct {
+	rules map[branchRuleKey]BranchRule
+}
+
+// LoadRules reads a repository's rules for matching. A metadata plane that
+// keeps no rules answers an empty set — nothing is protected there.
+func LoadRules(ctx context.Context, rs BranchRuleStore, repo string) (*RuleSet, error) {
+	set := &RuleSet{rules: map[branchRuleKey]BranchRule{}}
+	if rs == nil {
+		return set, nil
+	}
+	rules, err := rs.BranchRules(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rules {
+		set.rules[branchRuleKey{ruleAnchor(r.Anchor), r.Branch}] = r
+	}
+	return set, nil
+}
+
+// At answers the rule set on the timeline (anchor, branch).
+func (set *RuleSet) At(anchor model.AnchorPath, branch string) (BranchRule, bool) {
+	if set == nil {
+		return BranchRule{}, false
+	}
+	r, ok := set.rules[branchRuleKey{ruleAnchor(anchor), branch}]
+	return r, ok
+}
+
+// Refusal judges a write to the timeline (anchor, branch): the reason its
+// rule refuses the writer, or "" when the timeline carries no rule or the
+// writer clears it.
+func (set *RuleSet) Refusal(anchor model.AnchorPath, branch, rank string, w Write) string {
+	rule, ok := set.At(anchor, branch)
+	if !ok {
+		return ""
+	}
+	return rule.Judge(rank, w)
+}

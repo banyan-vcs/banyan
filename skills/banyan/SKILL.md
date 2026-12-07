@@ -164,11 +164,13 @@ them are in `references/json-and-errors.md`.
 9. Protection is the server's. `branch rule ls` before writing to a branch
    you did not create, and expect the default branch to be protected even
    without a rule of its own: the server may protect every `main` (a
-   repository's first commit excepted, rule 4).
-   `merge-request-only` means the change has to arrive as a merge request
-   with its approvals, from anyone, administrators included. `protected`
-   is a record only: whether owners push directly is the deployment's
-   policy, not the rule.
+   repository's first commit excepted, rule 4). `protected` means the
+   repository owner pushes directly and nobody else does; nobody deletes
+   the branch. `merge-request-only` means nobody pushes, the owner
+   included. Under either, the change arrives as a merge request that any
+   developer merges once its approvals stand, and a service administrator
+   is above the rule. Rules are the repository owner's or a service
+   administrator's to set and to remove.
 
 ## Ask first
 

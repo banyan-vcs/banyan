@@ -3,15 +3,15 @@
 // protection rules at /api/v1/repos/<repo>/branch-rules[/<branch>], and
 // the workspace-wide list at /api/v1/merge-requests (the console sidebar's
 // cross-repo view). Read routes answer any authenticated caller; every
-// mutation needs push rank, and the merge action additionally mirrors the
-// target rule's direct-push semantics (a protected target merges at owner
-// rank, the exact permission a direct push would demand). The merge-request-only
-// level takes no extra rank gate here by design: its gate IS the approval
-// count, enforced in the service.
+// mutation needs push rank. A target under a branch rule takes the merge
+// request as its declared way in: any developer merges, and the rule's
+// approvals are the gate (the service counts them, docs/design/branch-protection.md
+// §4). A target without a rule takes the policy's own protection. The
+// direct writes — commit, ref CAS, sync — ask the rule the same question
+// the git wire does (ruleRefusal).
 package rpc
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banyan-vcs/banyan/internal/auth"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
 )
@@ -39,25 +40,52 @@ func (s *Server) actingUser(w http.ResponseWriter, r *http.Request) (string, boo
 	return id.User, true
 }
 
-// mergeRequestOnly reports whether the root's branch carries an merge-request-only rule — shared by
-// the commit and ref-CAS endpoints with the git wire's receive-pack gate
-// (nobody pushes an merge-request-only branch directly, docs/design/merge-requests.md).
-func (s *Server) mergeRequestOnly(ctx context.Context, repo, branch string) bool {
-	rs, ok := s.Meta.(meta.BranchRuleStore)
-	if !ok || branch == "" {
-		return false
+// subAnchor reads a request's sub as an anchor; ok is false for a malformed
+// one, which the service refuses with its own message.
+func subAnchor(sub string) (anchor model.AnchorPath, ok bool) {
+	if sub == "" {
+		return model.RootAnchor, true
 	}
-	rule, has, err := rs.BranchRuleOf(ctx, repo, model.RootAnchor, branch)
-	return err == nil && has && rule.Level == meta.RuleMergeRequestOnly
+	anchor, err := model.ParseAnchorPath(sub)
+	return anchor, err == nil
 }
 
-// handleMergeRequests serves the repo's merge request collection and per-request
-// actions. parts is the path after /api/v1/repos/ (["<repo>",
-// "merge-requests", ...]).
-// rejectMergeRequestOnly answers the 403 every direct write to an merge-request-only branch gets.
-func (s *Server) rejectMergeRequestOnly(w http.ResponseWriter, branch string) {
+// ruleRefusal answers why a branch rule refuses the caller's write to the
+// timeline (anchor, branch) — "" when it may go on. It is the API's twin of
+// the git wire's gate (docs/design/branch-protection.md §4): the caller has
+// cleared requirePush by now, so they are at least a developer, the owner
+// question raises that to owner, and a service administrator stands above
+// the rules. The dev plane has no identity: everybody is a developer. A
+// rule store that cannot be read is an error, never a pass.
+func (s *Server) ruleRefusal(r *http.Request, repo string, anchor model.AnchorPath, branch string, w meta.Write) (string, error) {
+	rs, ok := s.Meta.(meta.BranchRuleStore)
+	if !ok || branch == "" {
+		return "", nil
+	}
+	var id auth.Identity
+	if s.Auth != nil {
+		id = s.Auth.Identify(r)
+	}
+	admin, rank := auth.WriteRank(s.Auth, id, repo)
+	if admin {
+		return "", nil
+	}
+	rule, has, err := rs.BranchRuleOf(r.Context(), repo, anchor, branch)
+	if err != nil {
+		return "", err
+	}
+	if !has {
+		return "", nil
+	}
+	return rule.Judge(rank, w), nil
+}
+
+// refuseRule answers the 403 a direct write to a protected branch gets. The
+// contract gives the refusal its own code and data in a later slice
+// (docs/design/branch-protection.md §5); until then it rides FORBIDDEN.
+func (s *Server) refuseRule(w http.ResponseWriter, branch, reason string) {
 	writeJSON(w, http.StatusForbidden, errEnvelope{Error: errBody{
-		Code: "FORBIDDEN", Message: branch + " is merge-request-only: merge via a merge request"}})
+		Code: "FORBIDDEN", Message: branch + ": " + meta.RefusalText(reason)}})
 }
 
 // handleMergeRequestsAll serves GET /api/v1/merge-requests — the
@@ -94,6 +122,9 @@ func (s *Server) handleMergeRequestsAll(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"merge_requests": out})
 }
 
+// handleMergeRequests serves the repo's merge request collection and per-request
+// actions. parts is the path after /api/v1/repos/ (["<repo>",
+// "merge-requests", ...]).
 func (s *Server) handleMergeRequests(w http.ResponseWriter, r *http.Request, parts []string) {
 	repo := parts[0]
 	rest := parts[2:] // iid / action segments; empty = the collection
@@ -279,13 +310,11 @@ func (s *Server) handleMergeRequests(w http.ResponseWriter, r *http.Request, par
 		if !ok {
 			return
 		}
-		// The merge gate mirrors the direct-push semantics of whatever
-		// protects the target — with one precedence: an merge-request-only rule
-		// SUPERSEDES other protection at the merge path (its declared way
-		// in is the merge request with N approvals; demanding owner rank on top would
-		// make merge-request-only meaningless under a default-protected main). Every
-		// other case takes the branch-aware CanPush: owner rank on
-		// snapshot- or rule-protected targets, ordinary rank otherwise.
+		// The merge gate: a branch rule makes the merge request the target's
+		// declared way in — any developer merges, and the rule's approvals
+		// are the gate the service counts. A target without a rule takes the
+		// policy's own protection, the target-aware CanPush (the deployment's
+		// protected-branch list until that retires).
 		target, err := s.Svc.MergeRequestTarget(r.Context(), repo, iid)
 		if err != nil {
 			writeServiceErr(w, err)
@@ -293,8 +322,16 @@ func (s *Server) handleMergeRequests(w http.ResponseWriter, r *http.Request, par
 		}
 		gate := target
 		if rs, ok := s.Meta.(meta.BranchRuleStore); ok {
-			if rule, has, rerr := rs.BranchRuleOf(r.Context(), repo, model.RootAnchor, target); rerr == nil && has && rule.Level == meta.RuleMergeRequestOnly {
-				gate = "" // ordinary push rank; the approval count is the gate
+			_, has, rerr := rs.BranchRuleOf(r.Context(), repo, model.RootAnchor, target)
+			if rerr != nil {
+				// A rule store that cannot be read is an error, never a
+				// pass (ruleRefusal's rule): read as "no rule" here, the
+				// merge would clear the rank gate as an ordinary branch.
+				writeServiceErr(w, rerr)
+				return
+			}
+			if has {
+				gate = "" // any developer; the approval count is the gate
 			}
 		}
 		if !s.requirePush(w, r, repo, "", gate) {
@@ -341,7 +378,9 @@ func (s *Server) handleMergeRequests(w http.ResponseWriter, r *http.Request, par
 }
 
 // handleBranchRules serves the protection rules: any authenticated member
-// reads (the settings page), admins write (the placement/force-push gate).
+// reads (the settings page); the repository owner and the service
+// administrators write (docs/design/branch-protection.md §6) — whoever may
+// push a protected branch directly is whoever decides what protects it.
 func (s *Server) handleBranchRules(w http.ResponseWriter, r *http.Request, parts []string) {
 	repo := parts[0]
 	rs, ok := s.Meta.(meta.BranchRuleStore)
@@ -361,7 +400,7 @@ func (s *Server) handleBranchRules(w http.ResponseWriter, r *http.Request, parts
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"repo": repo, "rules": rules})
 	case len(parts) >= 3 && r.Method == http.MethodPut:
-		if !s.requireAdmin(w, r, repo) {
+		if !s.requireRepoOwner(w, r, repo, "branch rules") {
 			return
 		}
 		// Everything after the marker is the branch name — a name may carry
@@ -385,7 +424,7 @@ func (s *Server) handleBranchRules(w http.ResponseWriter, r *http.Request, parts
 		}
 		writeJSON(w, http.StatusOK, meta.BranchRule{Repo: repo, Branch: branch, Level: req.Level, Approvals: approvals})
 	case len(parts) >= 3 && r.Method == http.MethodDelete:
-		if !s.requireAdmin(w, r, repo) {
+		if !s.requireRepoOwner(w, r, repo, "branch rules") {
 			return
 		}
 		if err := rs.DeleteBranchRule(r.Context(), repo, model.RootAnchor, strings.Join(parts[2:], "/")); err != nil {

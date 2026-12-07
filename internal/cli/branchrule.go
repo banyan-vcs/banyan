@@ -1,7 +1,8 @@
 // branchrule.go — `branch rule` (docs/client/cli.md §5b): a branch's
 // protection level and the approvals a merge into it needs
-// (docs/design/merge-requests.md). Reading is any member's; setting and
-// deleting need admin rank on the repository, which the server checks.
+// (docs/design/branch-protection.md). Reading is any member's; setting and
+// deleting are the repository owner's or a service administrator's, which
+// the server checks.
 package cli
 
 import (
@@ -21,12 +22,16 @@ func newBranchRuleCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 	parent := &cobra.Command{
 		Use:   "rule",
 		Short: "branch protection: ls | set | delete",
-		Long: `A branch rule is a branch's protection level and the approvals a merge
-into it needs. protected: a record that owners push to the branch
-directly; who actually may push is the deployment's policy (the console
-project's protected branches, or auth protected_branches), not this rule.
-merge-request-only: nobody does; changes arrive through a merge request
-with the approvals, and one is the default.
+		Long: `A branch rule is a branch's protection and the approvals a merge into
+it needs. protected: the repository owner pushes to the branch directly,
+nobody else does, and nobody deletes it. merge-request-only: nobody
+pushes, the owner included; changes arrive through a merge request. Under
+either a merge request is any developer's to merge once the approvals
+stand, and a service administrator stands above the rule. A branch
+without a rule takes the deployment's own policy.
+
+Setting and removing a rule takes the repository owner or a service
+administrator.
 
 The repository is -R's, or the enclosing workspace's.`,
 		RunE: familyRun(stderr,
@@ -97,6 +102,6 @@ func newBranchRuleSetCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Comman
 		}),
 	}
 	cmd.Flags().StringVar(&level, "level", "", "protected or merge-request-only (required)")
-	cmd.Flags().IntVar(&approvals, "approvals", 0, "approvals a merge into the branch needs, 0 to 9 (default: 1 for merge-request-only)")
+	cmd.Flags().IntVar(&approvals, "approvals", 0, "approvals a merge into the branch needs, 0 to 9, under either level (0 means 1 for merge-request-only)")
 	return cmd
 }

@@ -448,10 +448,19 @@ func (s *Service) MergeMergeRequest(ctx context.Context, repo string, iid int64,
 			return meta.MergeRequestInfo{}, &ErrMergeRequestNotMergeable{Reason: reason}
 		}
 	}
-	// Approvals against the target's rule: merge-request-only demands its count; the
-	// other levels demand none here (their rank gates live at the API).
+	// Approvals against the target's rule (docs/design/branch-protection.md
+	// §4): every rule's count is the gate, whatever it lets through directly
+	// — a merge request is the way in under any rule, so its bar is asked of
+	// every rule. A rule with no count, or no rule at all, demands none; the
+	// writer's rank is the API's question, not this layer's. A store that
+	// cannot be read refuses the merge — read as "no rule" it would demand
+	// no approval at all.
 	if rs, ok := s.Meta.(meta.BranchRuleStore); ok {
-		if rule, has, rerr := rs.BranchRuleOf(ctx, repo, model.RootAnchor, mergeRequest.Target); rerr == nil && has && rule.Level == meta.RuleMergeRequestOnly {
+		rule, has, rerr := rs.BranchRuleOf(ctx, repo, model.RootAnchor, mergeRequest.Target)
+		if rerr != nil {
+			return meta.MergeRequestInfo{}, rerr
+		}
+		if has {
 			approvals, err := st.ListApprovals(ctx, repo, iid)
 			if err != nil {
 				return meta.MergeRequestInfo{}, err

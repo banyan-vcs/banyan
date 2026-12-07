@@ -75,7 +75,8 @@ required`.
 | `HTTP_404` | `api` | a path outside `/api/v1` that nothing serves; a wrong method on a route reads as `INVALID_ARG` or 405 | `references/rest.md` |
 
 A write that answers `FORBIDDEN` on a branch is usually a protection rule:
-`branch rule ls` says which level the branch has.
+the message says which row refused — open a merge request, or the deletion
+is blocked — and `branch rule ls` says which level the branch has.
 
 ## Retry discipline
 

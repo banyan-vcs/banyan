@@ -212,6 +212,8 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 
 	// ②③ per-ref validation + head CAS. report-status mandates the order:
 	// the first pkt is "unpack ok", followed by per-ref statuses (mirrors receive-pack.c).
+	// Branch rules are judged per ref below; the inputs are read once here.
+	gate := s.loadPushRules(ctx, id, vr)
 	_ = WritePacket(out, []byte("unpack ok\n"))
 	var applied []refUpdate
 	for _, u := range updates {
@@ -230,7 +232,7 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 			// parent's ref space so whole-repo front ends (GitLab) can use
 			// it with one URL and one credential.
 			if strings.HasPrefix(u.Name, projectionRefPrefix) {
-				s.reportProjectionPush(ctx, out, id, vr, u, hookBytes, &applied)
+				s.reportProjectionPush(ctx, out, id, vr, u, hookBytes, gate, &applied)
 				continue
 			}
 			if s.Auth != nil && !s.Auth.CanPush(id, vr.Repo, string(vr.Sub), "") {
@@ -251,10 +253,11 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 			_ = WritePacket(out, []byte("ng "+u.Name+" permission denied\n"))
 			continue
 		}
-		if s.mergeRequestOnlyBranch(ctx, vr, name) {
-			// docs/design/merge-requests.md: an merge-request-only branch accepts NO
-			// direct push — the merge-request path is the only way in.
-			_ = WritePacket(out, []byte("ng "+u.Name+" merge-request-only: merge via a merge request\n"))
+		// The rule on this timeline (docs/design/branch-protection.md §4):
+		// a root branch takes the root's, a subtree clone's branch the
+		// directory's own.
+		if why := gate.refusal(vr.Sub, name, meta.Write{Delete: u.New.IsZero()}); why != "" {
+			_ = WritePacket(out, []byte("ng "+u.Name+" "+why+"\n"))
 			continue
 		}
 		if name == "" {
@@ -447,7 +450,7 @@ func (s *Server) hookUpdates(list []refUpdate) []hookUpdateInfo {
 // guard of that path applies — per-directory auth policy, update hooks,
 // rollback protection, upward assembly. Deletions and nested paths are
 // declined with the same semantics the /tree/ face has.
-func (s *Server) reportProjectionPush(ctx context.Context, out *bufWriter, id auth.Identity, vr VirtualRepo, u refUpdate, hookBytes int64, applied *[]refUpdate) {
+func (s *Server) reportProjectionPush(ctx context.Context, out *bufWriter, id auth.Identity, vr VirtualRepo, u refUpdate, hookBytes int64, gate *pushRules, applied *[]refUpdate) {
 	dir, ok := projectionRefPath(u.Name)
 	if !ok {
 		_ = WritePacket(out, []byte("ng "+u.Name+" projection refs address one top-level directory (refs/banyan/tree/<dir>)\n"))
@@ -473,6 +476,12 @@ func (s *Server) reportProjectionPush(ctx context.Context, out *bufWriter, id au
 	branch := s.subtreeBranchName(ctx, vr.Repo)
 	if s.Auth != nil && !s.Auth.CanPush(id, vr.Repo, string(sub), branch) {
 		_ = WritePacket(out, []byte("ng "+u.Name+" permission denied\n"))
+		return
+	}
+	// The write lands on the directory's own timeline, so that timeline's
+	// rule judges it.
+	if why := gate.refusal(sub, branch, meta.Write{}); why != "" {
+		_ = WritePacket(out, []byte("ng "+u.Name+" "+why+"\n"))
 		return
 	}
 	if herr := s.fireHooks(ctx, subVR, id.User, hookBytes, "update", s.hookUpdates([]refUpdate{u}), false); herr != nil {

@@ -285,7 +285,7 @@ func TestMergeRequestBranchRuleExactMatchE2E(t *testing.T) {
 	support.Git(t, src, "commit", "-qam", "bump")
 	out, err := support.GitTry(src, "push", s.URL+"/r/sle.git", "release/v2")
 	require.Error(t, err, "the ruled branch must bounce: %s", out)
-	require.Contains(t, out, "merge-request-only: merge via a merge request")
+	require.Contains(t, out, "protected branch: open a merge request")
 
 	support.Git(t, src, "checkout", "-q", "release/v3")
 	support.Write(t, filepath.Join(src, "release-v3.txt"), "y\n")
@@ -315,7 +315,7 @@ func TestMergeRequestBranchRuleExactMatchE2E(t *testing.T) {
 	support.Git(t, src, "commit", "-qam", "root direct attempt")
 	out, err = support.GitTry(src, "push", s.URL+"/r/sle.git", "main")
 	require.Error(t, err, "the root face stays fenced: %s", out)
-	require.Contains(t, out, "merge-request-only: merge via a merge request")
+	require.Contains(t, out, "protected branch: open a merge request")
 
 	// A slashy rule deletes by the same tail form.
 	code, res = apiCall(t, s, "DELETE", "/api/v1/repos/sle/branch-rules/release/v2", nil)

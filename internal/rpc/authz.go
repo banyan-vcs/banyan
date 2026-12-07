@@ -67,21 +67,22 @@ func (s *Server) requireWriteRank(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// requireRepoOwner gates the writes that shape a repository's membership to
-// the repository owner and the service administrators
-// (docs/design/branch-protection.md §1): its member table, and its group
-// label, since the label decides whose members the repository inherits. An
-// owner rank carries the power to protect branches, so it is not something
-// any developer can hand out; a repository without an owner is the
-// administrators' alone. The credential's write-scope ceiling applies in
-// front of it.
+// requireRepoOwner gates the writes that are the repository owner's — its
+// member table and its group label, since the label decides whose members
+// the repository inherits (docs/design/branch-protection.md §1), and its
+// branch rules (§6) — to the repository owner and the service
+// administrators. An owner rank carries the power to protect branches, so
+// it is not something any developer can hand out, and whoever holds it
+// decides what protection is; a repository without an owner is the
+// administrators' alone. what names the thing managed in the refusal. The
+// credential's write-scope ceiling applies in front of it.
 //
 // The gate needs both optional questions. A policy that answers only the
 // admin one admits nobody but administrators — owners cannot be told apart
 // — and one that answers only the owner question (the cluster gateway's
 // RemotePolicy) has no way to admit an administrator, so there the
 // authenticated behavior stands, as it does behind a policy with neither.
-func (s *Server) requireRepoOwner(w http.ResponseWriter, r *http.Request, repo string) bool {
+func (s *Server) requireRepoOwner(w http.ResponseWriter, r *http.Request, repo, what string) bool {
 	if !s.requireWriteRank(w, r) {
 		return false
 	}
@@ -95,7 +96,7 @@ func (s *Server) requireRepoOwner(w http.ResponseWriter, r *http.Request, repo s
 		return true
 	}
 	writeJSON(w, http.StatusForbidden, errEnvelope{Error: errBody{
-		Code: "FORBIDDEN", Message: "the repository owner or an administrator manages membership"}})
+		Code: "FORBIDDEN", Message: "the repository owner or an administrator manages " + what}})
 	return false
 }
 

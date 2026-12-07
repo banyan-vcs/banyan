@@ -6,6 +6,7 @@ package service
 // and the reserve-land-finalize exclusivity two racing merges run through.
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -366,7 +367,7 @@ func TestMergeRequestDetailRuleEcho(t *testing.T) {
 	view, err = s.MergeRequestDetail(ctx, "r", mergeRequest.IID)
 	require.NoError(t, err)
 	require.Equal(t, meta.RuleProtected, view.RuleLevel)
-	require.Zero(t, view.RequiredApprovals, "protection carries no approval bar")
+	require.Zero(t, view.RequiredApprovals, "the count is the rule's to state — this one states none")
 
 	require.NoError(t, rs.PutBranchRule(ctx, meta.BranchRule{Repo: "r", Branch: "main", Level: meta.RuleMergeRequestOnly, Approvals: 2}))
 	require.NoError(t, s.ApproveMergeRequest(ctx, "r", mergeRequest.IID, "bob", 1))
@@ -375,6 +376,81 @@ func TestMergeRequestDetailRuleEcho(t *testing.T) {
 	require.Equal(t, meta.RuleMergeRequestOnly, view.RuleLevel)
 	require.Equal(t, 2, view.RequiredApprovals)
 	require.Equal(t, []string{"bob"}, view.Approvals)
+}
+
+// TestMergeRequestApprovalsUnderEveryRule: a rule's count is the merge's
+// bar whatever the rule lets through directly
+// (docs/design/branch-protection.md §4) — the level that once carried no
+// bar carries its own, and a count of nothing is nothing.
+func TestMergeRequestApprovalsUnderEveryRule(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	base := mergeRequestBranch(t, s, "r", "main", "", map[string]string{"f": "1\n"}, "seed")
+	mergeRequestBranch(t, s, "r", "feat", base, map[string]string{"g": "2\n"}, "feat")
+	mergeRequestBranch(t, s, "r", "fix", base, map[string]string{"h": "3\n"}, "fix")
+	counted, err := s.OpenMergeRequest(ctx, "r", "feat", "main", "counted", "", "alice")
+	require.NoError(t, err)
+	uncounted, err := s.OpenMergeRequest(ctx, "r", "fix", "main", "uncounted", "", "alice")
+	require.NoError(t, err)
+	rs := s.Meta.(meta.BranchRuleStore)
+
+	// No count, no bar: the merge lands with nobody's approval.
+	require.NoError(t, rs.PutBranchRule(ctx, meta.BranchRule{Repo: "r", Branch: "main", Level: meta.RuleProtected}))
+	if _, err = s.MergeMergeRequest(ctx, "r", uncounted.IID, "bob", "", 1); err != nil {
+		t.Fatalf("a rule with no count demands none: %v", err)
+	}
+
+	// Two approvals under the same level, and only other people's.
+	require.NoError(t, rs.PutBranchRule(ctx, meta.BranchRule{Repo: "r", Branch: "main", Level: meta.RuleProtected, Approvals: 2}))
+	var notMergeable *ErrMergeRequestNotMergeable
+	_, err = s.MergeMergeRequest(ctx, "r", counted.IID, "bob", "", 2)
+	require.ErrorAs(t, err, &notMergeable)
+	require.Contains(t, notMergeable.Reason, "2 approval(s) required, 0 recorded")
+	require.NoError(t, s.ApproveMergeRequest(ctx, "r", counted.IID, "carol", 2))
+	_, err = s.MergeMergeRequest(ctx, "r", counted.IID, "bob", "", 3)
+	require.ErrorAs(t, err, &notMergeable)
+	require.Contains(t, notMergeable.Reason, "1 recorded")
+	require.NoError(t, s.ApproveMergeRequest(ctx, "r", counted.IID, "dana", 3))
+	merged, err := s.MergeMergeRequest(ctx, "r", counted.IID, "bob", "", 4)
+	require.NoError(t, err)
+	require.Equal(t, meta.MergeRequestStateMerged, merged.State)
+}
+
+// unreadableRules is a metadata plane whose rule reads fail. The capability
+// interfaces embed, so the service's other assertions still find the store.
+type unreadableRules struct {
+	meta.MetaStore
+	meta.MergeRequestStore
+	meta.BranchRuleStore
+}
+
+func (m *unreadableRules) BranchRuleOf(context.Context, string, model.AnchorPath, string) (meta.BranchRule, bool, error) {
+	return meta.BranchRule{}, false, errors.New("rules: the store is away")
+}
+
+// TestMergeRequestRuleStoreUnreadableRefusesTheMerge: the approval gate
+// reads the target's rule, and a store that cannot be read refuses the
+// merge — read as "no rule", a protected branch would demand no approval
+// at all.
+func TestMergeRequestRuleStoreUnreadableRefusesTheMerge(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	base := mergeRequestBranch(t, s, "r", "main", "", map[string]string{"f": "1\n"}, "seed")
+	mergeRequestBranch(t, s, "r", "feat", base, map[string]string{"g": "2\n"}, "feat")
+	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "feat", "main", "under a rule", "", "alice")
+	require.NoError(t, err)
+	require.NoError(t, s.Meta.(meta.BranchRuleStore).PutBranchRule(ctx, meta.BranchRule{Repo: "r", Branch: "main", Approvals: 1}))
+
+	s.Meta = &unreadableRules{MetaStore: s.Meta, MergeRequestStore: s.Meta.(meta.MergeRequestStore),
+		BranchRuleStore: s.Meta.(meta.BranchRuleStore)}
+	_, err = s.MergeMergeRequest(ctx, "r", mergeRequest.IID, "bob", "", 1)
+	require.ErrorContains(t, err, "the store is away")
+
+	// Nothing was reserved and nothing landed: the request is as it was.
+	got, err := s.Meta.(meta.MergeRequestStore).MergeRequestByIID(ctx, "r", mergeRequest.IID)
+	require.NoError(t, err)
+	require.Equal(t, meta.MergeRequestStateOpen, got.State)
+	require.Equal(t, base, s.branchHeadOrDie(t, "r", "main"))
 }
 
 // TestMergeBranchesSourceBehindTarget: a source with nothing unique still

@@ -126,8 +126,9 @@ export function MergeRequestPage(): ReactNode {
 
   const open = view0?.state === "open";
   const approvedByMe = !!view0?.approvals?.includes(me);
-  const approvalsNeeded =
-    view0?.rule_level === "merge-request-only" ? Math.max(view0.required_approvals, 1) : 0;
+  // The target rule's count is the bar under either level
+  // (docs/design/branch-protection.md §4); no rule, no bar.
+  const approvalsNeeded = view0?.rule_level ? view0.required_approvals : 0;
   const approvalsMet = !approvalsNeeded || (view0?.approvals?.length ?? 0) >= approvalsNeeded;
   const blocking = view0?.blocking || [];
   const blocked = open && blocking.length > 0;

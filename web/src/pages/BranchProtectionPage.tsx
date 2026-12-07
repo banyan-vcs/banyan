@@ -1,9 +1,10 @@
 // BranchProtectionPage.tsx — the repository settings area's protection
 // page (/r/<repo>/settings/branch-protection): the force-push switch (the
 // subtree rollback guard) and the per-branch protection rules (protected /
-// merge-request-only). Split out of the general settings page — the guards are their
-// own concern; both still require the admin rank (a 403 downgrades the
-// switch to read-only).
+// merge-request-only). Split out of the general settings page — the guards are
+// their own concern. The switch requires the admin rank (a 403 downgrades it
+// to read-only); a rule is the repository owner's or a service
+// administrator's to set and remove (docs/design/branch-protection.md §6).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { branchesOf, listRefs } from "../api/gitrefs";
@@ -86,7 +87,7 @@ export function BranchProtectionPage(): ReactNode {
         <h2>{t("Rules")}</h2>
         <p className="muted">
           {t(
-            "{0} is a record that owners push directly — who may push is the deployment's policy, not this rule; {1} accepts no direct push at all — merge requests with the approval count are the only way in.",
+            "{0}: the repository owner pushes directly, nobody else does, and nobody deletes the branch; {1}: nobody pushes, the owner included. Under either, a merge request with the rule's approvals is the way in, and a service administrator stands above the rule.",
             <code>protected</code>,
             <code>merge-request-only</code>
           )}
@@ -109,7 +110,7 @@ export function BranchProtectionPage(): ReactNode {
                   <td>
                     <code>{r.level}</code>
                   </td>
-                  <td>{r.level === "merge-request-only" ? r.approvals : "—"}</td>
+                  <td>{r.approvals}</td>
                   <td>
                     <button className="btn ghost danger" disabled={delRule.isPending} onClick={() => delRule.mutate(r.branch)}>
                       {t("clear")}
@@ -140,17 +141,15 @@ export function BranchProtectionPage(): ReactNode {
             <option value="merge-request-only">merge-request-only</option>
             <option value="protected">protected</option>
           </select>
-          {ruleLevel === "merge-request-only" && (
-            <input
-              type="number"
-              min={1}
-              max={9}
-              style={{ width: "5em" }}
-              value={ruleApprovals}
-              onChange={(e) => setRuleApprovals(Number(e.target.value) || 1)}
-              title={t("required approvals")}
-            />
-          )}
+          <input
+            type="number"
+            min={0}
+            max={9}
+            style={{ width: "5em" }}
+            value={ruleApprovals}
+            onChange={(e) => setRuleApprovals(Number(e.target.value))}
+            title={t("required approvals")}
+          />
           <button className="btn" type="submit" disabled={putRule.isPending || !ruleBranch}>
             {t("set rule")}
           </button>

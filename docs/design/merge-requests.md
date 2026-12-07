@@ -40,21 +40,21 @@ advertised OID 为 merge_commit**（可分享链接必须在 fresh clone 里可�
 
 ## 3. 分支保护三档
 
-`branch_rules(repo, anchor, branch, direct_push, delete_rank, force_push, approvals)`，admin 读写
-（`GET/PUT/DELETE /api/v1/repos/{repo}/branch-rules[/{branch}]`——branch 段
-可含 `/`，路径尾段整体即分支名，如 `release/v2`；匹配按分支全名精确）。两档
-在这张表之上是简写：`merge-request-only` 即 `direct_push: none`，`protected` 即
-四个缺省值：
+`branch_rules(repo, anchor, branch, direct_push, delete_rank, force_push, approvals)`：读是任何认证成员的事，写归库 owner 或服务管理员（`GET/PUT/DELETE /api/v1/repos/{repo}/branch-rules[/{branch}]`——branch 段可含 `/`，路径尾段整体即分支名，如 `release/v2`；匹配按分支全名精确）。两档在这张表之上是简写：`merge-request-only` 即 `direct_push: none`，`protected` 即四个缺省值。
 
-| level | 直推 | merge request 合并 |
+执法自 2026-12-07 起走统一判定（[branch-protection.md](branch-protection.md) §4，`meta.BranchRule.Judge`，各执法点都调它），两档在判定下的含义：
+
+| level | 直推与删除 | merge request 合并 |
 |---|---|---|
 | （无规则） | 按策略（developer+；快照 protected 则 owner+） | 分支感知 CanPush（同直推语义） |
-| `protected` | 记录档，不单独执法：谁能直推由策略层定——快照的 per-repo 清单（console 项目的保护分支设置）owner+，static 的全局清单仅 admin（空仓首笔除外），都不在则任何写者 | 同直推（策略层裁决） |
-| `merge-request-only` | **任何人拒——含 admin**（git/receive-pack、ref CAS、commit API 三执法点） | developer+，且 approvals ≥ N（默认 1）；**merge-request-only 在合并路径上超越快照保护**（否则默认 protected ["main"] 下形同虚设） |
+| `protected` | 库 owner 直推，其他人拒；没人能删，owner 也不行 | developer+，且 approvals 达标（规则写几是几，没写是 0） |
+| `merge-request-only` | 谁都不能直推，库 owner 也在内；也不能删 | developer+，且 approvals 达标（不填是 1）；规则在合并路径上超越快照保护（否则默认 protected ["main"] 下形同虚设） |
 
-分支保护的重设计见 [branch-protection.md](branch-protection.md)：规则取代这两档，
-连带库 owner、主子仓与旧清单的退役。那份设计按它 §11 的切片在实现，存储
-已是新模型，执法点在换上统一判定之前仍按下表。
+服务管理员不受规则约束，直推、删除、改规则都放行（合并路径上的审批数照数）。写入者的档位由策略栈回答：策略层先裁（令牌域、成员门、个人命名空间、子树规则），放行的写者算开发者，库 owner 的三种来法（仓库记录上的人、直系 owner 档、经组继承的 owner 档）升到 owner；dev 面没有身份，人人都是开发者。规则挂在它所在的锚点上：根的规则管根的时间线，目录的规则管目录的时间线——子仓 clone 的推送、`refs/banyan/tree/<dir>` 投影推送、带 `sub` 的 commit 与 sync 都过判定；主仓规则向下叠加是那份设计第 6 片的事。
+
+git 面拒绝时答 `ng <ref>` 加一句原因：`protected branch: open a merge request`、`protected branch: deletion is blocked`；API 面答 403 `FORBIDDEN`，消息是同一句（`BRANCH_PROTECTED` 与 `{repo, ref, reason}` 随契约那一片来）。git 面一律拒绝删除默认分支，管理员也一样，消息指向 `banyan branch delete --force`；API 面上删默认分支照旧要 `force`。`force_push` 一行判定函数已经认得，执法点传不传回滚是后面的切片。
+
+分支保护的重设计见 [branch-protection.md](branch-protection.md)：规则取代这两档，连带库 owner、主子仓与旧清单的退役。那份设计按它 §11 的切片在实现。
 
 ## 4. API 与 URL
 

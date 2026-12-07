@@ -581,9 +581,17 @@ func (s *Server) handleCommit(w http.ResponseWriter, r *http.Request) {
 	if !s.requirePush(w, r, req.Repo, req.Sub, branch) {
 		return
 	}
-	if s.mergeRequestOnly(r.Context(), req.Repo, branch) {
-		s.rejectMergeRequestOnly(w, branch)
-		return
+	// A commit only ever advances its timeline, so the rule's push row is
+	// the whole question — asked of the timeline the commit lands on
+	// (docs/design/branch-protection.md §5).
+	if anchor, ok := subAnchor(req.Sub); ok {
+		if reason, rerr := s.ruleRefusal(r, req.Repo, anchor, branch, meta.Write{}); rerr != nil {
+			writeServiceErr(w, rerr)
+			return
+		} else if reason != "" {
+			s.refuseRule(w, branch, reason)
+			return
+		}
 	}
 	res, err := s.Svc.CreateCommit(r.Context(), req)
 	if err != nil {
@@ -610,6 +618,19 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.requirePush(w, r, req.Repo, req.Sub, branch) {
 		return
+	}
+	// Sync rewrites the subtree timeline's head, so the rule there is asked
+	// for the push alone: a content-preserving rebase is how a timeline
+	// recovers, and it must stay open under a rule
+	// (docs/design/branch-protection.md §4).
+	if anchor, ok := subAnchor(req.Sub); ok {
+		if reason, rerr := s.ruleRefusal(r, req.Repo, anchor, branch, meta.Write{}); rerr != nil {
+			writeServiceErr(w, rerr)
+			return
+		} else if reason != "" {
+			s.refuseRule(w, branch, reason)
+			return
+		}
 	}
 	res, err := s.Svc.SyncSubtree(r.Context(), req)
 	if err != nil {
@@ -647,9 +668,17 @@ func (s *Server) handleRefs(w http.ResponseWriter, r *http.Request) {
 		if !s.requirePush(w, r, req.Repo, "", branch) {
 			return
 		}
-		if branch != req.Name && s.mergeRequestOnly(r.Context(), req.Repo, branch) {
-			s.rejectMergeRequestOnly(w, branch)
-			return
+		// The same judgement the git wire makes of a push
+		// (docs/design/branch-protection.md §5): creating a branch and
+		// moving it forward are one question, a deletion is another.
+		if branch != req.Name {
+			if reason, rerr := s.ruleRefusal(r, req.Repo, model.RootAnchor, branch, meta.Write{Delete: req.New.IsZero()}); rerr != nil {
+				writeServiceErr(w, rerr)
+				return
+			} else if reason != "" {
+				s.refuseRule(w, branch, reason)
+				return
+			}
 		}
 		// The checked write: the API client's Old is the head it read.
 		if err := s.Svc.UpdateRefChecked(r.Context(), req); err != nil {

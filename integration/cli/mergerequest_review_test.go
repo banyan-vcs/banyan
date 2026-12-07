@@ -32,8 +32,10 @@ func TestCLIMergeRequestReview(t *testing.T) {
 	support.NeedGit(t)
 
 	ms := meta.NewMemoryMetaStore()
+	// The production shape of the static topology's base (cmd/banyand wires
+	// the metadata plane in): the policy can tell the repository's owner.
 	policy := &auth.TokenPolicy{
-		Inner:  &auth.StaticPolicy{Users: map[string]string{"alice": "pw", "bob": "pw", "boss": "pw"}, Admins: []string{"boss"}},
+		Inner:  &auth.StaticPolicy{Users: map[string]string{"alice": "pw", "bob": "pw", "boss": "pw"}, Admins: []string{"boss"}, RepoState: ms},
 		Tokens: ms,
 	}
 	objects := storage.NewObjectService(ms, storage.NewLocalShardStore(support.TempDirQuiet(t)), []storage.Node{{ID: "t1", Local: true}}, model.SHA1)
@@ -279,12 +281,14 @@ func TestCLIMergeRequestReview(t *testing.T) {
 	assert.Equal(t, "!3 http://console.example:3000/r/demo/-/merge_requests/3\n", out)
 	srv.WebURL = ""
 
-	// --- the rule is the admin's to remove ---
-	as("alice", "write")
+	// --- the rule is the owner's to remove: alice opened the repository, so
+	// her write token does; a developer's does not (docs/design/branch-protection.md
+	// §6) ---
+	as("bob", "write")
 	_, errb, code = on("branch", "rule", "delete", "main")
-	assert.Equal(t, 2, code, "a write token is not an admin's")
+	assert.Equal(t, 2, code, "a developer who is not the owner changes no rule")
 	assert.Contains(t, errb, "FORBIDDEN")
-	as("boss", "admin")
+	as("alice", "write")
 	out, errb, code = on("branch", "rule", "delete", "main")
 	require.Zero(t, code, errb)
 	assert.Equal(t, "removed the rule on main\n", out)

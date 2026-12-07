@@ -158,12 +158,13 @@ static 拓扑是仅 admin（加上这一条例外）。2026-12-05 核对后没�
   清单、仅 admin，仓库的 owner 级成员也不例外（console 快照拓扑是
   owner+）。2026-12-05 核对时取舍过——让 owner 可推、并把建仓者记为
   owner 会使新建的仓自动成为受管仓——最后只放开了空仓的首笔提交
-  （§2b），owner 模型未采纳；
-- 仓级分支规则的 `protected` 档没有自己的执法点（只有
-  `merge-request-only` 有三个）：直推与合并受不受保护、谁能推由策略层
-  决定——static 的全局清单、快照里 console 项目的保护分支清单——规则行只是
-  一条记录。让这一档在 static 拓扑按"owner+ 直推"生效还是维持记录档，待
-  定，记在 docs/design/merge-requests.md §6；
+  （§2b），owner 模型未采纳（分支保护重设计之后，仓库记录上另有一个 owner
+  字段供规则判定用，见 §8f；它不改变这张清单的行为，清单随
+  docs/design/branch-protection.md 第 9 片退役）；
+- 仓级分支规则自 2026-12-07 起走统一判定（§8f，docs/design/branch-protection.md
+  §4，T163/T164）：`protected` 是缺省规则——库 owner 直推、其他人经 merge
+  request、没人能删，审批数对所有规则生效；规则是库 owner 或服务管理员的
+  读写。部署级清单仍在策略层，它列出的分支上规则放宽不了策略；
 - Web 会话为进程内存（重启即登出）；生产需持久会话存储。
 
 ## 6. Web 演示（web/，TypeScript 零运行时依赖）
@@ -376,3 +377,28 @@ console 同步）。数据源是 meta 面的 `MemberStore`（组员表 + 仓库�
 `requireWriteRank`（建仓同级门）；目标仓必须不存在（409，导入只落新名）；
 `source_authorization` 只在请求体里存在——用于那次 fetch，不落任何记录、
 不进日志、不回显。任务状态机在 web 层的库里（gateway 面保持无状态）。
+
+## 8f. 分支规则与库 owner（2026-12-07，docs/design/branch-protection.md §4、§6）
+
+规则是仓级数据（`branch_rules`，键带锚点），执法点每次写入现读，不走快照。判定
+是一份纯函数 `meta.BranchRule.Judge`：输入规则、动作（推进 / 回滚 / 删除）与写入
+者的档位，输出放行或拒绝的原因。git 面的 receive-pack（根仓、子仓 clone、投影
+引用 `refs/banyan/tree/<dir>`）、`POST /api/v1/refs`、`POST /api/v1/commit`、
+`POST /api/v1/sync` 都调它；merge request 的合并由服务层数目标规则的审批数，
+档位是任何开发者。
+
+写入者的档位由 `auth.WriteRank` 从策略栈回答：策略层先裁（`CanPush`——令牌域、
+成员门、个人命名空间、子树规则都在那一处），放行的写者是 developer；
+`OwnerChecker`（§8e）说是库 owner 就是 owner；`AdminChecker` 说是服务管理员就不受
+规则约束。dev 面没有策略也没有身份，人人都是 developer，规则照常生效——与此前
+merge-request-only 的做法一致。规则只能更严，不能放宽策略层：清单（§2b）里列着
+的分支，owner 在 static 拓扑下照样推不了，直到清单退役。
+
+规则挂在它所在的锚点上：根的规则只管根的时间线，目录的规则管目录的时间线
+（子仓 clone 的推送、投影引用、带 `sub` 的 commit 与 sync）。主仓规则向下叠加
+取严是那份设计的第 6 片。
+
+git 面一律拒绝删除默认分支，管理员也一样——wire 上表达不了 force，消息指向
+`banyan branch delete --force`；API 面上删默认分支照旧要 `force`。规则的读写归库
+owner 与服务管理员（`requireRepoOwner`），任何认证成员可读。测试 T163（判定函数，
+表驱动）与 T164（真 git 与 API）。

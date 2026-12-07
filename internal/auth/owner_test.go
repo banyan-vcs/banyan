@@ -173,3 +173,56 @@ func TestConsoleFronted(t *testing.T) {
 	assert.False(t, ConsoleFronted(&MemberPolicy{Inner: &StaticPolicy{}, Members: ownerWorld(t)}))
 	assert.False(t, ConsoleFronted(NewRemotePolicy(console.URL)))
 }
+
+// adminOnlyStub answers the administrator question and nothing else — the
+// shape of an SSO base with no member ledger over it.
+type adminOnlyStub struct{ Service }
+
+func (adminOnlyStub) CanAdmin(id Identity, _ string) bool { return id.User == "root" }
+
+// The writer's standing under each shape of policy (T163): the production
+// stack raises owners and lifts administrators, a policy with only one of
+// the two questions answers that one alone, and the dev plane makes
+// everybody a developer.
+func TestWriteRank(t *testing.T) {
+	ms := ownerWorld(t)
+	stack := Service(&MemberPolicy{Inner: &TokenPolicy{Inner: &StaticPolicy{Admins: []string{"root"}, RepoState: ms}, Tokens: ms}, Members: ms})
+	for _, tt := range []struct {
+		user, repo string
+		admin      bool
+		rank       string
+	}{
+		{"alice", "opened", false, meta.RuleOwner},   // the record
+		{"bob", "team", false, meta.RuleOwner},       // a direct owner rank
+		{"dana", "inherited", false, meta.RuleOwner}, // an inherited one
+		{"carol", "team", false, meta.RuleDeveloper}, // a developer
+		{"alice", "open", false, meta.RuleDeveloper}, // ungoverned, nobody recorded
+		{"root", "opened", true, meta.RuleDeveloper}, // a service administrator
+		{"root", "nowhere", true, meta.RuleDeveloper},
+	} {
+		admin, rank := WriteRank(stack, Identity{User: tt.user}, tt.repo)
+		assert.Equal(t, tt.admin, admin, "%s admin on %s", tt.user, tt.repo)
+		assert.Equal(t, tt.rank, rank, "%s rank on %s", tt.user, tt.repo)
+	}
+
+	// Only the owner question (the cluster gateway's RemotePolicy): the
+	// answer is an owner or a developer, never an administrator.
+	ownerOnly := Service(innerOwnerStub{})
+	admin, rank := WriteRank(ownerOnly, Identity{User: "eve"}, "elsewhere")
+	assert.False(t, admin)
+	assert.Equal(t, meta.RuleOwner, rank)
+	_, rank = WriteRank(ownerOnly, Identity{User: "root"}, "elsewhere")
+	assert.Equal(t, meta.RuleDeveloper, rank)
+
+	// Only the administrator question (an SSO base without a ledger): the
+	// owner of a record cannot be told from a developer.
+	_, rank = WriteRank(adminOnlyStub{}, Identity{User: "alice"}, "opened")
+	assert.Equal(t, meta.RuleDeveloper, rank)
+	admin, _ = WriteRank(adminOnlyStub{}, Identity{User: "root"}, "opened")
+	assert.True(t, admin)
+
+	// The dev plane: no policy, no identity, everybody a developer.
+	admin, rank = WriteRank(nil, Identity{}, "opened")
+	assert.False(t, admin)
+	assert.Equal(t, meta.RuleDeveloper, rank)
+}
