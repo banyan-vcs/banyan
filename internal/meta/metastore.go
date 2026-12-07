@@ -289,11 +289,11 @@ type RepoInfo struct {
 	Description string `json:"description,omitempty"`
 	// Owner is the repository owner (docs/design/branch-protection.md §6):
 	// who created it, or whoever they transferred it to. Empty for
-	// repositories that predate the field. The field grants the right to
-	// protect the repository and changes no access. It stays off the public
-	// JSON until the HTTP contract declares it; the cluster wire carries it
-	// in RepoRecord.
-	Owner string `json:"-"`
+	// repositories that predate the field or were created without an
+	// identity. The field grants the right to protect the repository and
+	// changes no access. It rides the public JSON and the cluster wire
+	// alike, as the contract's `owner`.
+	Owner string `json:"owner,omitempty"`
 }
 
 // DefaultBranchName answers the advertised default branch: the row's own

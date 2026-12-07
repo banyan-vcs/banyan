@@ -255,6 +255,11 @@ type RepoSummary struct {
 	// column. Best-effort: a repo whose head cannot resolve answers 0
 	// rather than failing the whole listing.
 	UpdatedAt int64 `json:"updatedAt,omitempty"`
+	// Owner is the repository owner (docs/design/branch-protection.md §6):
+	// empty when the record names none. Where the caller stands is the
+	// owner resource's answer — one policy question per repository, which
+	// a listing of many does not make.
+	Owner string `json:"owner,omitempty"`
 }
 
 func (s *Service) ListRepos(ctx context.Context) ([]RepoSummary, error) {
@@ -276,7 +281,7 @@ func (s *Service) ListRepos(ctx context.Context) ([]RepoSummary, error) {
 		}
 		out = append(out, RepoSummary{
 			ID: r.ID, DefaultBranch: r.DefaultBranch, Algorithm: algo, Parent: r.Parent,
-			Description: r.Description, UpdatedAt: updated,
+			Description: r.Description, UpdatedAt: updated, Owner: r.Owner,
 		})
 	}
 	return out, nil

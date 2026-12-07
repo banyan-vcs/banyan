@@ -41,7 +41,7 @@ Create, move or delete one ref by compare-and-swap. old must equal the head List
 
 Body: `UpdateRefRequest`. Answers: `200` → `OkResponse`, `400` → `ErrorResponse`, `401`, `403` → `ErrorResponse`, `409` → `ErrorResponse`, `default` → `ErrorResponse`.
 
-## Repos (15)
+## Repos (17)
 
 The repository registry, hierarchy, labels and members.
 
@@ -80,6 +80,12 @@ Parameters: `repo`* (path). Answers: `200` → `RepoGroupResponse`, `401`, `defa
 The repository's membership: the effective table and the direct one.
 
 Parameters: `repo`* (path). Answers: `200` → `ListRepoMembersResponse`, `401`, `default` → `ErrorResponse`.
+
+### `GET /api/v1/repos/{repo}/owner` — GetRepoOwner
+
+The repository's owner, and where the caller stands in the repository.
+
+Parameters: `repo`* (path). Answers: `200` → `RepoOwnerResponse`, `401`, `default` → `ErrorResponse`.
 
 ### `GET /api/v1/repos/{repo}/parent` — GetRepoParent
 
@@ -128,6 +134,12 @@ Parameters: `repo`* (path). Body: `SetRepoGroupRequest`. Answers: `200` → `Rep
 Grant a user a direct rank on the repository, or remove the grant with an empty rank. The call takes the repository owner (the one on the record, or a member of owner rank, direct or inherited) or a service administrator. A repository that names no owner is the administrators' alone.
 
 Parameters: `repo`* (path). Body: `SetRepoMemberRequest`. Answers: `200` → `RepoMemberResponse`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
+
+### `PUT /api/v1/repos/{repo}/owner` — SetRepoOwner
+
+Transfer the repository owner. The owner on the record and a service administrator may; a repository that names no owner takes its first one from an administrator alone. The field grants the right to protect the repository and to manage its rules and members; it changes no access. An unknown repository answers 404.
+
+Parameters: `repo`* (path). Body: `SetRepoOwnerRequest`. Answers: `200` → `RepoOwnerResponse`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
 
 ### `PUT /api/v1/repos/{repo}/parent` — SetRepoParent
 
@@ -463,7 +475,7 @@ Body: `ResolveRequest`. Answers: `200` → `ResolveResult`, `401`, `403` → `Er
 
 ### `POST /api/v1/sync` — SyncSubtree
 
-Replay a subtree timeline's local commits onto the root's current projection (docs/design/data-model.md §12).
+Replay a subtree timeline's local commits onto the root's current projection (docs/design/data-model.md §12). The rule on the timeline's chain is asked first: who may push to the branch directly.
 
 Body: `SyncSubtreeRequest`. Answers: `200` → `SyncSubtreeResponse`, `400` → `ErrorResponse`, `401`, `403` → `ErrorResponse`, `409` → `ErrorResponse`, `default` → `ErrorResponse`.
 
@@ -615,7 +627,7 @@ Submit a review: a verdict with an optional body. request-changes blocks the mer
 
 Parameters: `repo`* (path), `iid`* (path). Body: `SubmitMergeRequestReviewRequest`. Answers: `201` → `MergeRequestComment`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
 
-## Branch rules (3)
+## Branch rules (4)
 
 Which branches are protected, and how a change may reach them.
 
@@ -623,20 +635,26 @@ Which branches are protected, and how a change may reach them.
 
 Remove the rule of one branch.
 
-Parameters: `repo`* (path), `branch`* (path). Answers: `200` → `OkResponse`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
+Parameters: `repo`* (path), `branch`* (path), `sub` (query). Answers: `200` → `OkResponse`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
 
 ### `GET /api/v1/repos/{repo}/branch-rules` — ListBranchRules
 
-List the repository's branch rules.
+List the repository's branch rules: every timeline's, each rule carrying its anchor, or with sub the ones on that directory's own timeline.
 
-Parameters: `repo`* (path). Answers: `200` → `ListBranchRulesResponse`, `401`, `default` → `ErrorResponse`.
+Parameters: `repo`* (path), `sub` (query). Answers: `200` → `ListBranchRulesResponse`, `401`, `default` → `ErrorResponse`.
+
+### `PATCH /api/v1/repos/{repo}/branch-rules/{branch}` — UpdateBranchRule
+
+Change the settings the body names; the others stay. The rule has to exist: one that does not answers 404, and PUT makes it.
+
+Parameters: `repo`* (path), `branch`* (path), `sub` (query). Body: `BranchRulePatch`. Answers: `200` → `BranchRule`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
 
 ### `PUT /api/v1/repos/{repo}/branch-rules/{branch}` — SetBranchRule
 
-Set one branch's rule. A branch name may contain slashes.
+Set one branch's rule: the whole rule, every setting named or at its default. A branch name may contain slashes, and sub names the timeline the rule is set on. An unknown repository answers 404.
 
-Parameters: `repo`* (path), `branch`* (path). Body: `SetBranchRuleRequest`. Answers: `200` → `BranchRule`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
+Parameters: `repo`* (path), `branch`* (path), `sub` (query). Body: `BranchRuleWrite`. Answers: `200` → `BranchRule`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
 
 ---
 
-92 operations.
+95 operations.

@@ -124,7 +124,8 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 | merge requests | `GET|POST /api/v1/repos/{repo}/merge-requests`、`…/{iid}[/approve|merge|close|reopen]` | — | **已落地**（2026-11-20，T99-T104；docs/design/merge-requests.md：服务端三方合并+审批门+保护档） |
 | merge request 讨论/评审 | `GET|POST …/{iid}/comments`、`POST …/{iid}/comments/{id}/resolve`、`POST …/{iid}/review` | — | **已落地**（2026-11-27，T131；§4a：GET=ledger+带时间戳审批事件，POST 锚定评论**服务端盖章** anchor；review verdict approve 同记审批、request-changes 阻塞合并至同人复审） |
 | 头像 | `PUT /api/v1/me/avatar`、`GET /api/v1/users/{name}/avatar` | — | **已落地**（2026-11-27，T131；data:image/ 或 https:、4000 字符上限、空串清除=名字首字符默认） |
-| branch rules | `GET /api/v1/repos/{repo}/branch-rules[/{branch}]` | — | **已落地**（protected / merge-request-only 两档，库 owner 或服务管理员写、任何认证成员读；2026-12-07 起两档都走统一判定——`protected` 是缺省规则，库 owner 直推、其他人经 MR、没人能删，审批数对所有规则生效，服务管理员不受规则约束，T163/T164；branch 段可含 `/`——尾段整体即分支名，如 `release/v2`） |
+| branch rules | `GET/PUT/PATCH/DELETE /api/v1/repos/{repo}/branch-rules[/{branch}][?sub=/dir]` | — | **已落地**（规则是四个设置——`direct_push`、`delete`、`force_push`、`approvals`——键带锚点，`level` 留作派生标签与 PUT 的两档简写；PUT 整条规则、没给的字段取缺省，PATCH 只改点名的字段，查询串 `sub` 选时间线；库 owner 或服务管理员写、任何认证成员读，仓不存在答 404；2026-12-07 起走统一判定，T163/T164；2026-12-08 契约补齐，T167；branch 段可含 `/`——尾段整体即分支名，如 `release/v2`） |
+| repo owner | `GET/PUT /api/v1/repos/{repo}/owner` | Repo.GetOwner/SetOwner | **已落地**（库 owner，docs/design/branch-protection.md §6；读答 `owner` 与调用者的 `viewer_rank`，转让归现任 owner 或服务管理员，没有 owner 的仓只有服务管理员能指定第一个；名字照单全收，不核对用户表；T167） |
 | repo create/ls | `GET/POST /api/v1/repos` | Repo.List/Create | **已落地**（GET 列表含层级 `parent` 字段；POST body `{name, parent?}`——带 parent 即建子项目，link 失败回滚建仓、write-rank 门；名字已被占用、或被改名退役，答 409 `CONFLICT_REPO_NAME`，此前是 500，T146）|
 | 项目层级 | `GET/PUT /api/v1/repos/<repo>/parent` | Repo.Parent | **已落地**（2026-11-15，docs/design/data-model.md §14：GET `{repo,parent}`；PUT body `{parent}`——空串摘根；环/深度（≤16 级）由存储校验，INVALID_ARG；改挂为 admin 门）|
 | repo rename | `POST /api/v1/repos/<repo>/rename` | Repo.Rename | **已落地**（docs/storage/storage.md §6；目标名已被占用答 409 `CONFLICT_REPO_NAME`，T146；合并请求与讨论、审批、分支规则、组标签、成员表随仓迁走，此前留在旧名下，T147） |
@@ -165,6 +166,7 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 | CONFLICT_REPO_RENAMING | 409 | 1 |
 | FORCE_REQUIRED | 400 | 2 |
 | INVALID_ARG / NOT_FOUND | 400 / 404 | 2 |
+| BRANCH_PROTECTED | 403 | 2 |
 | UNAUTHORIZED / FORBIDDEN | 401 / 403 | 2 |
 | INTERNAL / UNAVAILABLE | 500 / 503 | 2 |
 | （传输层失败） | —— | 3 |
@@ -200,6 +202,27 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 ← 409 { "error": { "code": "CONFLICT_REF_CAS", "data": { "head": "当前头；引用不存在时为空串" } } }
 → { "repo": "demo", "name": "refs/heads/main", "old": "sha…", "new": "", "force": true }
 ← 400 { "error": { "code": "FORCE_REQUIRED", "data": { "repo": "demo", "ref": "refs/heads/main" } } }
+
+// PUT/PATCH /api/v1/repos/{repo}/branch-rules/{branch}[?sub=/dir] —— 规则是四个设置
+// （docs/design/branch-protection.md §8）。PUT 是整条规则：没给的字段取缺省（owner 直推、
+// 禁删、禁改写、一个审批）；level 仍是 direct_push 的两档简写，写 merge-request-only 即 none。
+// PATCH 只改点名的字段，规则不在答 404。查询串 sub 选时间线：不带是根仓库，/lib 是该目录
+// 自己的时间线。GET 不带 sub 列出所有时间线上的规则，每条带 anchor。
+→ PUT   { "direct_push": "developer", "delete": "owner", "force_push": true, "approvals": 2 }
+← { "repo": "demo", "branch": "main", "level": "protected", "approvals": 2, "anchor": "/",
+    "direct_push": "developer", "delete": "owner", "force_push": true }
+→ PATCH { "approvals": 0 }
+← 同一条规则，approvals 为 0，其余不动
+// 规则拒绝一次写入（refs、commit、sync 三个入口）：403 BRANCH_PROTECTED，data 指出仓、引用、
+// 锚点与拒绝的那一行——merge-request-required、force-push-blocked 或 delete-blocked。
+← 403 { "error": { "code": "BRANCH_PROTECTED", "message": "main: protected branch: open a merge request",
+                    "data": { "repo": "demo", "ref": "refs/heads/main", "anchor": "/", "reason": "merge-request-required" } } }
+
+// GET/PUT /api/v1/repos/{repo}/owner —— 库 owner（docs/design/branch-protection.md §6）。
+// 读是任何认证成员的事；转让归现任 owner 或服务管理员，没有 owner 的仓只有服务管理员能指定
+// 第一个。viewer_rank 是调用者在这个仓里的位置：developer、owner 或 admin。
+→ { "owner": "bob" }
+← { "repo": "demo", "owner": "bob", "viewer_rank": "developer" }   // 交出去的人从此是开发者
 ```
 
 ## 4. Gitaly gRPC 兼容前端

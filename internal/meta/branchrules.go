@@ -65,18 +65,19 @@ var ErrBranchRuleInvalid = errors.New("invalid branch rule")
 // (an unset setting) are the owner pushes, nobody deletes, no force push,
 // one approval — a fresh rule protects without locking everybody out.
 //
-// The anchor and the three settings are storage until the HTTP contract
-// declares them (docs/design/branch-protection.md §8, the slice that changes
-// the IDL): the JSON surface keeps its two-level shape until then.
+// The JSON shape is the contract's BranchRule (api/proto/banyan/v1,
+// docs/design/branch-protection.md §8): anchor and the three settings ride
+// every answer, and level stays on the wire as the derived label and as the
+// two-level shorthand a PUT still accepts.
 type BranchRule struct {
 	Repo       string           `json:"repo"`
 	Branch     string           `json:"branch"`
 	Level      string           `json:"level"` // derived label: protected | merge-request-only
 	Approvals  int              `json:"approvals"`
-	Anchor     model.AnchorPath `json:"-"`
-	DirectPush string           `json:"-"`
-	Delete     string           `json:"-"`
-	ForcePush  bool             `json:"-"`
+	Anchor     model.AnchorPath `json:"anchor"`
+	DirectPush string           `json:"direct_push"`
+	Delete     string           `json:"delete"`
+	ForcePush  bool             `json:"force_push"`
 }
 
 // levelLabel derives the two-level label: a branch nobody may push directly

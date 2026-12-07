@@ -1,9 +1,8 @@
 package meta
 
 // The repository owner's storage and wire shape (docs/design/branch-protection.md
-// §6): the public JSON of a repository record does not change until the
-// HTTP contract declares the field, while the cluster wire (the refs
-// service to its gateways) already carries it.
+// §6): one JSON shape for the public face and the cluster wire alike — the
+// contract's RepoSummary and RepoOwnerResponse name the field `owner`.
 import (
 	"encoding/json"
 	"testing"
@@ -11,7 +10,7 @@ import (
 	"github.com/banyan-vcs/banyan/internal/model"
 )
 
-func TestRepoInfoKeepsOwnerOffThePublicJSON(t *testing.T) {
+func TestRepoInfoCarriesTheOwner(t *testing.T) {
 	wire, err := json.Marshal(RepoInfo{ID: "r", Algo: model.SHA1, DefaultBranch: "main", Owner: "alice"})
 	if err != nil {
 		t.Fatal(err)
@@ -20,32 +19,37 @@ func TestRepoInfoKeepsOwnerOffThePublicJSON(t *testing.T) {
 	if err := json.Unmarshal(wire, &keys); err != nil {
 		t.Fatal(err)
 	}
-	if _, present := keys["owner"]; present {
-		t.Fatalf("the public JSON carries the owner: %s", wire)
+	if keys["owner"] != "alice" {
+		t.Fatalf("the wire does not carry the owner: %s", wire)
 	}
-
-	// The refs wire does: RepoRecord spells it out beside the record.
-	record, err := json.Marshal(RepoRecord{RepoInfo: RepoInfo{ID: "r", DefaultBranch: "main"}, Owner: "alice"})
+	// A record that names no owner leaves the field out rather than sending
+	// an empty name.
+	bare, err := json.Marshal(RepoInfo{ID: "r", Algo: model.SHA1, DefaultBranch: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"id":"r","algo":0,"default_branch":"main","owner":"alice"}`; string(record) != want {
-		t.Fatalf("refs wire = %s, want %s", record, want)
+	keys = nil
+	if err := json.Unmarshal(bare, &keys); err != nil {
+		t.Fatal(err)
 	}
-	var back RepoRecord
+	if _, present := keys["owner"]; present {
+		t.Fatalf("an ownerless record carries the field: %s", bare)
+	}
+
+	var back RepoInfo
 	if err := json.Unmarshal([]byte(`{"id":"r","default_branch":"dev","owner":"bob"}`), &back); err != nil {
 		t.Fatal(err)
 	}
-	if info := back.info(); info.ID != "r" || info.DefaultBranch != "dev" || info.Owner != "bob" {
-		t.Fatalf("decoded record = %+v", info)
+	if back.ID != "r" || back.DefaultBranch != "dev" || back.Owner != "bob" {
+		t.Fatalf("decoded record = %+v", back)
 	}
-	// A refs service that predates the field answers an empty owner.
-	back = RepoRecord{}
+	// A peer that predates the field answers no owner.
+	back = RepoInfo{}
 	if err := json.Unmarshal([]byte(`{"id":"r"}`), &back); err != nil {
 		t.Fatal(err)
 	}
-	if info := back.info(); info.ID != "r" || info.Owner != "" {
-		t.Fatalf("record without the field = %+v", info)
+	if back.ID != "r" || back.Owner != "" {
+		t.Fatalf("record without the field = %+v", back)
 	}
 }
 

@@ -70,7 +70,7 @@ Branches, tags and their rules:
 |---|---|
 | Branches | `banyan -R demo branch` (bare lists), `branch create <name> [--from <rev>]`, `branch delete <name>`, `branch rename <old> <new>` |
 | Tags | `banyan -R demo tag`, `tag create <name> [-m "<message>"] [--at <rev>]`, `tag delete <name>` |
-| Protection | `banyan -R demo branch rule ls`, `rule set <branch> --level protected\|merge-request-only [--approvals N]`, `rule delete <branch>` |
+| Protection | `banyan -R demo branch rule ls`, `rule set <branch> [--direct-push none\|owner\|developer] [--delete …] [--force-push] [--approvals N] [--sub /dir]`, `rule edit <branch>`, `rule delete <branch>` |
 
 Merge requests:
 
@@ -101,9 +101,11 @@ Repositories, groups, credentials:
 | SSH keys | `banyan ssh-key ls`, `ssh-key add [key]`, `ssh-key rm <fingerprint>` |
 | Passwords | `banyan user password`, `user reset-password <name>` (an administrator's) |
 
-A member table is not any writer's to change. `repo member` and
-`repo edit --group` take the repository's owner — whoever created it, or a
-member of owner rank — or a service administrator; `group member` takes the
+A member table is not any writer's to change. `repo member`,
+`repo edit --group` and `repo edit --owner` take the repository's owner —
+whoever created it, or a member of owner rank — or a service
+administrator, and a repository that names no owner takes its first one
+from an administrator; `group member` takes the
 group's creator or a service administrator. Anyone else gets `FORBIDDEN`,
 and so does an owner on a `read` token.
 
@@ -164,20 +166,26 @@ them are in `references/json-and-errors.md`.
 9. Protection is the server's. `branch rule ls` before writing to a branch
    you did not create, and expect the default branch to be protected even
    without a rule of its own: the server may protect every `main` (a
-   repository's first commit excepted, rule 4). `protected` means the
-   repository owner pushes directly and nobody else does; nobody deletes
-   the branch. `merge-request-only` means nobody pushes, the owner
-   included. Under either, the change arrives as a merge request that any
+   repository's first commit excepted, rule 4). A rule is four settings:
+   who pushes directly (`none`, `owner` or `developer`), who deletes,
+   whether a rewind may land (`force push`), and the approvals a merge
+   needs. The default rule is owner / none / off / 1 — the repository
+   owner pushes directly and nobody else does, nobody deletes, nobody
+   rewinds. Under any rule the change arrives as a merge request that any
    developer merges once its approvals stand, and a service administrator
-   is above the rule. Rules are the repository owner's or a service
-   administrator's to set and to remove. A rewind of a branch under a
+   is above the rule. `branch rule set` writes the whole rule, so a
+   setting its flags leave out is back at its default; `branch rule edit`
+   changes only what its flags name; `--sub /dir` sets the rule on a
+   directory's own timeline. Rules are the repository owner's or a
+   service administrator's to change. A rewind of a branch under a
    rule — a `push --force` that moves it to a commit the branch left
    behind — is refused unless the rule allows it, the owner included:
    `non-fast-forward: update would rewind the timeline`. A rule on the
    root's branch covers the branch of that name in every directory of the
    repository — a `/tree/<dir>` clone, the projection ref, a commit or a
    sync with `sub` — and a directory's own rule only adds to it, never
-   loosens it.
+   loosens it. The repository owner is a field of its own: `repo show`
+   lists it, and `repo edit --owner <user>` transfers it.
 
 ## Ask first
 
@@ -185,7 +193,8 @@ Merging a merge request. Closing or reopening one. Deleting a repository.
 Deleting a branch or a tag (the default branch, and any branch with a
 rule, need `--force`; that pause is meant).
 Writing to the default branch, or to any branch with a rule. Changing or
-removing a branch rule. Minting a token with the `admin` scope or without
+removing a branch rule. Transferring the repository owner. Minting a
+token with the `admin` scope or without
 an expiry. Revoking a token you did not create. Changing a password. Say
 what is about to happen, then wait for the answer.
 

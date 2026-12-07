@@ -280,7 +280,14 @@ func newMRShowCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 					fmt.Fprintf(out.stdout, "conflicts: %s\n", strings.Join(listOf(v.Conflicts), ", "))
 				}
 				if v.RuleLevel != nil && *v.RuleLevel != "" {
-					fmt.Fprintf(out.stdout, "target rule: %s (approvals %d/%d)\n", *v.RuleLevel, len(v.Approvals), v.RequiredApprovals)
+					// The rule as its settings; the label is who may push,
+					// read on its own.
+					force := "off"
+					if v.RuleForcePush != nil && *v.RuleForcePush {
+						force = "on"
+					}
+					fmt.Fprintf(out.stdout, "target rule: %s · direct push %s, delete %s, force push %s, approvals %d/%d\n",
+						*v.RuleLevel, ruleWord(v.RuleDirectPush), ruleWord(v.RuleDelete), force, len(v.Approvals), v.RequiredApprovals)
 				}
 				if blocking := listOf(v.Blocking); len(blocking) > 0 {
 					fmt.Fprintf(out.stdout, "blocking: %s\n", strings.Join(blocking, ", "))
@@ -301,6 +308,15 @@ func newMRShowCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 func listOf(v *[]string) []string {
 	if v == nil {
 		return nil
+	}
+	return *v
+}
+
+// ruleWord reads an optional setting of the target's rule: absent is a
+// dash, for a target that carries no rule.
+func ruleWord(v *string) string {
+	if v == nil || *v == "" {
+		return "-"
 	}
 	return *v
 }

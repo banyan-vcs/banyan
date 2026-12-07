@@ -108,54 +108,105 @@ list branch refs (--json: the refs as an array)
 
 create <new> at <old>'s head, then delete <old>
 
-The API has no rename: this is two writes, the new branch first. If
-the second one fails the first stays, and the message says so.
+The API has no rename: this is two writes, the new branch first. A
+branch with a rule takes its rule along, on every timeline — set on the
+new name, then removed from the old — which only the repository owner and
+a service administrator may do. The new name must carry no rule of its
+own: the carried one would overwrite it. If a write fails, the message
+says what was left standing.
 
 ## banyan branch rule
 
 `banyan branch rule`
 
-branch protection: ls | set | delete
+branch protection: ls | set | edit | delete
 
-A branch rule is a branch's protection and the approvals a merge into
-it needs. protected: the repository owner pushes to the branch directly,
-nobody else does, and nobody deletes it. merge-request-only: nobody
-pushes, the owner included; changes arrive through a merge request. Under
-either a merge request is any developer's to merge once the approvals
-stand, and a service administrator stands above the rule. A branch
-without a rule takes the deployment's own policy.
+A branch rule is what protects a branch: who may push to it
+directly, who may delete it, whether it may be rewound, and how many
+approvals a merge into it needs. A rule set with no flags is the default:
+the repository owner pushes, nobody deletes, nobody rewinds, and a merge
+takes one approval. Under a rule the change arrives as a merge request
+that any developer merges once the approvals stand, and a service
+administrator stands above the rule.
 
-Setting and removing a rule takes the repository owner or a service
-administrator.
+A rule is set on one timeline: the root repository's by default, or a
+directory's own with --sub. A rule on the root's branch also covers that
+branch in every directory; a directory's rule only adds to it.
+
+Setting, changing and removing a rule takes the repository owner or a
+service administrator.
 
 The repository is -R's, or the enclosing workspace's.
 
-Subcommands: delete, ls, set.
+Subcommands: delete, edit, ls, set.
 
 ## banyan branch rule delete
 
-`banyan branch rule delete <branch>`
+`banyan branch rule delete <branch> [--sub /dir]`
 
 remove the rule of one branch
-
-## banyan branch rule ls
-
-`banyan branch rule ls`
-
-the branches that have a rule
-
-## banyan branch rule set
-
-`banyan branch rule set <branch> --level protected|merge-request-only [--approvals <n>]`
-
-set one branch's rule
 
 Flags:
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
-| `--approvals` | int |  | approvals a merge into the branch needs, 0 to 9, under either level (0 means 1 for merge-request-only) |
-| `--level` | string |  | protected or merge-request-only (required) |
+| `--sub` | string |  | the rule on this directory's own timeline, such as /lib |
+
+## banyan branch rule edit
+
+`banyan branch rule edit <branch> [--sub /dir] [--direct-push owner|developer|none] [--delete none|owner|developer] [--force-push[=true|false]] [--approvals <n>]`
+
+change the settings a rule names; the others stay
+
+Changes only what its flags name; the rest of the rule stays as
+it is. --force-push=false is a change too: it forbids the rewind again.
+The rule has to exist — set makes one.
+
+Flags:
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `--approvals` | int | -1 | approvals a merge into the branch needs, 0 to 9 (default 1) |
+| `--delete` | string |  | who deletes the branch: none, owner or developer (default none) |
+| `--direct-push` | string |  | who pushes to the branch directly: none, owner or developer (default owner) |
+| `--force-push` | bool |  | let a non-fast-forward update land; --force-push=false forbids it again |
+| `--sub` | string |  | the rule goes on this directory's own timeline, such as /lib |
+
+## banyan branch rule ls
+
+`banyan branch rule ls [--sub /dir]`
+
+the rules the repository carries, one line each
+
+Flags:
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `--sub` | string |  | only the rules on this directory's own timeline, such as /lib |
+
+## banyan branch rule set
+
+`banyan branch rule set <branch> [--sub /dir] [--direct-push owner|developer|none] [--delete none|owner|developer] [--force-push] [--approvals <n>] [--level protected|merge-request-only]`
+
+set one branch's rule: the whole rule
+
+Writes the whole rule. A setting no flag names takes the rule's
+default — the owner pushes, nobody deletes, no rewind, one approval — so
+a rule that already exists loses whatever its flags do not name again.
+To change one setting and keep the rest, use edit.
+
+The name may carry slashes: a rule can guard release/v2.
+
+Flags:
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `--approvals` | int | -1 | approvals a merge into the branch needs, 0 to 9 (default 1) |
+| `--delete` | string |  | who deletes the branch: none, owner or developer (default none) |
+| `--direct-push` | string |  | who pushes to the branch directly: none, owner or developer (default owner) |
+| `--force-push` | bool |  | let a non-fast-forward update land |
+| `--level` | string |  | shorthand for direct push: protected (the default rule) or merge-request-only (nobody pushes) |
+| `--sub` | string |  | the rule goes on this directory's own timeline, such as /lib |
 
 ## banyan cat
 
@@ -648,15 +699,17 @@ delete a repository with everything keyed by it (admin; there is no undo)
 
 ## banyan repo edit
 
-`banyan repo edit [repo] [--description <text>] [--group <name>] [--parent <repo>]`
+`banyan repo edit [repo] [--description <text>] [--group <name>] [--parent <repo>] [--owner <user>]`
 
-change a repository's description, group label or parent
+change a repository's description, group label, parent or owner
 
 Each flag given is one change, and an empty value clears what it
-names: --parent "" moves the repository back to the root. --group takes the
-repository's owner or a service administrator, and --parent an
-administrator. The changes land one after another, so a refused one leaves
-the ones before it applied.
+names: --parent "" moves the repository back to the root, --owner "" leaves
+the repository without one. --group and --owner take the repository owner
+or a service administrator, and --parent an administrator. A repository
+that names no owner takes its first one from an administrator. The
+changes land one after another, so a refused one leaves the ones before it
+applied.
 
 Flags:
 
@@ -664,6 +717,7 @@ Flags:
 |---|---|---|---|
 | `-d, --description` | string |  | the display one-liner |
 | `--group` | string |  | label it with this group |
+| `--owner` | string |  | make this user the repository owner |
 | `--parent` | string |  | move it under this repository |
 
 ## banyan repo ls

@@ -589,7 +589,7 @@ func (s *Server) handleCommit(w http.ResponseWriter, r *http.Request) {
 			writeServiceErr(w, rerr)
 			return
 		} else if reason != "" {
-			s.refuseRule(w, branch, reason)
+			s.refuseRule(w, req.Repo, "refs/heads/"+branch, anchor, branch, reason)
 			return
 		}
 	}
@@ -628,7 +628,7 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 			writeServiceErr(w, rerr)
 			return
 		} else if reason != "" {
-			s.refuseRule(w, branch, reason)
+			s.refuseRule(w, req.Repo, "refs/heads/"+branch, anchor, branch, reason)
 			return
 		}
 	}
@@ -691,7 +691,7 @@ func (s *Server) handleRefs(w http.ResponseWriter, r *http.Request) {
 			reason, ruled := s.rulesRefusal(r, rules, req.Repo, model.RootAnchor, branch,
 				meta.Write{Rewind: rewind, Delete: req.New.IsZero()})
 			if reason != "" {
-				s.refuseRule(w, branch, reason)
+				s.refuseRule(w, req.Repo, req.Name, model.RootAnchor, branch, reason)
 				return
 			}
 			if ruled {
@@ -878,8 +878,8 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 		s.handleRaw(w, r, parts)
 		return
 	}
-	if len(parts) != 2 || (parts[1] != "placement" && parts[1] != "rename" && parts[1] != "force-push" && parts[1] != "size" && parts[1] != "hooks" && parts[1] != "subtree-access" && parts[1] != "parent" && parts[1] != "group" && parts[1] != "description") {
-		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "want /api/v1/repos/<repo>/(placement|rename|force-push|size|hooks|subtree-access|parent|group|description|members|raw/<path>)"}})
+	if len(parts) != 2 || (parts[1] != "placement" && parts[1] != "rename" && parts[1] != "force-push" && parts[1] != "size" && parts[1] != "hooks" && parts[1] != "subtree-access" && parts[1] != "parent" && parts[1] != "group" && parts[1] != "description" && parts[1] != "owner") {
+		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "want /api/v1/repos/<repo>/(placement|rename|force-push|size|hooks|subtree-access|parent|group|description|owner|members|raw/<path>)"}})
 		return
 	}
 	// Repo management is admin territory (docs/gateway/authorization.md §5); size stays a plain
@@ -887,7 +887,13 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 	// description are organizational/display metadata — write rank, the
 	// creation gate's rank (the parent link stays admin because re-homing
 	// reshapes the hierarchy the policy engine walks; a label never does).
-	if parts[1] != "size" && parts[1] != "group" && parts[1] != "description" && !s.requireAdmin(w, r, parts[0]) {
+	// The owner is the repository owner's or a service administrator's, and
+	// is gated where it is served.
+	if parts[1] != "size" && parts[1] != "group" && parts[1] != "description" && parts[1] != "owner" && !s.requireAdmin(w, r, parts[0]) {
+		return
+	}
+	if parts[1] == "owner" {
+		s.handleRepoOwner(w, r, parts[0])
 		return
 	}
 	if parts[1] == "group" {

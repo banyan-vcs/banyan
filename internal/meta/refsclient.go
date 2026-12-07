@@ -173,43 +173,24 @@ func (m *RemoteMeta) SetRepoOwner(ctx context.Context, repo string, owner string
 		map[string]string{"repo": repo, "owner": owner}, nil)
 }
 
-// RepoRecord is the refs wire shape of a repository record: RepoInfo plus
-// the owner, which the public JSON face does not carry yet. Both ends of
-// the cluster wire speak it; a refs service that predates the field
-// answers an empty owner.
-type RepoRecord struct {
-	RepoInfo
-	Owner string `json:"owner"`
-}
-
-func (r RepoRecord) info() RepoInfo {
-	info := r.RepoInfo
-	info.Owner = r.Owner
-	return info
-}
-
 func (m *RemoteMeta) GetRepo(ctx context.Context, repo string) (RepoInfo, error) {
 	var out struct {
-		Repo RepoRecord `json:"repo"`
+		Repo RepoInfo `json:"repo"`
 	}
 	if err := m.Refs.call(ctx, "/internal/meta/get-repo", map[string]string{"repo": repo}, &out); err != nil {
 		return RepoInfo{}, err
 	}
-	return out.Repo.info(), nil
+	return out.Repo, nil
 }
 
 func (m *RemoteMeta) ListRepos(ctx context.Context) ([]RepoInfo, error) {
 	var out struct {
-		Repos []RepoRecord `json:"repos"`
+		Repos []RepoInfo `json:"repos"`
 	}
 	if err := m.Refs.call(ctx, "/internal/meta/list-repos", map[string]string{}, &out); err != nil {
 		return nil, err
 	}
-	infos := make([]RepoInfo, 0, len(out.Repos))
-	for _, record := range out.Repos {
-		infos = append(infos, record.info())
-	}
-	return infos, nil
+	return out.Repos, nil
 }
 
 // RenameRepo flips the registry on the refs service (docs/storage/storage.md §6). Storage-

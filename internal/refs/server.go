@@ -473,13 +473,10 @@ func (s *Server) hGetRepo(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, map[string]any{"repo": repoRecord(info)})
-}
-
-// repoRecord is the wire shape of a repository record: the owner rides
-// beside the public fields until the contract carries them.
-func repoRecord(info meta.RepoInfo) meta.RepoRecord {
-	return meta.RepoRecord{RepoInfo: info, Owner: info.Owner}
+	// The record crosses as it is: the owner rides the public JSON
+	// (docs/design/branch-protection.md §6), and a gateway that predates
+	// the field simply ignores it.
+	writeJSON(w, map[string]any{"repo": info})
 }
 
 // hSetForcePush toggles the repo-level force-push switch (docs/gateway/git-compat.md §6a).
@@ -716,11 +713,7 @@ func (s *Server) hListRepos(w http.ResponseWriter, r *http.Request) {
 	if repos == nil {
 		repos = []meta.RepoInfo{}
 	}
-	records := make([]meta.RepoRecord, 0, len(repos))
-	for _, info := range repos {
-		records = append(records, repoRecord(info))
-	}
-	writeJSON(w, map[string]any{"repos": records})
+	writeJSON(w, map[string]any{"repos": repos})
 }
 
 func (s *Server) hTimeline(w http.ResponseWriter, r *http.Request) {

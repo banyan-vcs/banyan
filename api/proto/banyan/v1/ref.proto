@@ -85,6 +85,13 @@ service RefService {
         }
       }
       responses: {
+        key: "403"
+        value: {
+          description: "BRANCH_PROTECTED: a branch rule refused the write. data carries the repository, the ref, the anchor and the reason (merge-request-required, force-push-blocked or delete-blocked)."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+      responses: {
         key: "409"
         value: {
           description: "CONFLICT_REF_CAS: the ref is not at old. data.head carries its current head, empty when the ref does not exist."

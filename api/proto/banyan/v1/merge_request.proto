@@ -78,6 +78,12 @@ message MergeRequestView {
   // The reviewers whose latest verdict is request-changes. They block the
   // merge until they approve.
   repeated string blocking = 21;
+  // The target branch's rule, when it has one (rule_level is not empty):
+  // who may push to it directly, who may delete it, and whether it may be
+  // rewound.
+  string rule_direct_push = 22 [json_name = "rule_direct_push"];
+  string rule_delete = 23 [json_name = "rule_delete"];
+  bool rule_force_push = 24 [json_name = "rule_force_push"];
 }
 
 // MergeRequestComment is one discussion entry: a remark, a reply, or a
@@ -219,27 +225,52 @@ message ListAllMergeRequestsResponse {
   repeated MergeRequestInfo merge_requests = 1 [json_name = "merge_requests", (google.api.field_behavior) = REQUIRED];
 }
 
-// BranchRuleLevel is a branch's protection level.
+// BranchRuleLevel is a branch's protection level, read off the settings:
+// nobody pushes directly, or the repository owner does.
 enum BranchRuleLevel {
-  // Only owners push directly.
+  // The owner pushes directly, or a wider circle the rule names.
   BRANCH_RULE_LEVEL_PROTECTED = 0;
   // Nobody pushes directly; changes arrive through a merge request with the
   // required approvals.
   BRANCH_RULE_LEVEL_MERGE_REQUEST_ONLY = 1;
 }
 
-// BranchRule is one branch's protection entry. Approvals is the count a
-// merge into the branch needs: 0 to 9, and 1 when the level is
-// merge-request-only.
+// RuleRank is the circle a rule admits, on direct_push and on delete. The
+// values widen: none admits nobody, owner the repository owner, developer
+// every developer with the owner among them.
+enum RuleRank {
+  RULE_RANK_NONE = 0;
+  RULE_RANK_OWNER = 1;
+  RULE_RANK_DEVELOPER = 2;
+}
+
+// BranchRule is one branch's protection entry on one timeline
+// (docs/design/branch-protection.md §2). The four settings stand on their
+// own; level is derived from direct_push and answers on every read.
 message BranchRule {
   string repo = 1 [(google.api.field_behavior) = REQUIRED];
   string branch = 2 [(google.api.field_behavior) = REQUIRED];
   BranchRuleLevel level = 3 [(google.api.field_behavior) = REQUIRED];
+  // Approvals a merge into the branch needs, 0 to 9.
   int32 approvals = 4 [(google.api.field_behavior) = REQUIRED];
+  // The timeline the rule is set on: "/" for the root repository, or a
+  // directory such as /lib for that directory's own timeline. A write to a
+  // directory's timeline asks the rules on the branch's whole chain, the
+  // root's included.
+  string anchor = 5 [(google.api.field_behavior) = REQUIRED];
+  // Who may push to the branch directly.
+  RuleRank direct_push = 6 [json_name = "direct_push", (google.api.field_behavior) = REQUIRED];
+  // Who may delete the branch.
+  RuleRank delete = 7 [(google.api.field_behavior) = REQUIRED];
+  // Whether a non-fast-forward update may land once direct_push is met.
+  bool force_push = 8 [json_name = "force_push", (google.api.field_behavior) = REQUIRED];
 }
 
 message ListBranchRulesRequest {
   string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // A directory such as /lib: only the rules on that directory's own
+  // timeline. Empty lists every timeline's, each rule carrying its anchor.
+  string sub = 2;
 }
 
 message ListBranchRulesResponse {
@@ -247,19 +278,62 @@ message ListBranchRulesResponse {
   repeated BranchRule rules = 2 [(google.api.field_behavior) = REQUIRED];
 }
 
+// SetBranchRuleRequest addresses the timeline — the repository and the
+// branch in the path, the anchor in the query string — and carries the
+// whole rule in the body.
 message SetBranchRuleRequest {
   string repo = 1 [(google.api.field_behavior) = REQUIRED];
   // Everything after branch-rules/ is the branch name, slashes included.
   string branch = 2 [(google.api.field_behavior) = REQUIRED];
-  // protected or merge-request-only.
-  string level = 3 [(google.api.field_behavior) = REQUIRED];
-  // 0 to 9. For merge-request-only, 0 means 1.
-  int32 approvals = 4 [(google.api.field_behavior) = REQUIRED];
+  // The timeline the rule is set on: empty is the root repository, a
+  // directory such as /lib is that directory's own timeline.
+  string sub = 3;
+  BranchRuleWrite settings = 4 [(google.api.field_behavior) = REQUIRED];
+}
+
+// BranchRuleWrite is a whole rule: every setting named, or at its default.
+message BranchRuleWrite {
+  // The two-level shorthand: protected is the default rule and
+  // merge-request-only is nobody pushing. A direct_push stated beside it
+  // has to agree with it.
+  string level = 1;
+  // 0 to 9. Left out takes the default, 1; a stated 0 is no approval gate.
+  // A rule nobody may push needs at least one.
+  int32 approvals = 2;
+  // Who may push to the branch directly: owner (the default), developer or
+  // none.
+  string direct_push = 3 [json_name = "direct_push"];
+  // Who may delete the branch: none (the default), owner or developer.
+  string delete = 4;
+  // Whether a non-fast-forward update may land; off by default.
+  bool force_push = 5 [json_name = "force_push"];
+}
+
+// UpdateBranchRuleRequest changes only the settings its body names; the
+// rest of the rule stays as it is. The rule has to exist — PUT makes one.
+message UpdateBranchRuleRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  string branch = 2 [(google.api.field_behavior) = REQUIRED];
+  // The timeline the rule is on; empty is the root repository.
+  string sub = 3;
+  // At least one setting.
+  BranchRulePatch settings = 4 [(google.api.field_behavior) = REQUIRED];
+}
+
+// BranchRulePatch is what a rule write names to change. The label is not
+// among the fields: it is read off direct_push.
+message BranchRulePatch {
+  int32 approvals = 1;
+  string direct_push = 2 [json_name = "direct_push"];
+  string delete = 3;
+  bool force_push = 4 [json_name = "force_push"];
 }
 
 message DeleteBranchRuleRequest {
   string repo = 1 [(google.api.field_behavior) = REQUIRED];
   string branch = 2 [(google.api.field_behavior) = REQUIRED];
+  // The timeline the rule is on; empty is the root repository.
+  string sub = 3;
 }
 
 // MergeRequestService: merge requests. Reads answer any authenticated
@@ -382,21 +456,33 @@ service MergeRequestService {
 }
 
 // BranchRuleService: branch protection. Reads answer any authenticated
-// member; writes need admin rank on the repository.
+// member; writes are the repository owner's or a service administrator's.
 service BranchRuleService {
   option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
     name: "Branch rules"
     description: "Which branches are protected, and how a change may reach them."
   };
-  // List the repository's branch rules.
+  // List the repository's branch rules: every timeline's, each rule
+  // carrying its anchor, or with sub the ones on that directory's own
+  // timeline.
   rpc ListBranchRules(ListBranchRulesRequest) returns (ListBranchRulesResponse) {
     option (google.api.http) = {get: "/api/v1/repos/{repo}/branch-rules"};
   }
-  // Set one branch's rule. A branch name may contain slashes.
+  // Set one branch's rule: the whole rule, every setting named or at its
+  // default. A branch name may contain slashes, and sub names the timeline
+  // the rule is set on. An unknown repository answers 404.
   rpc SetBranchRule(SetBranchRuleRequest) returns (BranchRule) {
     option (google.api.http) = {
       put: "/api/v1/repos/{repo}/branch-rules/{branch=**}"
-      body: "*"
+      body: "settings"
+    };
+  }
+  // Change the settings the body names; the others stay. The rule has to
+  // exist: one that does not answers 404, and PUT makes it.
+  rpc UpdateBranchRule(UpdateBranchRuleRequest) returns (BranchRule) {
+    option (google.api.http) = {
+      patch: "/api/v1/repos/{repo}/branch-rules/{branch=**}"
+      body: "settings"
     };
   }
   // Remove the rule of one branch.

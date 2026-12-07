@@ -30,6 +30,11 @@ message RepoSummary {
   // The default branch's latest commit time, Unix seconds; 0 for an empty
   // repository.
   int64 updated_at = 6 [json_name = "updatedAt"];
+  // The repository owner (docs/design/branch-protection.md §6): who created
+  // it, or whoever they transferred it to. Empty when the record names
+  // none. Where the caller stands is the owner resource's answer, not the
+  // list's.
+  string owner = 7;
 }
 
 message ListReposRequest {}
@@ -84,6 +89,39 @@ message SetRepoDescriptionRequest {
   string repo = 1 [(google.api.field_behavior) = REQUIRED];
   // The display one-liner; empty clears it.
   string description = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// RepoRank is where a user stands in a repository: the writer ranks the
+// rules name, with the service administrator above them.
+enum RepoRank {
+  // Anybody the policy admits to push.
+  REPO_RANK_DEVELOPER = 0;
+  // The owner on the record, or a member of owner rank.
+  REPO_RANK_OWNER = 1;
+  // A service administrator, above every rule.
+  REPO_RANK_ADMIN = 2;
+}
+
+message GetRepoOwnerRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message RepoOwnerResponse {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // The repository owner (docs/design/branch-protection.md §6): who created
+  // it, or whoever they transferred it to. Empty for a repository that
+  // predates the field or was created without an identity — an
+  // administrator's alone until someone is named.
+  string owner = 2 [(google.api.field_behavior) = REQUIRED];
+  // Where the caller stands in this repository.
+  RepoRank viewer_rank = 3 [json_name = "viewer_rank", (google.api.field_behavior) = REQUIRED];
+}
+
+message SetRepoOwnerRequest {
+  string repo = 1 [(google.api.field_behavior) = REQUIRED];
+  // The new owner's user name, taken as given: the repository does not
+  // check it against the deployment's users. Empty clears the owner.
+  string owner = 2 [(google.api.field_behavior) = REQUIRED];
 }
 
 message GetRepoGroupRequest {
@@ -204,8 +242,8 @@ message RepoMemberResponse {
 
 // RepoService: the registry and each repository's organizational metadata.
 // Reads answer any authenticated member; writes need write rank, the member
-// table and the group label are the repository owner's or a service
-// administrator's, and the hierarchy link and the rename need admin.
+// table, the group label and the owner are the repository owner's or a
+// service administrator's, and the hierarchy link and the rename need admin.
 service RepoService {
   option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
     name: "Repos"
@@ -254,6 +292,21 @@ service RepoService {
   rpc SetRepoDescription(SetRepoDescriptionRequest) returns (RepoDescriptionResponse) {
     option (google.api.http) = {
       put: "/api/v1/repos/{repo}/description"
+      body: "*"
+    };
+  }
+  // The repository's owner, and where the caller stands in the repository.
+  rpc GetRepoOwner(GetRepoOwnerRequest) returns (RepoOwnerResponse) {
+    option (google.api.http) = {get: "/api/v1/repos/{repo}/owner"};
+  }
+  // Transfer the repository owner. The owner on the record and a service
+  // administrator may; a repository that names no owner takes its first one
+  // from an administrator alone. The field grants the right to protect the
+  // repository and to manage its rules and members; it changes no access.
+  // An unknown repository answers 404.
+  rpc SetRepoOwner(SetRepoOwnerRequest) returns (RepoOwnerResponse) {
+    option (google.api.http) = {
+      put: "/api/v1/repos/{repo}/owner"
       body: "*"
     };
   }

@@ -3,10 +3,11 @@ package rpc
 // Repositories record who created them (docs/design/branch-protection.md
 // §6): the API and the import name the acting user as the owner, except on
 // the dev plane, which has no identity, and behind a console, which creates
-// as a service. The public JSON of a repository keeps its shape until the
-// contract declares the field.
+// as a service. The create answer keeps its shape; the listing carries the
+// owner, as the contract's RepoSummary names it.
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -59,13 +60,25 @@ func TestRepoCreateRecordsTheOwner(t *testing.T) {
 	resp.Body.Close()
 	assert.Equal(t, "boss", ownerOf(t, ms, "bytoken"))
 
-	// The listing keeps its shape too.
+	// The listing carries the owner too, as the contract's RepoSummary
+	// names it (docs/design/branch-protection.md §8).
 	resp = apiAs(t, hs.URL, http.MethodGet, "/api/v1/repos", "alice", nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	body, err = io.ReadAll(resp.Body)
 	require.NoError(t, err)
-	assert.Contains(t, string(body), `"opened"`)
-	assert.NotContains(t, string(body), "owner", "the repository listing keeps its shape")
+	var listing struct {
+		Repos []struct {
+			ID    string `json:"id"`
+			Owner string `json:"owner"`
+		} `json:"repos"`
+	}
+	require.NoError(t, json.Unmarshal(body, &listing))
+	owners := map[string]string{}
+	for _, repo := range listing.Repos {
+		owners[repo.ID] = repo.Owner
+	}
+	assert.Equal(t, "alice", owners["opened"])
+	assert.Equal(t, "boss", owners["bytoken"])
 }
 
 func TestRepoCreateRecordsNoOwnerWithoutAnIdentity(t *testing.T) {

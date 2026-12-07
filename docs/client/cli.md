@@ -324,30 +324,40 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   `delete <name> [--force]` | `rename <old> <new>`：读走引用列表，写走引用
   CAS——`old` 取刚列出的广告头，期间头动了是 409（退出码 1），不是静默覆盖。
   `--from` 也接受 tag 名、对象 id 或至少 4 位的缩写 id；名字单段无斜杠（时间线模型）。`rename` 是
-  两笔写（先建新再删旧，第二笔失败时第一笔留着并在消息里说明）。默认分支的
+  两笔写（先建新再删旧）；分支带规则时规则跟着走——先设到新名下、建好新分支，再从旧名
+  下撤掉规则、删旧分支，缺省的禁删才不会把第二笔写拦下。带规则的分支因此只有库
+  owner 和服务管理员能改名，CLI 在动手之前就判（开发者退出码 2，什么都没动）。哪一笔
+  失败了，消息说明留下了什么。默认分支的
   删除要 `--force`——服务端把关，没开鉴权服务的服务器也一样，不带答 400
   `FORCE_REQUIRED`（退出码 2）。带规则的分支，回滚与删除同样要 `--force`，谁来
   都一样，服务管理员也不例外。默认分支也不能 `rename`：它的名字就是仓库的
-  HEAD，CLI 在建新分支之前就拒绝。
-  `rule ls` | `rule set <branch> --level protected|merge-request-only
-  [--approvals N]` | `rule delete <branch>` 是分支保护（docs/design/branch-protection.md）：
-  `protected` 是缺省规则——库 owner 可以直推，其他人被拒，谁都不能删这个分支，
-  谁都不能把它回滚到旧的提交；
-  `merge-request-only` 谁都不能直推，库 owner 也不行。两档之下变更都经 MR 且要 N 个
-  审批（`merge-request-only` 不填是 1，`protected` 不填是 0），服务管理员不受规则约束。
-  读是成员的事，写要库 owner 或服务管理员，由服务端判；这里的分支名可以
-  带斜杠。
+  HEAD，CLI 在建新分支之前就拒绝。新名字已经带着自己的规则时也拒绝——带过去的
+  那条会把它盖掉，而名字可以先于分支有规则；先删掉那条，或者换一个名字。
+  `rule ls [--sub /dir]` | `rule set <branch> [--sub /dir] [--direct-push owner|developer|none]
+  [--delete none|owner|developer] [--force-push] [--approvals N] [--level protected|merge-request-only]` |
+  `rule edit <branch> [--sub /dir] [同上四个旗标]` | `rule delete <branch> [--sub /dir]` 是分支保护
+  （docs/design/branch-protection.md）：规则是四个设置——谁能直推、谁能删、能不能回滚、
+  合入要几个审批。`set` 写整条规则，没给的旗标取缺省：库 owner 直推、没人能删、不能
+  回滚、一个审批（`--approvals 0` 是明确不要审批门）。`--level` 是 `--direct-push` 的两档
+  简写，`protected` 即缺省规则，`merge-request-only` 即谁都不能直推。`edit` 只改点名的
+  旗标，其余不动（`--force-push=false` 也算改，把回滚重新禁掉）。`--sub` 把规则设在
+  某个目录自己的时间线上；根上的规则管到每一级目录的同名分支，目录的规则只能加严。
+  规则之下变更经 MR 且审批达标，服务管理员不受规则约束。一行输出是
+  `锚点 分支 direct push … delete … force push … approvals …`。读是成员的事，写要
+  库 owner 或服务管理员，由服务端判；这里的分支名可以带斜杠。
 - `banyan tag`（裸=ls）| `ls` | `create <name> [-m <message>] [--at <rev>]` |
   `delete <name>`：带 `-m` 是注释标签——tag 对象在本地按仓库算法哈希、经
   `objects/content` 上传，引用指向 tag 对象，git 广告照常剥离（`^{}`）。
 - `banyan repo`（裸=ls，原先报错）| `ls` | `create <name> [-d <text>]
   [--parent <repo>] [--group <name>]` | `show [repo]` | `edit [repo]` |
   `delete [repo]` | `rename <old> <new>` | `members [repo]` | `member add|remove [repo] <user>`：
-  `edit` 给了哪个旗标就发哪次 PUT（`--description`/`--group`/`--parent`），
-  空值即清除。`--description` 有写权限级即可；`--group` 要库 owner 或服务管理员
-  （标签决定仓库继承谁的成员，别人是 403），`--parent` 要管理员——几次 PUT 依次
+  `edit` 给了哪个旗标就发哪次 PUT（`--description`/`--group`/`--parent`/`--owner`），
+  空值即清除。`--description` 有写权限级即可；`--group` 与 `--owner` 要库 owner 或服务
+  管理员（标签决定仓库继承谁的成员，别人是 403），没有 owner 的仓只有服务管理员能指定
+  第一个，`--parent` 要管理员——几次 PUT 依次
   落地，被拒那次之前的已经生效。`member add|remove` 同样要库 owner（建仓的人，
-  或 owner 档的成员）或服务管理员，`members` 任何成员都能读。
+  或 owner 档的成员）或服务管理员，`members` 任何成员都能读。`show` 列出仓库的
+  owner；`--owner <user>` 转让库 owner，名字照单全收，不核对用户表。
   `create` 撞上已有的名字、`rename` 落到已被占用的名字，是服务端
   的 409 `CONFLICT_REPO_NAME`，退出码 1。`delete` 走 `DELETE /api/v1/repos/<repo>`，
   不可撤销——仓库连同它的 MR、分支规则、成员、钩子和存储对象一起删；管理员

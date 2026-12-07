@@ -367,7 +367,17 @@ func TestContractDocumentHoldsTogether(t *testing.T) {
 			require.True(t, strings.HasPrefix(ref, "#/components/schemas/"), where+": request body is inline")
 			name := strings.TrimPrefix(ref, "#/components/schemas/")
 			require.Contains(t, schemas, name, where+": request schema")
-			require.True(t, strings.HasSuffix(name, "Request"), where+": request schema %s is not named after an rpc", name)
+			// A body that is the whole request is named after the rpc. An
+			// operation may split its request instead — some fields ride the
+			// query string, the body is one declared message — and then the
+			// body keeps that message's name (api/README.md).
+			split := false
+			for _, p := range list(op.Op["parameters"]) {
+				param, _ := p.(map[string]any)
+				split = split || param["in"] == "query"
+			}
+			require.True(t, strings.HasSuffix(name, "Request") || split,
+				where+": request schema %s is neither named after an rpc nor the body of a split request", name)
 		}
 	}
 

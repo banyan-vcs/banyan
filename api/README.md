@@ -77,6 +77,13 @@ Details the table cannot hold:
 - A request schema is named after the rpc: `rpc Foo(FooRequest)` becomes the
   component `FooRequest`. buf lint enforces the naming, so the generated name
   is the proto message's name.
+- An operation may split its request instead: `body: "settings"` puts one
+  field of the request message on the wire as the body, and the rest of the
+  fields ride the path and the query string. The body keeps its message's
+  name (`BranchRuleWrite`); the request message itself never shows in the
+  document. The contract test accepts a body not named after an rpc only
+  where the operation takes query parameters, which is the document's own
+  evidence of a split request.
 - An enum member is `<ENUM_NAME>_<VALUE>` in UPPER_SNAKE. The normalizer
   strips the enum name's prefix, lowercases the rest and turns `_` into `-`
   (`MERGE_REQUEST_STATE_MERGE_REQUEST_ONLY` → `merge-request-only`). An

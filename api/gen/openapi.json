@@ -1379,7 +1379,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN: the credential lacks the rank this write needs, or a branch rule fences the target."
+            "description": "BRANCH_PROTECTED: a branch rule refused the commit. data carries the repository, the ref, the anchor and the reason (merge-request-required, force-push-blocked or delete-blocked)."
           },
           "409": {
             "content": {
@@ -2590,7 +2590,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN: the credential lacks the rank this write needs, or a branch rule fences the target."
+            "description": "BRANCH_PROTECTED: a branch rule refused the write. data carries the repository, the ref, the anchor and the reason (merge-request-required, force-push-blocked or delete-blocked)."
           },
           "409": {
             "content": {
@@ -2873,6 +2873,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "A directory such as /lib: only the rules on that directory's own timeline. Empty lists every timeline's, each rule carrying its anchor.",
+            "in": "query",
+            "name": "sub",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2905,7 +2913,7 @@
             "basic": []
           }
         ],
-        "summary": "List the repository's branch rules.",
+        "summary": "List the repository's branch rules: every timeline's, each rule carrying its anchor, or with sub the ones on that directory's own timeline.",
         "tags": [
           "Branch rules"
         ]
@@ -2928,6 +2936,14 @@
             "in": "path",
             "name": "branch",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The timeline the rule is on; empty is the root repository.",
+            "in": "query",
+            "name": "sub",
             "schema": {
               "type": "string"
             }
@@ -2978,8 +2994,8 @@
           "Branch rules"
         ]
       },
-      "put": {
-        "operationId": "BranchRuleService_SetBranchRule",
+      "patch": {
+        "operationId": "BranchRuleService_UpdateBranchRule",
         "parameters": [
           {
             "in": "path",
@@ -2990,10 +3006,17 @@
             }
           },
           {
-            "description": "Everything after branch-rules/ is the branch name, slashes included.",
             "in": "path",
             "name": "branch",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The timeline the rule is on; empty is the root repository.",
+            "in": "query",
+            "name": "sub",
             "schema": {
               "type": "string"
             }
@@ -3003,7 +3026,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SetBranchRuleRequest"
+                "$ref": "#/components/schemas/BranchRulePatch"
               }
             }
           },
@@ -3018,7 +3041,7 @@
                 }
               }
             },
-            "description": "BranchRule is one branch's protection entry. Approvals is the count a merge into the branch needs: 0 to 9, and 1 when the level is merge-request-only."
+            "description": "BranchRule is one branch's protection entry on one timeline (docs/design/branch-protection.md §2). The four settings stand on their own; level is derived from direct_push and answers on every read."
           },
           "401": {
             "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
@@ -3049,7 +3072,91 @@
             "basic": []
           }
         ],
-        "summary": "Set one branch's rule. A branch name may contain slashes.",
+        "summary": "Change the settings the body names; the others stay. The rule has to exist: one that does not answers 404, and PUT makes it.",
+        "tags": [
+          "Branch rules"
+        ]
+      },
+      "put": {
+        "operationId": "BranchRuleService_SetBranchRule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Everything after branch-rules/ is the branch name, slashes included.",
+            "in": "path",
+            "name": "branch",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The timeline the rule is set on: empty is the root repository, a directory such as /lib is that directory's own timeline.",
+            "in": "query",
+            "name": "sub",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BranchRuleWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchRule"
+                }
+              }
+            },
+            "description": "BranchRule is one branch's protection entry on one timeline (docs/design/branch-protection.md §2). The four settings stand on their own; level is derived from direct_push and answers on every read."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "FORBIDDEN: the credential lacks the rank this write needs, or a branch rule fences the target."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "Set one branch's rule: the whole rule, every setting named or at its default. A branch name may contain slashes, and sub names the timeline the rule is set on. An unknown repository answers 404.",
         "tags": [
           "Branch rules"
         ]
@@ -4555,6 +4662,123 @@
       },
       "x-banyan-tier": "gateway"
     },
+    "/api/v1/repos/{repo}/owner": {
+      "get": {
+        "operationId": "RepoService_GetRepoOwner",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoOwnerResponse"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "The repository's owner, and where the caller stands in the repository.",
+        "tags": [
+          "Repos"
+        ]
+      },
+      "put": {
+        "operationId": "RepoService_SetRepoOwner",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetRepoOwnerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoOwnerResponse"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "FORBIDDEN: the credential lacks the rank this write needs, or a branch rule fences the target."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "Transfer the repository owner. The owner on the record and a service administrator may; a repository that names no owner takes its first one from an administrator alone. The field grants the right to protect the repository and to manage its rules and members; it changes no access. An unknown repository answers 404.",
+        "tags": [
+          "Repos"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
     "/api/v1/repos/{repo}/parent": {
       "get": {
         "operationId": "RepoService_GetRepoParent",
@@ -5322,7 +5546,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN: the credential lacks the rank this write needs, or a branch rule fences the target."
+            "description": "BRANCH_PROTECTED: a branch rule refused the sync. data carries the repository, the ref, the anchor and the reason."
           },
           "409": {
             "content": {
@@ -5350,7 +5574,7 @@
             "basic": []
           }
         ],
-        "summary": "Replay a subtree timeline's local commits onto the root's current projection (docs/design/data-model.md §12).",
+        "summary": "Replay a subtree timeline's local commits onto the root's current projection (docs/design/data-model.md §12). The rule on the timeline's chain is asked first: who may push to the branch directly.",
         "tags": [
           "Content"
         ]
@@ -5711,14 +5935,31 @@
         "type": "object"
       },
       "BranchRule": {
-        "description": "BranchRule is one branch's protection entry. Approvals is the count a merge into the branch needs: 0 to 9, and 1 when the level is merge-request-only.",
+        "description": "BranchRule is one branch's protection entry on one timeline (docs/design/branch-protection.md §2). The four settings stand on their own; level is derived from direct_push and answers on every read.",
         "properties": {
+          "anchor": {
+            "description": "The timeline the rule is set on: \"/\" for the root repository, or a directory such as /lib for that directory's own timeline. A write to a directory's timeline asks the rules on the branch's whole chain, the root's included.",
+            "type": "string"
+          },
           "approvals": {
+            "description": "Approvals a merge into the branch needs, 0 to 9.",
             "format": "int32",
             "type": "integer"
           },
           "branch": {
             "type": "string"
+          },
+          "delete": {
+            "$ref": "#/components/schemas/RuleRank",
+            "description": "Who may delete the branch."
+          },
+          "direct_push": {
+            "$ref": "#/components/schemas/RuleRank",
+            "description": "Who may push to the branch directly."
+          },
+          "force_push": {
+            "description": "Whether a non-fast-forward update may land once direct_push is met.",
+            "type": "boolean"
           },
           "level": {
             "$ref": "#/components/schemas/BranchRuleLevel"
@@ -5731,17 +5972,67 @@
           "repo",
           "branch",
           "level",
-          "approvals"
+          "approvals",
+          "anchor",
+          "direct_push",
+          "delete",
+          "force_push"
         ],
         "type": "object"
       },
       "BranchRuleLevel": {
-        "description": "BranchRuleLevel is a branch's protection level.",
+        "description": "BranchRuleLevel is a branch's protection level, read off the settings: nobody pushes directly, or the repository owner does.",
         "enum": [
           "protected",
           "merge-request-only"
         ],
         "type": "string"
+      },
+      "BranchRulePatch": {
+        "description": "BranchRulePatch is what a rule write names to change. The label is not among the fields: it is read off direct_push.",
+        "properties": {
+          "approvals": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "delete": {
+            "type": "string"
+          },
+          "direct_push": {
+            "type": "string"
+          },
+          "force_push": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "BranchRuleWrite": {
+        "description": "BranchRuleWrite is a whole rule: every setting named, or at its default.",
+        "properties": {
+          "approvals": {
+            "description": "0 to 9. Left out takes the default, 1; a stated 0 is no approval gate. A rule nobody may push needs at least one.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "delete": {
+            "description": "Who may delete the branch: none (the default), owner or developer.",
+            "type": "string"
+          },
+          "direct_push": {
+            "description": "Who may push to the branch directly: owner (the default), developer or none.",
+            "type": "string"
+          },
+          "force_push": {
+            "description": "Whether a non-fast-forward update may land; off by default.",
+            "type": "boolean"
+          },
+          "level": {
+            "description": "The two-level shorthand: protected is the default rule and merge-request-only is nobody pushing. A direct_push stated beside it has to agree with it.",
+            "type": "string"
+          }
+        },
+        "type": "object"
       },
       "Capabilities": {
         "description": "Capabilities is what the console renders in the profile.",
@@ -7302,6 +7593,16 @@
             "format": "int32",
             "type": "integer"
           },
+          "rule_delete": {
+            "type": "string"
+          },
+          "rule_direct_push": {
+            "description": "The target branch's rule, when it has one (rule_level is not empty): who may push to it directly, who may delete it, and whether it may be rewound.",
+            "type": "string"
+          },
+          "rule_force_push": {
+            "type": "boolean"
+          },
           "rule_level": {
             "description": "The target branch's rule level: empty, protected or merge-request-only.",
             "type": "string"
@@ -7779,6 +8080,27 @@
         ],
         "type": "object"
       },
+      "RepoOwnerResponse": {
+        "properties": {
+          "owner": {
+            "description": "The repository owner (docs/design/branch-protection.md §6): who created it, or whoever they transferred it to. Empty for a repository that predates the field or was created without an identity — an administrator's alone until someone is named.",
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "viewer_rank": {
+            "$ref": "#/components/schemas/RepoRank",
+            "description": "Where the caller stands in this repository."
+          }
+        },
+        "required": [
+          "repo",
+          "owner",
+          "viewer_rank"
+        ],
+        "type": "object"
+      },
       "RepoParentResponse": {
         "properties": {
           "parent": {
@@ -7793,6 +8115,15 @@
           "parent"
         ],
         "type": "object"
+      },
+      "RepoRank": {
+        "description": "RepoRank is where a user stands in a repository: the writer ranks the rules name, with the service administrator above them.",
+        "enum": [
+          "developer",
+          "owner",
+          "admin"
+        ],
+        "type": "string"
       },
       "RepoSizeResponse": {
         "properties": {
@@ -7834,6 +8165,10 @@
           },
           "id": {
             "description": "The repository's name. Names are flat: one path segment, never a namespace/path.",
+            "type": "string"
+          },
+          "owner": {
+            "description": "The repository owner (docs/design/branch-protection.md §6): who created it, or whoever they transferred it to. Empty when the record names none. Where the caller stands is the owner resource's answer, not the list's.",
             "type": "string"
           },
           "parent": {
@@ -7947,6 +8282,15 @@
         ],
         "type": "object"
       },
+      "RuleRank": {
+        "description": "RuleRank is the circle a rule admits, on direct_push and on delete. The values widen: none admits nobody, owner the repository owner, developer every developer with the owner among them.",
+        "enum": [
+          "none",
+          "owner",
+          "developer"
+        ],
+        "type": "string"
+      },
       "SessionResponse": {
         "properties": {
           "mustChange": {
@@ -7968,24 +8312,6 @@
         "required": [
           "user",
           "sso"
-        ],
-        "type": "object"
-      },
-      "SetBranchRuleRequest": {
-        "properties": {
-          "approvals": {
-            "description": "0 to 9. For merge-request-only, 0 means 1.",
-            "format": "int32",
-            "type": "integer"
-          },
-          "level": {
-            "description": "protected or merge-request-only.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "level",
-          "approvals"
         ],
         "type": "object"
       },
@@ -8114,6 +8440,18 @@
         "required": [
           "user",
           "rank"
+        ],
+        "type": "object"
+      },
+      "SetRepoOwnerRequest": {
+        "properties": {
+          "owner": {
+            "description": "The new owner's user name, taken as given: the repository does not check it against the deployment's users. Empty clears the owner.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner"
         ],
         "type": "object"
       },

@@ -105,8 +105,12 @@ The repository is -R's, or the enclosing workspace's.`, f.noun, f.noun),
 		parent.AddCommand(&cobra.Command{
 			Use:   "rename <old> <new>",
 			Short: "create <new> at <old>'s head, then delete <old>",
-			Long: `The API has no rename: this is two writes, the new branch first. If
-the second one fails the first stays, and the message says so.`,
+			Long: `The API has no rename: this is two writes, the new branch first. A
+branch with a rule takes its rule along, on every timeline — set on the
+new name, then removed from the old — which only the repository owner and
+a service administrator may do. The new name must carry no rule of its
+own: the carried one would overwrite it. If a write fails, the message
+says what was left standing.`,
 			Args: cobra.ExactArgs(2),
 			RunE: apiRun(wsRoot, true, stdout, stderr, func(r *remote, out output, args []string) error {
 				return renameBranch(r, out, args[0], args[1])
@@ -255,11 +259,18 @@ func deleteRefFamily(r *remote, out output, f refFamily, name string, force bool
 	return nil
 }
 
-// renameBranch is two writes: the new branch at the old one's head, then
-// the old one deleted by that same head. A name that exists already is
-// the server's 409 on the first write. The default branch is refused before
-// either: its name is the repository's HEAD, the server refuses the
-// deletion that would finish the rename, and the new branch would stay.
+// renameBranch is two writes — the new branch at the old one's head, then
+// the old one deleted by that same head — and four when the branch has a
+// rule (docs/design/branch-protection.md §8): the rule follows the branch.
+// It is set on the new name first, the new branch stands, then the rule
+// leaves the old name and the old branch is deleted unruled. The other way
+// round the rule's no-deletions refuses the second write and leaves two
+// branches behind. A ruled branch is therefore the repository owner's or a
+// service administrator's to rename, and the CLI says so before it acts.
+// A name that exists already is the server's 409 on the branch write. The
+// default branch is refused before either: its name is the repository's
+// HEAD, the server refuses the deletion that would finish the rename, and
+// the new branch would stay.
 func renameBranch(r *remote, out output, oldName, newName string) error {
 	for _, name := range []string{oldName, newName} {
 		if err := checkRefName(branchFamily, name); err != nil {
@@ -286,10 +297,78 @@ func renameBranch(r *remote, out output, oldName, newName string) error {
 	if summary.DefaultBranch == oldName {
 		return &usageError{fmt.Sprintf("%s%s is the default branch of %s and cannot be renamed", headsPrefix, oldName, r.repo)}
 	}
+
+	// The rule on every timeline the old name is ruled on follows the
+	// branch. A rule on the new name would be overwritten by it — the name
+	// may be ruled before the branch exists — so such a rename is refused.
+	all, err := r.branchRules()
+	if err != nil {
+		return err
+	}
+	var rules, taken []apitypes.BranchRule
+	for _, rule := range all {
+		switch rule.Branch {
+		case oldName:
+			rules = append(rules, rule)
+		case newName:
+			taken = append(taken, rule)
+		}
+	}
+	if len(taken) > 0 {
+		return &usageError{fmt.Sprintf("rename: %s%s already has a rule, which the rename would overwrite — remove it first or choose another name",
+			headsPrefix, newName)}
+	}
+	if len(rules) > 0 {
+		var standing apitypes.RepoOwnerResponse
+		if _, err := r.client.call(http.MethodGet, r.repoPath("/owner"), nil, &standing); err != nil {
+			return err
+		}
+		if standing.ViewerRank != apitypes.RepoRankOwner && standing.ViewerRank != apitypes.RepoRankAdmin {
+			return &usageError{fmt.Sprintf("rename: %s%s has a rule, so the repository owner or a service administrator renames it; you stand as a %s in %s",
+				headsPrefix, oldName, standing.ViewerRank, r.repo)}
+		}
+	}
+	// moveRule sets one of the rules on the new name, or removes it from the
+	// old one. The timeline it sits on follows it.
+	moveRule := func(method, branch string, rule apitypes.BranchRule, body any) error {
+		sub := ""
+		if rule.Anchor != "/" {
+			sub = rule.Anchor
+		}
+		_, err := r.client.call(method, rulePath(r, sub, "/"+escapePath(branch)), body, nil)
+		return err
+	}
+	carry := func(rule apitypes.BranchRule) error {
+		return moveRule(http.MethodPut, newName, rule, apitypes.BranchRuleWrite{
+			DirectPush: stringPtr(string(rule.DirectPush)), Delete: stringPtr(string(rule.Delete)),
+			ForcePush: &rule.ForcePush, Approvals: &rule.Approvals,
+		})
+	}
+	uncarry := func() {
+		for _, rule := range rules {
+			_ = moveRule(http.MethodDelete, newName, rule, nil)
+		}
+	}
+
+	// The rule lands on the new name first: a refused write here leaves
+	// nothing behind.
+	for _, rule := range rules {
+		if err := carry(rule); err != nil {
+			uncarry()
+			return fmt.Errorf("rename: carrying the rule to %s%s: %w", headsPrefix, newName, err)
+		}
+	}
 	if _, err := r.client.call(http.MethodPost, "/api/v1/refs", apitypes.UpdateRefRequest{
 		Repo: r.repo, Name: headsPrefix + newName, Old: "", New: head,
 	}, nil); err != nil {
+		uncarry()
 		return err
+	}
+	for _, rule := range rules {
+		if err := moveRule(http.MethodDelete, oldName, rule, nil); err != nil {
+			return fmt.Errorf("%s%s was created and carries the rule, but the rule stayed on %s%s too: %w",
+				headsPrefix, newName, headsPrefix, oldName, err)
+		}
 	}
 	if _, err := r.client.call(http.MethodPost, "/api/v1/refs", apitypes.UpdateRefRequest{
 		Repo: r.repo, Name: headsPrefix + oldName, Old: head, New: "",
@@ -298,14 +377,18 @@ func renameBranch(r *remote, out output, oldName, newName string) error {
 	}
 	if out.machine() {
 		return emitJSON(out, struct {
-			From string `json:"from"`
-			To   string `json:"to"`
-			Head string `json:"head"`
-		}{oldName, newName, head})
+			From  string `json:"from"`
+			To    string `json:"to"`
+			Head  string `json:"head"`
+			Rules int    `json:"rules"`
+		}{oldName, newName, head, len(rules)})
 	}
 	fmt.Fprintf(out.stdout, "renamed %s%s -> %s%s (%s)\n", headsPrefix, oldName, headsPrefix, newName, short(head))
 	return nil
 }
+
+// stringPtr is a string the contract's optional fields ask for by address.
+func stringPtr(s string) *string { return &s }
 
 // tagObject is git's annotated tag: the commit it names, its own name,
 // the tagger and the message. The tagger is who the caller acts as.

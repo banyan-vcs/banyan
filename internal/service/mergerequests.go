@@ -314,7 +314,12 @@ type MergeRequestView struct {
 	Approvals         []string  `json:"approvals"`
 	RequiredApprovals int       `json:"required_approvals"`
 	RuleLevel         string    `json:"rule_level,omitempty"` // "" | protected | merge-request-only
-	Blocking          []string  `json:"blocking,omitempty"`   // reviewers whose latest verdict is request-changes
+	// The target's three settings beside the label
+	// (docs/design/branch-protection.md §8): what the rule lets through.
+	RuleDirectPush string   `json:"rule_direct_push,omitempty"` // none | owner | developer
+	RuleDelete     string   `json:"rule_delete,omitempty"`      // none | owner | developer
+	RuleForcePush  bool     `json:"rule_force_push,omitempty"`
+	Blocking       []string `json:"blocking,omitempty"` // reviewers whose latest verdict is request-changes
 }
 
 // MergeRequestDetail answers one merge request with live mergeability and the approvals
@@ -337,6 +342,9 @@ func (s *Service) MergeRequestDetail(ctx context.Context, repo string, iid int64
 	if rs, ok := s.Meta.(meta.BranchRuleStore); ok {
 		if rule, has, rerr := rs.BranchRuleOf(ctx, repo, model.RootAnchor, mergeRequest.Target); rerr == nil && has {
 			view.RuleLevel = rule.Level
+			view.RuleDirectPush = rule.DirectPush
+			view.RuleDelete = rule.Delete
+			view.RuleForcePush = rule.ForcePush
 			view.RequiredApprovals = rule.Approvals
 		}
 	}

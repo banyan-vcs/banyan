@@ -65,19 +65,19 @@ func (e ImportStatus) Valid() bool {
 
 // Defines values for MemberRank.
 const (
-	Developer MemberRank = "developer"
-	Owner     MemberRank = "owner"
-	Viewer    MemberRank = "viewer"
+	MemberRankDeveloper MemberRank = "developer"
+	MemberRankOwner     MemberRank = "owner"
+	MemberRankViewer    MemberRank = "viewer"
 )
 
 // Valid indicates whether the value is a known member of the MemberRank enum.
 func (e MemberRank) Valid() bool {
 	switch e {
-	case Developer:
+	case MemberRankDeveloper:
 		return true
-	case Owner:
+	case MemberRankOwner:
 		return true
-	case Viewer:
+	case MemberRankViewer:
 		return true
 	default:
 		return false
@@ -105,6 +105,48 @@ func (e MergeRequestState) Valid() bool {
 	}
 }
 
+// Defines values for RepoRank.
+const (
+	RepoRankAdmin     RepoRank = "admin"
+	RepoRankDeveloper RepoRank = "developer"
+	RepoRankOwner     RepoRank = "owner"
+)
+
+// Valid indicates whether the value is a known member of the RepoRank enum.
+func (e RepoRank) Valid() bool {
+	switch e {
+	case RepoRankAdmin:
+		return true
+	case RepoRankDeveloper:
+		return true
+	case RepoRankOwner:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuleRank.
+const (
+	RuleRankDeveloper RuleRank = "developer"
+	RuleRankNone      RuleRank = "none"
+	RuleRankOwner     RuleRank = "owner"
+)
+
+// Valid indicates whether the value is a known member of the RuleRank enum.
+func (e RuleRank) Valid() bool {
+	switch e {
+	case RuleRankDeveloper:
+		return true
+	case RuleRankNone:
+		return true
+	case RuleRankOwner:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SyncStatus.
 const (
 	Rebased  SyncStatus = "rebased"
@@ -125,19 +167,19 @@ func (e SyncStatus) Valid() bool {
 
 // Defines values for TokenScope.
 const (
-	Admin TokenScope = "admin"
-	Read  TokenScope = "read"
-	Write TokenScope = "write"
+	TokenScopeAdmin TokenScope = "admin"
+	TokenScopeRead  TokenScope = "read"
+	TokenScopeWrite TokenScope = "write"
 )
 
 // Valid indicates whether the value is a known member of the TokenScope enum.
 func (e TokenScope) Valid() bool {
 	switch e {
-	case Admin:
+	case TokenScopeAdmin:
 		return true
-	case Read:
+	case TokenScopeRead:
 		return true
-	case Write:
+	case TokenScopeWrite:
 		return true
 	default:
 		return false
@@ -225,18 +267,57 @@ type BackupMetaResponse struct {
 	Status string `json:"status"`
 }
 
-// BranchRule BranchRule is one branch's protection entry. Approvals is the count a merge into the branch needs: 0 to 9, and 1 when the level is merge-request-only.
+// BranchRule BranchRule is one branch's protection entry on one timeline (docs/design/branch-protection.md §2). The four settings stand on their own; level is derived from direct_push and answers on every read.
 type BranchRule struct {
+	// Anchor The timeline the rule is set on: "/" for the root repository, or a directory such as /lib for that directory's own timeline. A write to a directory's timeline asks the rules on the branch's whole chain, the root's included.
+	Anchor string `json:"anchor"`
+
+	// Approvals Approvals a merge into the branch needs, 0 to 9.
 	Approvals int32  `json:"approvals"`
 	Branch    string `json:"branch"`
 
-	// Level BranchRuleLevel is a branch's protection level.
+	// Delete Who may delete the branch.
+	Delete RuleRank `json:"delete"`
+
+	// DirectPush Who may push to the branch directly.
+	DirectPush RuleRank `json:"direct_push"`
+
+	// ForcePush Whether a non-fast-forward update may land once direct_push is met.
+	ForcePush bool `json:"force_push"`
+
+	// Level BranchRuleLevel is a branch's protection level, read off the settings: nobody pushes directly, or the repository owner does.
 	Level BranchRuleLevel `json:"level"`
 	Repo  string          `json:"repo"`
 }
 
-// BranchRuleLevel BranchRuleLevel is a branch's protection level.
+// BranchRuleLevel BranchRuleLevel is a branch's protection level, read off the settings: nobody pushes directly, or the repository owner does.
 type BranchRuleLevel string
+
+// BranchRulePatch BranchRulePatch is what a rule write names to change. The label is not among the fields: it is read off direct_push.
+type BranchRulePatch struct {
+	Approvals  *int32  `json:"approvals,omitempty"`
+	Delete     *string `json:"delete,omitempty"`
+	DirectPush *string `json:"direct_push,omitempty"`
+	ForcePush  *bool   `json:"force_push,omitempty"`
+}
+
+// BranchRuleWrite BranchRuleWrite is a whole rule: every setting named, or at its default.
+type BranchRuleWrite struct {
+	// Approvals 0 to 9. Left out takes the default, 1; a stated 0 is no approval gate. A rule nobody may push needs at least one.
+	Approvals *int32 `json:"approvals,omitempty"`
+
+	// Delete Who may delete the branch: none (the default), owner or developer.
+	Delete *string `json:"delete,omitempty"`
+
+	// DirectPush Who may push to the branch directly: owner (the default), developer or none.
+	DirectPush *string `json:"direct_push,omitempty"`
+
+	// ForcePush Whether a non-fast-forward update may land; off by default.
+	ForcePush *bool `json:"force_push,omitempty"`
+
+	// Level The two-level shorthand: protected is the default rule and merge-request-only is nobody pushing. A direct_push stated beside it has to agree with it.
+	Level *string `json:"level,omitempty"`
+}
 
 // Capabilities Capabilities is what the console renders in the profile.
 type Capabilities struct {
@@ -893,10 +974,15 @@ type MergeRequestView struct {
 	MergeCommit string    `json:"merge_commit"`
 
 	// Mergeable Whether the merge would go through: the approval count is met, no reviewer is blocking and the trees merge.
-	Mergeable         bool   `json:"mergeable"`
-	MergedBy          string `json:"merged_by"`
-	Repo              string `json:"repo"`
-	RequiredApprovals int32  `json:"required_approvals"`
+	Mergeable         bool    `json:"mergeable"`
+	MergedBy          string  `json:"merged_by"`
+	Repo              string  `json:"repo"`
+	RequiredApprovals int32   `json:"required_approvals"`
+	RuleDelete        *string `json:"rule_delete,omitempty"`
+
+	// RuleDirectPush The target branch's rule, when it has one (rule_level is not empty): who may push to it directly, who may delete it, and whether it may be rewound.
+	RuleDirectPush *string `json:"rule_direct_push,omitempty"`
+	RuleForcePush  *bool   `json:"rule_force_push,omitempty"`
 
 	// RuleLevel The target branch's rule level: empty, protected or merge-request-only.
 	RuleLevel  *string `json:"rule_level,omitempty"`
@@ -1103,11 +1189,24 @@ type RepoMemberResponse struct {
 	User string `json:"user"`
 }
 
+// RepoOwnerResponse defines model for RepoOwnerResponse.
+type RepoOwnerResponse struct {
+	// Owner The repository owner (docs/design/branch-protection.md §6): who created it, or whoever they transferred it to. Empty for a repository that predates the field or was created without an identity — an administrator's alone until someone is named.
+	Owner string `json:"owner"`
+	Repo  string `json:"repo"`
+
+	// ViewerRank Where the caller stands in this repository.
+	ViewerRank RepoRank `json:"viewer_rank"`
+}
+
 // RepoParentResponse defines model for RepoParentResponse.
 type RepoParentResponse struct {
 	Parent string `json:"parent"`
 	Repo   string `json:"repo"`
 }
+
+// RepoRank RepoRank is where a user stands in a repository: the writer ranks the rules name, with the service administrator above them.
+type RepoRank string
 
 // RepoSizeResponse defines model for RepoSizeResponse.
 type RepoSizeResponse struct {
@@ -1132,6 +1231,9 @@ type RepoSummary struct {
 
 	// Id The repository's name. Names are flat: one path segment, never a namespace/path.
 	Id string `json:"id"`
+
+	// Owner The repository owner (docs/design/branch-protection.md §6): who created it, or whoever they transferred it to. Empty when the record names none. Where the caller stands is the owner resource's answer, not the list's.
+	Owner *string `json:"owner,omitempty"`
 
 	// Parent The parent repository's name in the project hierarchy; empty for a root. Organizational metadata only: it changes no clone URL.
 	Parent *string `json:"parent,omitempty"`
@@ -1185,6 +1287,9 @@ type RevokeTokenResponse struct {
 	Revoked bool `json:"revoked"`
 }
 
+// RuleRank RuleRank is the circle a rule admits, on direct_push and on delete. The values widen: none admits nobody, owner the repository owner, developer every developer with the owner among them.
+type RuleRank string
+
 // SessionResponse defines model for SessionResponse.
 type SessionResponse struct {
 	// MustChange Present when an administrator reset the password and the account still owes a self-chosen one.
@@ -1196,15 +1301,6 @@ type SessionResponse struct {
 	// Sso True for an OAuth session.
 	Sso  bool   `json:"sso"`
 	User string `json:"user"`
-}
-
-// SetBranchRuleRequest defines model for SetBranchRuleRequest.
-type SetBranchRuleRequest struct {
-	// Approvals 0 to 9. For merge-request-only, 0 means 1.
-	Approvals int32 `json:"approvals"`
-
-	// Level protected or merge-request-only.
-	Level string `json:"level"`
 }
 
 // SetForcePushRequest defines model for SetForcePushRequest.
@@ -1269,6 +1365,12 @@ type SetRepoMemberRequest struct {
 	// Rank viewer, developer or owner. Empty removes the member, which falls back to what the group grants. A direct grant must rank strictly above the inherited one.
 	Rank string `json:"rank"`
 	User string `json:"user"`
+}
+
+// SetRepoOwnerRequest defines model for SetRepoOwnerRequest.
+type SetRepoOwnerRequest struct {
+	// Owner The new owner's user name, taken as given: the repository does not check it against the deployment's users. Empty clears the owner.
+	Owner string `json:"owner"`
 }
 
 // SetRepoParentRequest defines model for SetRepoParentRequest.
@@ -1511,6 +1613,30 @@ type RefServiceListRefsParams struct {
 	Sub *string `form:"sub,omitempty" json:"sub,omitempty"`
 }
 
+// BranchRuleServiceListBranchRulesParams defines parameters for BranchRuleServiceListBranchRules.
+type BranchRuleServiceListBranchRulesParams struct {
+	// Sub A directory such as /lib: only the rules on that directory's own timeline. Empty lists every timeline's, each rule carrying its anchor.
+	Sub *string `form:"sub,omitempty" json:"sub,omitempty"`
+}
+
+// BranchRuleServiceDeleteBranchRuleParams defines parameters for BranchRuleServiceDeleteBranchRule.
+type BranchRuleServiceDeleteBranchRuleParams struct {
+	// Sub The timeline the rule is on; empty is the root repository.
+	Sub *string `form:"sub,omitempty" json:"sub,omitempty"`
+}
+
+// BranchRuleServiceUpdateBranchRuleParams defines parameters for BranchRuleServiceUpdateBranchRule.
+type BranchRuleServiceUpdateBranchRuleParams struct {
+	// Sub The timeline the rule is on; empty is the root repository.
+	Sub *string `form:"sub,omitempty" json:"sub,omitempty"`
+}
+
+// BranchRuleServiceSetBranchRuleParams defines parameters for BranchRuleServiceSetBranchRule.
+type BranchRuleServiceSetBranchRuleParams struct {
+	// Sub The timeline the rule is set on: empty is the root repository, a directory such as /lib is that directory's own timeline.
+	Sub *string `form:"sub,omitempty" json:"sub,omitempty"`
+}
+
 // AdminServiceDeleteHookParams defines parameters for AdminServiceDeleteHook.
 type AdminServiceDeleteHookParams struct {
 	// Id The hook's id, as a query parameter.
@@ -1629,8 +1755,11 @@ type AdminServiceRepackJSONRequestBody = RepackRequest
 // RepoServiceCreateRepoJSONRequestBody defines body for RepoServiceCreateRepo for application/json ContentType.
 type RepoServiceCreateRepoJSONRequestBody = CreateRepoRequest
 
+// BranchRuleServiceUpdateBranchRuleJSONRequestBody defines body for BranchRuleServiceUpdateBranchRule for application/json ContentType.
+type BranchRuleServiceUpdateBranchRuleJSONRequestBody = BranchRulePatch
+
 // BranchRuleServiceSetBranchRuleJSONRequestBody defines body for BranchRuleServiceSetBranchRule for application/json ContentType.
-type BranchRuleServiceSetBranchRuleJSONRequestBody = SetBranchRuleRequest
+type BranchRuleServiceSetBranchRuleJSONRequestBody = BranchRuleWrite
 
 // RepoServiceSetRepoDescriptionJSONRequestBody defines body for RepoServiceSetRepoDescription for application/json ContentType.
 type RepoServiceSetRepoDescriptionJSONRequestBody = SetRepoDescriptionRequest
@@ -1661,6 +1790,9 @@ type MergeRequestServiceMergeMergeRequestJSONRequestBody = MergeMergeRequestRequ
 
 // MergeRequestServiceSubmitMergeRequestReviewJSONRequestBody defines body for MergeRequestServiceSubmitMergeRequestReview for application/json ContentType.
 type MergeRequestServiceSubmitMergeRequestReviewJSONRequestBody = SubmitMergeRequestReviewRequest
+
+// RepoServiceSetRepoOwnerJSONRequestBody defines body for RepoServiceSetRepoOwner for application/json ContentType.
+type RepoServiceSetRepoOwnerJSONRequestBody = SetRepoOwnerRequest
 
 // RepoServiceSetRepoParentJSONRequestBody defines body for RepoServiceSetRepoParent for application/json ContentType.
 type RepoServiceSetRepoParentJSONRequestBody = SetRepoParentRequest

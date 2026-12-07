@@ -323,6 +323,13 @@ service ContentService {
     };
     option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
       responses: {
+        key: "403"
+        value: {
+          description: "BRANCH_PROTECTED: a branch rule refused the commit. data carries the repository, the ref, the anchor and the reason (merge-request-required, force-push-blocked or delete-blocked)."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+      responses: {
         key: "409"
         value: {
           description: "CONFLICT_BASE_MOVED: base is not the head. data.head carries the current one."
@@ -332,13 +339,21 @@ service ContentService {
     };
   }
   // Replay a subtree timeline's local commits onto the root's current
-  // projection (docs/design/data-model.md §12).
+  // projection (docs/design/data-model.md §12). The rule on the timeline's
+  // chain is asked first: who may push to the branch directly.
   rpc SyncSubtree(SyncSubtreeRequest) returns (SyncSubtreeResponse) {
     option (google.api.http) = {
       post: "/api/v1/sync"
       body: "*"
     };
     option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "403"
+        value: {
+          description: "BRANCH_PROTECTED: a branch rule refused the sync. data carries the repository, the ref, the anchor and the reason."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
       responses: {
         key: "400"
         value: {

@@ -216,7 +216,10 @@ banyan merge-request ls open --jq '.merge_requests[] | select(.author != "mole")
 
 ```sh
 banyan api repos/demo/branch-rules
-banyan api -X PUT repos/demo/branch-rules/main -f level=merge-request-only -F approvals=2
+banyan api -X PUT repos/demo/branch-rules/main -f level=merge-request-only -F approvals=2   # the two-level shorthand
+banyan api -X PUT repos/demo/branch-rules/main -f direct_push=developer -F force_push=true -F approvals=0
+banyan api -X PATCH repos/demo/branch-rules/main -F approvals=2                              # only what it names
+banyan api -X PUT "repos/demo/branch-rules/main?sub=/lib" -f direct_push=none                 # a directory's own timeline
 banyan api -X DELETE auth/tokens/<hash>
 banyan api -X GET objects -f repo=demo -f oid=<oid>       # fields on a GET ride the query string
 ```

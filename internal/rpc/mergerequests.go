@@ -99,12 +99,17 @@ func (s *Server) rulesRefusal(r *http.Request, rules *meta.RuleSet, repo string,
 	return rule.Judge(rank, w), true
 }
 
-// refuseRule answers the 403 a direct write to a protected branch gets. The
-// contract gives the refusal its own code and data in a later slice
-// (docs/design/branch-protection.md §5); until then it rides FORBIDDEN.
-func (s *Server) refuseRule(w http.ResponseWriter, branch, reason string) {
+// refuseRule answers the 403 a write a branch rule refused
+// (docs/design/branch-protection.md §5): BRANCH_PROTECTED, the sentence
+// the git face prints too, and data naming the repository, the ref, the
+// anchor and the row that refused. The git wire has no envelope — its
+// report line is the sentence alone.
+func (s *Server) refuseRule(w http.ResponseWriter, repo, ref string, anchor model.AnchorPath, branch, reason string) {
 	writeJSON(w, http.StatusForbidden, errEnvelope{Error: errBody{
-		Code: "FORBIDDEN", Message: branch + ": " + meta.RefusalText(reason)}})
+		Code:    "BRANCH_PROTECTED",
+		Message: branch + ": " + meta.RefusalText(reason),
+		Data:    map[string]string{"repo": repo, "ref": ref, "anchor": string(anchor), "reason": reason},
+	}})
 }
 
 // handleMergeRequestsAll serves GET /api/v1/merge-requests — the
@@ -396,10 +401,22 @@ func (s *Server) handleMergeRequests(w http.ResponseWriter, r *http.Request, par
 	}
 }
 
-// handleBranchRules serves the protection rules: any authenticated member
-// reads (the settings page); the repository owner and the service
-// administrators write (docs/design/branch-protection.md §6) — whoever may
-// push a protected branch directly is whoever decides what protects it.
+// handleBranchRules serves the protection rules
+// (docs/design/branch-protection.md §6, §8): any authenticated member
+// reads; the repository owner and the service administrators write —
+// whoever may push a protected branch directly is whoever decides what
+// protects it.
+//
+//	GET    /repos/<repo>/branch-rules[?sub=/dir]
+//	PUT    /repos/<repo>/branch-rules/<branch>[?sub=/dir]    the whole rule
+//	PATCH  /repos/<repo>/branch-rules/<branch>[?sub=/dir]    only what it names
+//	DELETE /repos/<repo>/branch-rules/<branch>[?sub=/dir]
+//
+// sub names the timeline: empty is the root repository's, a directory path
+// is that directory's own. Everything after the marker is the branch name
+// — a name may carry slashes (release/v2), and no other sub-route lives
+// below, so the whole tail addresses the branch unambiguously. An unknown
+// repository answers 404.
 func (s *Server) handleBranchRules(w http.ResponseWriter, r *http.Request, parts []string) {
 	repo := parts[0]
 	rs, ok := s.Meta.(meta.BranchRuleStore)
@@ -407,8 +424,21 @@ func (s *Server) handleBranchRules(w http.ResponseWriter, r *http.Request, parts
 		writeJSON(w, http.StatusNotImplemented, errEnvelope{Error: errBody{Code: "NO_STORE", Message: "branch rules not available"}})
 		return
 	}
+	if _, err := s.Meta.GetRepo(r.Context(), repo); err != nil {
+		writeServiceErr(w, err)
+		return
+	}
 	if !s.actingRead(w, r) {
 		return
+	}
+	anchor, ok := subAnchor(r.URL.Query().Get("sub"))
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "sub: want a directory path such as /lib"}})
+		return
+	}
+	branch := ""
+	if len(parts) >= 3 {
+		branch = strings.Join(parts[2:], "/")
 	}
 	switch {
 	case len(parts) == 2 && r.Method == http.MethodGet:
@@ -417,36 +447,101 @@ func (s *Server) handleBranchRules(w http.ResponseWriter, r *http.Request, parts
 			writeServiceErr(w, err)
 			return
 		}
+		if !anchor.IsRoot() {
+			own := make([]meta.BranchRule, 0, len(rules))
+			for _, rule := range rules {
+				if rule.Anchor == anchor {
+					own = append(own, rule)
+				}
+			}
+			rules = own
+		}
+		if rules == nil {
+			rules = []meta.BranchRule{}
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"repo": repo, "rules": rules})
-	case len(parts) >= 3 && r.Method == http.MethodPut:
+
+	case branch != "" && r.Method == http.MethodPut:
 		if !s.requireRepoOwner(w, r, repo, "branch rules") {
 			return
 		}
-		// Everything after the marker is the branch name — a name may carry
-		// slashes (release/v2), and no other sub-route lives below, so the
-		// whole tail addresses the branch unambiguously.
-		branch := strings.Join(parts[2:], "/")
-		var req struct {
-			Level     string `json:"level"`
-			Approvals int    `json:"approvals"`
-		}
+		var req ruleBody
 		if !decodeBody(w, r, &req) {
 			return
 		}
-		approvals := req.Approvals
-		if approvals == 0 && req.Level == meta.RuleMergeRequestOnly {
-			approvals = 1 // the merge-request-only default when the caller omits it
+		// The whole rule: what the call leaves out takes the rule's default
+		// — the owner pushes, nobody deletes, no rewind, one approval
+		// (docs/design/branch-protection.md §2). The two-level label still
+		// stands in for direct_push; a direct_push beside it has to agree
+		// with it, which the store checks.
+		rule := meta.BranchRule{Repo: repo, Branch: branch, Anchor: anchor, Approvals: defaultRuleApprovals}
+		if req.Level != nil && *req.Level != "" {
+			rule.Level = *req.Level
 		}
-		if err := rs.PutBranchRule(r.Context(), meta.BranchRule{Repo: repo, Branch: branch, Level: req.Level, Approvals: approvals}); err != nil {
-			writeServiceErr(w, err)
-			return
+		if req.DirectPush != nil {
+			rule.DirectPush = *req.DirectPush
 		}
-		writeJSON(w, http.StatusOK, meta.BranchRule{Repo: repo, Branch: branch, Level: req.Level, Approvals: approvals})
-	case len(parts) >= 3 && r.Method == http.MethodDelete:
+		if req.Delete != nil {
+			rule.Delete = *req.Delete
+		}
+		rule.ForcePush = req.ForcePush != nil && *req.ForcePush
+		if req.Approvals != nil {
+			rule.Approvals = *req.Approvals
+		}
+		s.writeRule(w, r, rs, rule)
+
+	case branch != "" && r.Method == http.MethodPatch:
 		if !s.requireRepoOwner(w, r, repo, "branch rules") {
 			return
 		}
-		if err := rs.DeleteBranchRule(r.Context(), repo, model.RootAnchor, strings.Join(parts[2:], "/")); err != nil {
+		var req ruleBody
+		if !decodeBody(w, r, &req) {
+			return
+		}
+		if req.Level != nil {
+			writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG",
+				Message: "level is read off direct_push: name direct_push, delete, force_push or approvals"}})
+			return
+		}
+		if req.DirectPush == nil && req.Delete == nil && req.ForcePush == nil && req.Approvals == nil {
+			writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG",
+				Message: "name a setting to change: direct_push, delete, force_push or approvals"}})
+			return
+		}
+		// Only a rule that exists: one that does not answers 404, and PUT
+		// makes it.
+		rule, has, err := rs.BranchRuleOf(r.Context(), repo, anchor, branch)
+		if err != nil {
+			writeServiceErr(w, err)
+			return
+		}
+		if !has {
+			where := " at " + string(anchor)
+			if anchor.IsRoot() {
+				where = ""
+			}
+			writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "no rule on " + branch + where}})
+			return
+		}
+		if req.DirectPush != nil {
+			rule.DirectPush = *req.DirectPush
+		}
+		if req.Delete != nil {
+			rule.Delete = *req.Delete
+		}
+		if req.ForcePush != nil {
+			rule.ForcePush = *req.ForcePush
+		}
+		if req.Approvals != nil {
+			rule.Approvals = *req.Approvals
+		}
+		s.writeRule(w, r, rs, rule)
+
+	case branch != "" && r.Method == http.MethodDelete:
+		if !s.requireRepoOwner(w, r, repo, "branch rules") {
+			return
+		}
+		if err := rs.DeleteBranchRule(r.Context(), repo, anchor, branch); err != nil {
 			writeServiceErr(w, err)
 			return
 		}
@@ -454,6 +549,37 @@ func (s *Server) handleBranchRules(w http.ResponseWriter, r *http.Request, parts
 	default:
 		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "want /repos/<repo>/branch-rules[/<branch>]"}})
 	}
+}
+
+// ruleBody is what a rule write names. Every field is optional on the wire:
+// PUT takes what is left out at the rule's default, PATCH leaves it as it
+// is.
+type ruleBody struct {
+	Level      *string `json:"level"`
+	Approvals  *int    `json:"approvals"`
+	DirectPush *string `json:"direct_push"`
+	Delete     *string `json:"delete"`
+	ForcePush  *bool   `json:"force_push"`
+}
+
+// defaultRuleApprovals is what a rule takes when nothing says otherwise
+// (docs/design/branch-protection.md §2): one approval, so a change needs a
+// second person.
+const defaultRuleApprovals = 1
+
+// writeRule stores a rule and answers it as the store kept it — filled in
+// with its defaults, so the caller reads back what it left out.
+func (s *Server) writeRule(w http.ResponseWriter, r *http.Request, rs meta.BranchRuleStore, rule meta.BranchRule) {
+	if err := rs.PutBranchRule(r.Context(), rule); err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	stored, _, err := rs.BranchRuleOf(r.Context(), rule.Repo, rule.Anchor, rule.Branch)
+	if err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, stored)
 }
 
 // actingRead gates the read routes: authenticated on an authed plane, open

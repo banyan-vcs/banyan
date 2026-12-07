@@ -254,16 +254,25 @@ func TestBranchRuleUpgradeFromTwoLevels(t *testing.T) {
 	}
 }
 
-// TestBranchRuleJSONKeepsTwoLevelShape pins the wire: the anchor and the
-// three settings stay storage until the HTTP contract declares them (the
-// slice that changes the IDL flips the tags and this test with them).
-func TestBranchRuleJSONKeepsTwoLevelShape(t *testing.T) {
+// TestBranchRuleJSONIsTheContract pins the wire: the contract's BranchRule
+// (api/proto/banyan/v1, docs/design/branch-protection.md §8) — the anchor
+// and the four settings beside the derived label, in the struct's order.
+func TestBranchRuleJSONIsTheContract(t *testing.T) {
 	wire, err := json.Marshal(BranchRule{Repo: "r", Branch: "main", Level: RuleProtected, Approvals: 1,
 		Anchor: "/lib", DirectPush: RuleDeveloper, Delete: RuleOwner, ForcePush: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"repo":"r","branch":"main","level":"protected","approvals":1}`; string(wire) != want {
+	want := `{"repo":"r","branch":"main","level":"protected","approvals":1,"anchor":"/lib","direct_push":"developer","delete":"owner","force_push":true}`
+	if string(wire) != want {
 		t.Fatalf("wire = %s, want %s", wire, want)
+	}
+	// The same shape reads back.
+	var back BranchRule
+	if err := json.Unmarshal(wire, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back.Anchor != "/lib" || back.DirectPush != RuleDeveloper || back.Delete != RuleOwner || !back.ForcePush {
+		t.Fatalf("decoded = %+v", back)
 	}
 }

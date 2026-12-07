@@ -109,13 +109,15 @@ func newRepoShowCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 func newRepoEditCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 	var c editChange
 	cmd := &cobra.Command{
-		Use:   "edit [repo] [--description <text>] [--group <name>] [--parent <repo>]",
-		Short: "change a repository's description, group label or parent",
+		Use:   "edit [repo] [--description <text>] [--group <name>] [--parent <repo>] [--owner <user>]",
+		Short: "change a repository's description, group label, parent or owner",
 		Long: `Each flag given is one change, and an empty value clears what it
-names: --parent "" moves the repository back to the root. --group takes the
-repository's owner or a service administrator, and --parent an
-administrator. The changes land one after another, so a refused one leaves
-the ones before it applied.`,
+names: --parent "" moves the repository back to the root, --owner "" leaves
+the repository without one. --group and --owner take the repository owner
+or a service administrator, and --parent an administrator. A repository
+that names no owner takes its first one from an administrator. The
+changes land one after another, so a refused one leaves the ones before it
+applied.`,
 		Args: cobra.MaximumNArgs(1),
 	}
 	// RunE is set apart: it reads the flags off the command it belongs to.
@@ -129,6 +131,7 @@ the ones before it applied.`,
 	cmd.Flags().StringVarP(&c.description, "description", "d", "", "the display one-liner")
 	cmd.Flags().StringVar(&c.group, "group", "", "label it with this group")
 	cmd.Flags().StringVar(&c.parent, "parent", "", "move it under this repository")
+	cmd.Flags().StringVar(&c.owner, "owner", "", "make this user the repository owner")
 	return cmd
 }
 
@@ -315,6 +318,7 @@ type repoView struct {
 	Parent        string `json:"parent"`
 	UpdatedAt     int64  `json:"updatedAt"`
 	Group         string `json:"group"`
+	Owner         string `json:"owner"`
 	SizeBytes     int64  `json:"sizeBytes"`
 	Packs         int32  `json:"packs"`
 }
@@ -347,6 +351,9 @@ func showRepo(r *remote, out output) error {
 	if summary.UpdatedAt != nil {
 		view.UpdatedAt = *summary.UpdatedAt
 	}
+	if summary.Owner != nil {
+		view.Owner = *summary.Owner
+	}
 	if out.machine() {
 		return emitJSON(out, view)
 	}
@@ -356,6 +363,9 @@ func showRepo(r *remote, out output) error {
 	}
 	if view.Group != "" {
 		fmt.Fprintf(out.stdout, "group\t%s\n", view.Group)
+	}
+	if view.Owner != "" {
+		fmt.Fprintf(out.stdout, "owner\t%s\n", view.Owner)
 	}
 	if view.UpdatedAt != 0 {
 		fmt.Fprintf(out.stdout, "updated\t%s\n", time.Unix(view.UpdatedAt, 0).UTC().Format(time.RFC3339))
@@ -389,7 +399,7 @@ func (r *remote) summary() (*apitypes.RepoSummary, error) {
 
 // editChange is what `repo edit` was asked to change.
 type editChange struct {
-	description, group, parent string
+	description, group, parent, owner string
 }
 
 // editRepo applies each flag that was given as its own operation; an empty
@@ -420,8 +430,12 @@ func editRepo(r *remote, out output, given *pflag.FlagSet, c editChange) error {
 		add("parent", "/parent", c.parent, "moved under "+c.parent, "moved back to the root",
 			apitypes.SetRepoParentRequest{Parent: c.parent})
 	}
+	if given.Changed("owner") {
+		add("owner", "/owner", c.owner, "owner set to "+c.owner, "owner cleared",
+			apitypes.SetRepoOwnerRequest{Owner: c.owner})
+	}
 	if len(changes) == 0 {
-		return &usageError{"repo edit: nothing to change (pass --description, --group or --parent)"}
+		return &usageError{"repo edit: nothing to change (pass --description, --group, --parent or --owner)"}
 	}
 	answers := map[string]any{}
 	for _, ch := range changes {

@@ -406,6 +406,19 @@ git 面一律拒绝删除默认分支，管理员也一样——wire 上表达�
 `banyan branch delete --force`；API 面上删默认分支照旧要 `force`。规则的读写归库
 owner 与服务管理员（`requireRepoOwner`），任何认证成员可读。
 
+规则在 JSON 面上就是契约的 `BranchRule`（2026-12-08，T167）：四个设置加锚点都在
+答句里，`level` 留作派生标签与 PUT 的两档简写；PUT 写整条规则，没给的字段取缺省
+（库 owner 直推、禁删、禁改写、一个审批），PATCH 只改点名的字段，查询串 `sub` 选
+时间线。规则拒绝一次写入时 API 面答 403 `BRANCH_PROTECTED`，`data` 带
+`{repo, ref, anchor, reason}`——`POST /api/v1/refs`、`POST /api/v1/commit`、
+`POST /api/v1/sync` 三个入口同一个信封。
+
+库 owner 自己是一个资源：`GET /api/v1/repos/{repo}/owner` 答记录上的 owner 与调用者
+的档位（`viewer_rank`：developer、owner、admin），任何认证成员可读；`PUT` 转让，
+现任 owner（记录上的，或 owner 档的成员）或服务管理员可做，没有 owner 的仓只有
+服务管理员能指定第一个（答不出管理员的策略不设这道门，与成员表同一处置）。名字
+照单全收，不核对用户表——哪些名字登得进来是策略层的事。
+
 回滚是规则的第三行（`force_push`）：根分支上的回滚按纯祖先判定——广告头不是新头
 的祖先，`view.Service.Rewinds` 回答——再交给规则那一行。缺省规则下库 owner 也回滚
 不了（git 面 `non-fast-forward: update would rewind the timeline`）；规则开了
