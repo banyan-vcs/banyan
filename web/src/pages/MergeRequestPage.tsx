@@ -4,6 +4,7 @@
 // params — ?tab=overview|diff and ?view=split|unified (view also persists
 // to localStorage; the URL wins when present) — so a pasted link opens the
 // same view it was shared from. The diff itself is merge-base → source-tip.
+import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useState, type ReactNode } from "react";
@@ -49,12 +50,12 @@ export function MergeRequestPage(): ReactNode {
   // the moment the commit lands.
   const [editingPath, setEditingPath] = useState("");
 
-  const mergeRequest = useQuery({ queryKey: ["mergeRequest", repo, iid], queryFn: () => getMergeRequest(repo, iid), retry: false });
+  const mergeRequest = useQuery({ queryKey: queryKeys.mergeRequest(repo, iid), queryFn: () => getMergeRequest(repo, iid), retry: false });
   const view0 = mergeRequest.data;
 
   // The discussion ledger + approval events — the timeline's data set.
   const discussion = useQuery({
-    queryKey: ["merge-request-discussion", repo, iid],
+    queryKey: queryKeys.mergeRequestDiscussion(repo, iid),
     queryFn: () => getDiscussion(repo, iid),
     enabled: !!view0,
     retry: false,
@@ -69,13 +70,13 @@ export function MergeRequestPage(): ReactNode {
         parent_id: a.parentID || 0,
       }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["merge-request-discussion", repo, iid] });
-      qc.invalidateQueries({ queryKey: ["mergeRequest", repo, iid] });
+      qc.invalidateQueries({ queryKey: queryKeys.mergeRequestDiscussion(repo, iid) });
+      qc.invalidateQueries({ queryKey: queryKeys.mergeRequest(repo, iid) });
     },
   });
 
   const diff = useQuery({
-    queryKey: ["diff-browser", repo, iid, view0?.merge_base, view0?.source_tip],
+    queryKey: queryKeys.diffBrowser(repo, iid, view0?.merge_base, view0?.source_tip),
     enabled: tab === "diff" && !!view0 && view0.state === "open" && !!view0.merge_base,
     queryFn: (): Promise<string> =>
       apiText(
@@ -85,8 +86,8 @@ export function MergeRequestPage(): ReactNode {
   });
 
   const invalidate = (): void => {
-    qc.invalidateQueries({ queryKey: ["mergeRequest", repo, iid] });
-    qc.invalidateQueries({ queryKey: ["merge-requests", repo] });
+    qc.invalidateQueries({ queryKey: queryKeys.mergeRequest(repo, iid) });
+    qc.invalidateQueries({ queryKey: queryKeys.mergeRequests(repo) });
   };
   const act = useMutation({
     mutationFn: async (what: MergeRequestAction) => {

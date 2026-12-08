@@ -1,4 +1,5 @@
 // session.tsx — who is logged in (the demo is about per-user visibility).
+import { queryKeys } from "./api/queryKeys";
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useContext, type ReactNode } from "react";
 import { BASE_URL } from "./api/client";
@@ -19,7 +20,7 @@ const SessionCtx = createContext<SessionState>({ info: undefined, loading: true 
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const { data, isLoading } = useQuery({
-    queryKey: ["session"],
+    queryKey: queryKeys.session,
     // raw fetch on purpose: 401 here means "not logged in", not "redirect"
     queryFn: async () => {
       const resp = await fetch(`${BASE_URL}api/session`, { credentials: "same-origin" });

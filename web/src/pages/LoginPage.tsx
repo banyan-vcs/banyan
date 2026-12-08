@@ -2,6 +2,7 @@
 // configured OAuth provider (GitHub / GitLab instances); errors arrive via
 // ?error= from the OAuth callback. In the gitlab profile GitLab owns the
 // identity, so only provider buttons show.
+import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useEffect, useState, type ReactNode } from "react";
@@ -43,7 +44,7 @@ export function LoginPage(): ReactNode {
     onSuccess: () => {
       // the session query is cached as null until its staleTime lapses;
       // refetch it so the top bar shows the user right away
-      qc.invalidateQueries({ queryKey: ["session"] });
+      qc.invalidateQueries({ queryKey: queryKeys.session });
       nav(params.get("back") || "/", { replace: true });
     },
     onError,

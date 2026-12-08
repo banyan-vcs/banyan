@@ -5,6 +5,7 @@
 // credential-injecting proxy), file links to the tree route. react-markdown
 // renders React elements and strips raw HTML by construction; the URL
 // whitelist lives in repoAssetURL (javascript: and friends die there).
+import { queryKeys } from "../api/queryKeys";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -15,7 +16,7 @@ import { Spinner } from "./ui";
 
 export function ReadmeSection({ repo, rev, base }: { repo: string; rev: string; base: string }): ReactNode {
   const readme = useQuery({
-    queryKey: ["readme", repo, rev],
+    queryKey: queryKeys.readme(repo, rev),
     queryFn: () => fetchReadme(repo, rev),
     enabled: rev !== "",
     retry: false,

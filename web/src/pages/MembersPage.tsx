@@ -6,6 +6,7 @@
 // to everyone else, and the page shows that message — and the store bounces
 // direct grants not strictly above the inherited rank
 // (docs/design/data-model.md §16).
+import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useState, type ReactNode } from "react";
@@ -24,7 +25,7 @@ export function MembersPage(): ReactNode {
   const [memberRank, setMemberRank] = useState("viewer");
 
   const membersQ = useQuery({
-    queryKey: ["repo-members", repo],
+    queryKey: queryKeys.repoMembers(repo),
     queryFn: () => getRepoMembers(repo),
     retry: false,
   });
@@ -33,7 +34,7 @@ export function MembersPage(): ReactNode {
     onSuccess: () => {
       setMemberUser("");
       clearError();
-      qc.invalidateQueries({ queryKey: ["repo-members", repo] });
+      qc.invalidateQueries({ queryKey: queryKeys.repoMembers(repo) });
     },
     onError,
   });

@@ -8,6 +8,7 @@
 // readable one click away. The conclusion bar submits one verdict; the
 // author's only verdict is comment (approve and request-changes are other
 // people's by construction), and ⌘/Ctrl-Enter files whatever is typed.
+import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import type { MergeRequestComment, MergeRequestDiscussion } from "../api/mergerequests";
@@ -188,7 +189,7 @@ export function MergeRequestTimeline(props: {
   const resolve = useMutation({
     mutationFn: (a: { id: number; resolved: boolean }) => resolveMergeRequestComment(props.repo, props.iid, a.id, a.resolved),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["merge-request-discussion", props.repo, String(props.iid)] });
+      qc.invalidateQueries({ queryKey: queryKeys.mergeRequestDiscussion(props.repo, String(props.iid)) });
       props.onInvalidate();
     },
   });
@@ -247,7 +248,7 @@ export function MergeRequestReviewBar({
     mutationFn: () => submitMergeRequestReview(repo, iid, verdict, body),
     onSuccess: () => {
       setBody("");
-      qc.invalidateQueries({ queryKey: ["merge-request-discussion", repo, String(iid)] });
+      qc.invalidateQueries({ queryKey: queryKeys.mergeRequestDiscussion(repo, String(iid)) });
       onInvalidate();
     },
   });

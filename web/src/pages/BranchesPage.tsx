@@ -1,5 +1,6 @@
 // BranchesPage.tsx — branch management: the list (your filtered view) plus
 // create/delete through the same ref CAS a git push rides (POST /api/v1/refs).
+import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useState, type ReactNode } from "react";
@@ -17,11 +18,11 @@ export function BranchesPage(): ReactNode {
   const [name, setName] = useState("");
   const [from, setFrom] = useState("");
   const [error, onError, clearError, setError] = useMutationError();
-  const refs = useQuery({ queryKey: ["refs", repo], queryFn: () => listRefs(repo), retry: false });
+  const refs = useQuery({ queryKey: queryKeys.refs(repo), queryFn: () => listRefs(repo), retry: false });
   const branches = branchesOf(refs.data || { refs: [], capabilities: "", defaultBranch: "" });
 
   const invalidate = (): void => {
-    qc.invalidateQueries({ queryKey: ["refs", repo] });
+    qc.invalidateQueries({ queryKey: queryKeys.refs(repo) });
   };
   const create = useMutation({
     mutationFn: async () => {

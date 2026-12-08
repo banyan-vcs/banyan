@@ -2,6 +2,7 @@
 // (GET /api/v1/tree) with breadcrumbs and a branch switcher; selecting a
 // file opens the FilePanel (plain view, the Monaco editor view, and the
 // online edit that rides the server-side assembly) with a blame entry.
+import { queryKeys } from "../api/queryKeys";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -28,7 +29,7 @@ export function TreePage(): ReactNode {
   const [params, setParams] = useSearchParams();
   const qc = useQueryClient();
   const path = splat.replace(/^\/+|\/+$/g, "");
-  const refs = useQuery({ queryKey: ["refs", repo], queryFn: () => listRefs(repo), retry: false });
+  const refs = useQuery({ queryKey: queryKeys.refs(repo), queryFn: () => listRefs(repo), retry: false });
   const branches = branchesOf(refs.data || { refs: [], capabilities: "", defaultBranch: "" });
   const ref = params.get("ref") || refs.data?.defaultBranch || branches[0]?.name || "";
   const headOid = branches.find((b) => b.name === ref)?.oid || "";
@@ -38,20 +39,20 @@ export function TreePage(): ReactNode {
   useEffect(() => setOpened(0), [repo, ref, path]);
 
   const tree = useQuery({
-    queryKey: ["tree", repo, ref, path],
+    queryKey: queryKeys.tree(repo, ref, path),
     queryFn: () => api<TreeResponse>(`/api/v1/tree${qs({ repo, rev: ref, path })}`),
     enabled: ref !== "",
     retry: false,
   });
   // a 404 from the tree listing may just mean "this path is a file"
   const resolved = useQuery({
-    queryKey: ["resolve", repo, ref, path],
+    queryKey: queryKeys.resolve(repo, ref, path),
     queryFn: () => api<ResolveResult>("/api/v1/resolve", { method: "POST", body: JSON.stringify({ repo, rev: ref, path }) }),
     enabled: ref !== "" && path !== "" && tree.isError,
     retry: false,
   });
   const blob = useQuery({
-    queryKey: ["object", repo, resolved.data?.oid],
+    queryKey: queryKeys.object(repo, resolved.data?.oid),
     queryFn: () => api<ArrayBuffer>(`/api/v1/objects${qs({ repo, oid: resolved.data?.oid || "" })}`),
     enabled: resolved.data?.type === "blob",
     retry: false,
@@ -172,10 +173,10 @@ export function TreePage(): ReactNode {
                   size={resolved.data.size}
                   onSaved={(iid) => {
                     setOpened(iid);
-                    qc.invalidateQueries({ queryKey: ["refs", repo] });
-                    qc.invalidateQueries({ queryKey: ["resolve", repo] });
-                    qc.invalidateQueries({ queryKey: ["object", repo] });
-                    qc.invalidateQueries({ queryKey: ["tree", repo] });
+                    qc.invalidateQueries({ queryKey: queryKeys.refs(repo) });
+                    qc.invalidateQueries({ queryKey: queryKeys.resolve(repo) });
+                    qc.invalidateQueries({ queryKey: queryKeys.object(repo) });
+                    qc.invalidateQueries({ queryKey: queryKeys.tree(repo) });
                   }}
                 />
               )}

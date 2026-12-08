@@ -2,6 +2,7 @@
 // (GET /api/v1/diff, byte-pinned against git diff), browsed on the shared
 // GitHub-style DiffBrowser — split/unified with the merge request change view's
 // memory, syntax highlighting, per-file diffstat and folding.
+import { queryKeys } from "../api/queryKeys";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -31,7 +32,7 @@ export function CommitPage(): ReactNode {
     setView(v);
   };
   const commit = useQuery({
-    queryKey: ["log", repo, "", "", oid],
+    queryKey: queryKeys.log(repo, "", "", oid),
     queryFn: () => api<LogResponse>(`/api/v1/log${qs({ repo, from: oid, limit: 1 })}`),
     retry: false,
   });
@@ -39,7 +40,7 @@ export function CommitPage(): ReactNode {
   const parent = entry?.parentOids?.[0] || "";
 
   const diff = useQuery({
-    queryKey: ["diff", repo, parent, oid],
+    queryKey: queryKeys.diff(repo, parent, oid),
     queryFn: () => apiText(`/api/v1/diff${qs({ repo, from: parent, to: oid })}`),
     enabled: !!entry && parent !== "",
     retry: false,

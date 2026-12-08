@@ -1,5 +1,6 @@
 // BlamePage.tsx — blame a file at a ref: GET /api/v1/blame returns
 // --line-porcelain output byte-pinned against git blame.
+import { queryKeys } from "../api/queryKeys";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -20,7 +21,7 @@ export function BlamePage(): ReactNode {
   const ref = params.get("ref") || "";
 
   const blame = useQuery({
-    queryKey: ["blame", repo, ref, path],
+    queryKey: queryKeys.blame(repo, ref, path),
     queryFn: () => apiText(`/api/v1/blame${qs({ repo, rev: ref, path })}`),
     enabled: ref !== "" && path !== "",
     retry: false,

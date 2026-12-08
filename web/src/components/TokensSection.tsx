@@ -3,6 +3,7 @@
 // your own, and — when the account is an admin — list and revoke anyone's.
 // Scopes are ceilings, never bypasses (docs/gateway/authorization.md §8).
 // The page heading lives in TokensPage; this section carries the tables.
+import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useState } from "react";
@@ -24,12 +25,12 @@ export function TokensSection(): ReactNode {
   const [minted, setMinted] = useState<MintResponse | null>(null);
 
   const mine = useQuery({
-    queryKey: ["tokens", "mine"],
+    queryKey: queryKeys.tokensMine,
     queryFn: listMyTokens,
     retry: false,
   });
   const all = useQuery({
-    queryKey: ["tokens", "all"],
+    queryKey: queryKeys.tokensAll,
     queryFn: listAllTokens,
     retry: false,
   });
@@ -40,13 +41,13 @@ export function TokensSection(): ReactNode {
       setMinted(res);
       setName("");
       clearError();
-      qc.invalidateQueries({ queryKey: ["tokens"] });
+      qc.invalidateQueries({ queryKey: queryKeys.tokens });
     },
     onError,
   });
   const revoke = useMutation({
     mutationFn: (hash: string) => revokeToken(hash),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["tokens"] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.tokens }),
     onError,
   });
 

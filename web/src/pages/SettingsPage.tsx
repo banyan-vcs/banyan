@@ -4,6 +4,7 @@
 // downgrades the page to read-only). The guards live one step deeper —
 // Branch Protection at /r/<repo>/settings/branch-protection — and the
 // member table is a first-class destination of its own (/r/<repo>/members).
+import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { useState, type ReactNode } from "react";
@@ -38,7 +39,7 @@ export function SettingsPage(): ReactNode {
 
   // The display one-liner (the repository list truncates it): write rank.
   const descQuery = useQuery({
-    queryKey: ["repo-desc", repo],
+    queryKey: queryKeys.repoDesc(repo),
     queryFn: () => getRepoDescription(repo),
     retry: false,
   });
@@ -46,33 +47,33 @@ export function SettingsPage(): ReactNode {
     mutationFn: (description: string) => putRepoDescription(repo, description),
     onSuccess: () => {
       clearError();
-      qc.invalidateQueries({ queryKey: ["repo-desc", repo] });
-      qc.invalidateQueries({ queryKey: ["repos"] });
+      qc.invalidateQueries({ queryKey: queryKeys.repoDesc(repo) });
+      qc.invalidateQueries({ queryKey: queryKeys.repos });
     },
     onError,
   });
 
   const size = useQuery({
-    queryKey: ["size", repo],
+    queryKey: queryKeys.repoSize(repo),
     queryFn: () => getRepoSize(repo),
     retry: false,
   });
   // The repository owner (docs/design/branch-protection.md §6): shown
   // here, transferred through the CLI or the API.
-  const owner = useQuery({ queryKey: ["repo-owner", repo], queryFn: () => repoOwner(repo), retry: false });
+  const owner = useQuery({ queryKey: queryKeys.repoOwner(repo), queryFn: () => repoOwner(repo), retry: false });
   // The group label (docs/design/data-model.md §15): read the current
   // label, offer every group, PUT the choice. The label decides whose
   // members the repository inherits, so the write is the repository owner's
   // or a service administrator's (docs/design/branch-protection.md §1) and
   // answers 403 to the rest.
   const label = useQuery({
-    queryKey: ["repo-group", repo],
+    queryKey: queryKeys.repoGroup(repo),
     queryFn: () => getRepoGroup(repo),
     retry: false,
     enabled: can(mode, "groups"),
   });
   const groups = useQuery({
-    queryKey: ["groups"],
+    queryKey: queryKeys.groups,
     queryFn: listGroups,
     retry: false,
     enabled: can(mode, "groups"),
@@ -81,15 +82,15 @@ export function SettingsPage(): ReactNode {
     mutationFn: (group: string) => putRepoGroup(repo, group),
     onSuccess: () => {
       clearError();
-      qc.invalidateQueries({ queryKey: ["repo-group", repo] });
-      qc.invalidateQueries({ queryKey: ["repos"] });
+      qc.invalidateQueries({ queryKey: queryKeys.repoGroup(repo) });
+      qc.invalidateQueries({ queryKey: queryKeys.repos });
     },
     onError,
   });
   const rename = useMutation({
     mutationFn: () => renameRepo(repo, to),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["repos"] });
+      qc.invalidateQueries({ queryKey: queryKeys.repos });
       nav(`/r/${to}/settings`);
     },
     onError,
@@ -108,7 +109,7 @@ export function SettingsPage(): ReactNode {
           res.Delta ? " (delta-encoded)" : ""
         )
       );
-      qc.invalidateQueries({ queryKey: ["size", repo] });
+      qc.invalidateQueries({ queryKey: queryKeys.repoSize(repo) });
     },
     onError,
   });

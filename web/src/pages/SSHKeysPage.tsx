@@ -5,6 +5,7 @@
 // ssh://git@<host>/<repo>.git` — and only ever their owner (one key, one
 // account). The key material never echoes back; the fingerprint names
 // each key.
+import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { addSSHKey, deleteSSHKey, getSSHKeys } from "../api/sshkeys";
@@ -19,7 +20,7 @@ export function SSHKeysPage(): ReactNode {
   const [error, onError, clearError] = useMutationError();
 
   const keys = useQuery({
-    queryKey: ["ssh-keys"],
+    queryKey: queryKeys.sshKeys,
     queryFn: getSSHKeys,
     retry: false,
   });
@@ -29,13 +30,13 @@ export function SSHKeysPage(): ReactNode {
     onSuccess: () => {
       setLine("");
       clearError();
-      qc.invalidateQueries({ queryKey: ["ssh-keys"] });
+      qc.invalidateQueries({ queryKey: queryKeys.sshKeys });
     },
     onError,
   });
   const remove = useMutation({
     mutationFn: (fingerprint: string) => deleteSSHKey(fingerprint),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["ssh-keys"] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.sshKeys }),
     onError,
   });
 

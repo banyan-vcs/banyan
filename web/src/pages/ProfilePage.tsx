@@ -6,6 +6,7 @@
 // explaining refusal). The account's credentials live in their own
 // sections — SSH Keys and Access Tokens — behind the settings sidebar.
 // Everything here is per-user, never repo-scoped.
+import { queryKeys } from "../api/queryKeys";
 import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { changePassword, getUserAvatar, putMyAvatar } from "../api/users";
@@ -113,7 +114,7 @@ export function AvatarSection(): ReactNode {
   // the gallery's selected state reads the same cached row the mutation
   // writes below — one query key, no second source of truth
   const av = useQuery({
-    queryKey: ["avatar", me],
+    queryKey: queryKeys.avatar(me),
     queryFn: () => getUserAvatar(me),
     enabled: me !== "",
     staleTime: 5 * 60 * 1000,
@@ -124,8 +125,8 @@ export function AvatarSection(): ReactNode {
     mutationFn: (avatarUrl: string) => putMyAvatar(avatarUrl),
     onSuccess: (_r, avatarUrl) => {
       clearError();
-      qc.setQueryData(["avatar", session?.user || ""], { user: session?.user || "", avatarUrl });
-      qc.invalidateQueries({ queryKey: ["avatar", session?.user || ""] });
+      qc.setQueryData(queryKeys.avatar(session?.user || ""), { user: session?.user || "", avatarUrl });
+      qc.invalidateQueries({ queryKey: queryKeys.avatar(session?.user || "") });
     },
     onError,
   });

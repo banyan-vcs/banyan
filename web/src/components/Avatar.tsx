@@ -6,6 +6,7 @@
 // replaces it; a load failure falls back to the initial so a dead URL
 // never leaves a hole. ring="ok" draws the status ring — approvals signal
 // with the same green the merge box uses.
+import { queryKeys } from "../api/queryKeys";
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getUserAvatar } from "../api/users";
@@ -37,7 +38,7 @@ export function Avatar({
 }): ReactNode {
   const [failed, setFailed] = useState(false);
   const av = useQuery({
-    queryKey: ["avatar", name],
+    queryKey: queryKeys.avatar(name),
     queryFn: () => getUserAvatar(name),
     staleTime: 5 * 60 * 1000,
     retry: false,

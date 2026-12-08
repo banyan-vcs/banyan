@@ -2,6 +2,7 @@
 // every group with its members (the assignment table joined against the
 // registry), creation pointing at the /new page, and deletion (write
 // rank — dropping a group unlabels its repos, nothing else).
+import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { ReactNode } from "react";
@@ -17,19 +18,19 @@ export function GroupsPage(): ReactNode {
   const mode = useMode();
   const qc = useQueryClient();
   const groups = useQuery({
-    queryKey: ["groups"],
+    queryKey: queryKeys.groups,
     queryFn: listGroups,
     retry: false,
   });
   const repos = useQuery({
-    queryKey: ["repos"],
+    queryKey: queryKeys.repos,
     queryFn: listRepos,
   });
   const del = useMutation({
     mutationFn: (name: string) => deleteGroup(name),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["groups"] });
-      qc.invalidateQueries({ queryKey: ["repos"] });
+      qc.invalidateQueries({ queryKey: queryKeys.groups });
+      qc.invalidateQueries({ queryKey: queryKeys.repos });
     },
   });
 

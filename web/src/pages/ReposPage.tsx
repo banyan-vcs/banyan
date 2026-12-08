@@ -6,6 +6,7 @@
 // IS the path now. In GitLab SSO mode repo ids are sha256(project_id);
 // the BFF maps them back to project paths for display (only what the
 // user can see). Creation lives at /new (the topbar "+").
+import { queryKeys } from "../api/queryKeys";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { ReactNode } from "react";
@@ -21,17 +22,17 @@ export function ReposPage(): ReactNode {
   const t = useT();
   const mode = useMode();
   const repos = useQuery({
-    queryKey: ["repos"],
+    queryKey: queryKeys.repos,
     queryFn: listRepos,
   });
   const names = useQuery({
-    queryKey: ["gitlab-names"],
+    queryKey: queryKeys.gitlabNames,
     queryFn: listGitlabNames,
     retry: false,
     staleTime: 60_000,
   });
   const groups = useQuery({
-    queryKey: ["groups"],
+    queryKey: queryKeys.groups,
     queryFn: listGroups,
     retry: false,
     enabled: can(mode, "groups"),

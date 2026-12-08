@@ -7,6 +7,7 @@
 // standing), the edit defaults to a new branch and a merge request
 // (docs/design/branch-protection.md §8). Monaco is code-split behind the
 // toggle.
+import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useState, type ReactNode } from "react";
 import { commitFileEdit, EDIT_CAP } from "../api/commitEdit";
@@ -52,8 +53,8 @@ export function FilePanel({
   const [picked, setPicked] = useState<"direct" | "request" | null>(null);
   const [newBranch, setNewBranch] = useState("");
 
-  const rules = useQuery({ queryKey: ["branch-rules", repo], queryFn: () => branchRules(repo), retry: false, enabled: editing });
-  const owner = useQuery({ queryKey: ["repo-owner", repo], queryFn: () => repoOwner(repo), retry: false, enabled: editing });
+  const rules = useQuery({ queryKey: queryKeys.branchRules(repo), queryFn: () => branchRules(repo), retry: false, enabled: editing });
+  const owner = useQuery({ queryKey: queryKeys.repoOwner(repo), queryFn: () => repoOwner(repo), retry: false, enabled: editing });
   const mayDirect = mayCommitDirectly(rules.data, branch, owner.data?.viewer_rank);
   // Only a standing the server stated closes the direct route; when it
   // could not say, the choice stays the viewer's and the server refuses.

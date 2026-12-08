@@ -2,6 +2,7 @@
 // /r/:repo/-/merge_requests (the /-/ reserved separator — shareable URLs,
 // IIDs never reused). Open/merged/closed filtering via the state tabs; the
 // new-request form picks from the advertised branches.
+import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { useState, type ReactNode } from "react";
@@ -26,8 +27,8 @@ export function MergeRequestsPage(): ReactNode {
   const [title, setTitle] = useState("");
   const [error, onError, clearError, setError] = useMutationError();
 
-  const mergeRequests = useQuery({ queryKey: ["merge-requests", repo, state], queryFn: () => listMergeRequests(repo, state), retry: false });
-  const refs = useQuery({ queryKey: ["refs", repo], queryFn: () => listRefs(repo), retry: false });
+  const mergeRequests = useQuery({ queryKey: queryKeys.mergeRequests(repo, state), queryFn: () => listMergeRequests(repo, state), retry: false });
+  const refs = useQuery({ queryKey: queryKeys.refs(repo), queryFn: () => listRefs(repo), retry: false });
   const branches = branchesOf(refs.data || { refs: [], capabilities: "", defaultBranch: "" });
 
   const create = useMutation({
@@ -35,7 +36,7 @@ export function MergeRequestsPage(): ReactNode {
     onSuccess: (mergeRequest) => {
       setTitle("");
       clearError();
-      qc.invalidateQueries({ queryKey: ["merge-requests", repo] });
+      qc.invalidateQueries({ queryKey: queryKeys.mergeRequests(repo) });
       window.location.hash = ""; // stay; the list refreshes and the new row links on
       void mergeRequest;
     },

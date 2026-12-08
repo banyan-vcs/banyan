@@ -3,6 +3,7 @@
 // capability list the SPA narrows by. In the gitlab profile GitLab owns
 // project management and code browsing; banyan surfaces its own subtree
 // features only.
+import { queryKeys } from "./api/queryKeys";
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useContext, type ReactNode } from "react";
 import { BASE_URL } from "./api/client";
@@ -35,7 +36,7 @@ const ModeCtx = createContext<ModeInfo>(EMPTY);
 
 export function ModeProvider({ children }: { children: ReactNode }): ReactNode {
   const { data } = useQuery({
-    queryKey: ["mode"],
+    queryKey: queryKeys.mode,
     queryFn: async (): Promise<ModeInfo> => {
       const resp = await fetch(`${BASE_URL}api/mode`, { credentials: "same-origin" });
       if (!resp.ok) throw new Error(`mode check failed: ${resp.status}`);

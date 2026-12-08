@@ -6,6 +6,7 @@
 // merge-node look — and, when the repo sits in a project hierarchy
 // (docs/design/data-model.md §14), a breadcrumb of its ancestors and its
 // direct sub-projects with an inline ghost-row "create sub-project" form.
+import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -32,7 +33,7 @@ export function RepoHomePage(): ReactNode {
   const qc = useQueryClient();
   const [subName, setSubName] = useState("");
   const [subError, onSubError, clearSubError] = useMutationError();
-  const refs = useQuery({ queryKey: ["refs", repo], queryFn: () => listRefs(repo), retry: false });
+  const refs = useQuery({ queryKey: queryKeys.refs(repo), queryFn: () => listRefs(repo), retry: false });
   const branches = branchesOf(refs.data || { refs: [], capabilities: "", defaultBranch: "" });
   const defaultBranch = refs.data?.defaultBranch || branches[0]?.name || "";
 
@@ -40,7 +41,7 @@ export function RepoHomePage(): ReactNode {
   // view (breadcrumb + children) and the hero's description/freshness
   // cost no extra request.
   const registry = useQuery({
-    queryKey: ["repos"],
+    queryKey: queryKeys.repos,
     queryFn: listRepos,
   });
   const list = registry.data?.repos ?? [];
@@ -49,7 +50,7 @@ export function RepoHomePage(): ReactNode {
   const children = list.filter((r) => r.parent === repo);
 
   const log = useQuery({
-    queryKey: ["log", repo, defaultBranch, ""],
+    queryKey: queryKeys.log(repo, defaultBranch, ""),
     queryFn: () => api<LogResponse>(`/api/v1/log${qs({ repo, rev: defaultBranch, limit: 10 })}`),
     enabled: defaultBranch !== "",
     retry: false,
@@ -60,7 +61,7 @@ export function RepoHomePage(): ReactNode {
     onSuccess: (_d, name) => {
       setSubName("");
       clearSubError();
-      qc.invalidateQueries({ queryKey: ["repos"] });
+      qc.invalidateQueries({ queryKey: queryKeys.repos });
       nav(repoHref(name));
     },
     onError: onSubError,

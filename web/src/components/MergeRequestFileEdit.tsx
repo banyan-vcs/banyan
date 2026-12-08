@@ -4,6 +4,7 @@
 // commit CAS'd against that tip), so the landing meets the same branch
 // protections a push would, and the diff, mergeability and approvals
 // recompute live on success — resolving a conflict is a page-side act.
+import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useState, useEffect, type ReactNode } from "react";
 import { api } from "../api/client";
@@ -40,13 +41,13 @@ export function MergeRequestFileEdit({
   // advances it, so the next edit of the same path fetches fresh content
   // instead of hitting the stale cache.
   const resolved = useQuery({
-    queryKey: ["merge-request-edit-resolve", repo, branch, base, path],
+    queryKey: queryKeys.mergeRequestEditResolve(repo, branch, base, path),
     queryFn: () =>
       api<ResolveResult>("/api/v1/resolve", { method: "POST", body: JSON.stringify({ repo, rev: branch, path }) }),
     retry: false,
   });
   const blob = useQuery({
-    queryKey: ["merge-request-edit-blob", repo, base, resolved.data?.oid],
+    queryKey: queryKeys.mergeRequestEditBlob(repo, base, resolved.data?.oid),
     queryFn: () => api<ArrayBuffer>(`/api/v1/objects?repo=${encodeURIComponent(repo)}&oid=${resolved.data?.oid || ""}`),
     enabled: resolved.data?.type === "blob",
     retry: false,

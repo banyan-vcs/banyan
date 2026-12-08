@@ -2,6 +2,7 @@
 // (GET /api/v1/merge-requests, the sidebar's cross-repo view): ledger
 // rows across every visible repository, state-filtered, each row linking
 // into the per-repo page where mergeability and approvals compute live.
+import { queryKeys } from "../api/queryKeys";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import type { ReactNode } from "react";
@@ -19,7 +20,7 @@ export function MergeRequestsGlobalPage(): ReactNode {
   const state = STATES.includes(params.get("state") || "") ? params.get("state")! : "open";
 
   const mergeRequests = useQuery({
-    queryKey: ["merge-requests-all", state],
+    queryKey: queryKeys.mergeRequestsAll(state),
     queryFn: () => listAllMergeRequests(state === "all" ? "" : state),
   });
 

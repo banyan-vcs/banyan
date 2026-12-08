@@ -1,5 +1,6 @@
 // HistoryPage.tsx — branch history with cursor paging (from=<last oid>) and
 // an optional path filter ("/a/b" keeps commits whose subtree changed).
+import { queryKeys } from "../api/queryKeys";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -23,7 +24,7 @@ export function HistoryPage(): ReactNode {
   const pathFilter = params.get("path") || "";
 
   const history = useInfiniteQuery({
-    queryKey: ["log", repo, branch, pathFilter],
+    queryKey: queryKeys.log(repo, branch, pathFilter),
     queryFn: ({ pageParam }) =>
       api<LogResponse>(`/api/v1/log${qs({ repo, rev: branch, path: pathFilter, limit: PAGE, from: pageParam })}`),
     initialPageParam: "",

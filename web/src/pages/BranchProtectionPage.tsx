@@ -7,6 +7,7 @@
 // the server says where the viewer stands (GET /owner) and the rest read.
 // The switch is the service administrator's (a 403 downgrades it to
 // read-only).
+import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { branchesOf, listRefs } from "../api/gitrefs";
@@ -124,30 +125,30 @@ export function BranchProtectionPage(): ReactNode {
   const [ruleBranch, setRuleBranch] = useState("");
 
   const force = useQuery({
-    queryKey: ["force-push", repo],
+    queryKey: queryKeys.forcePush(repo),
     queryFn: () => getForcePush(repo),
     retry: false,
   });
   const rules = useQuery({
-    queryKey: ["branch-rules", repo],
+    queryKey: queryKeys.branchRules(repo),
     queryFn: () => branchRules(repo),
     retry: false,
   });
-  const refs = useQuery({ queryKey: ["refs", repo], queryFn: () => listRefs(repo), retry: false });
+  const refs = useQuery({ queryKey: queryKeys.refs(repo), queryFn: () => listRefs(repo), retry: false });
   const branches = branchesOf(refs.data || { refs: [], capabilities: "", defaultBranch: "" });
   // Where the viewer stands. A server that cannot say leaves the controls
   // on, and refuses what it refuses.
-  const owner = useQuery({ queryKey: ["repo-owner", repo], queryFn: () => repoOwner(repo), retry: false });
+  const owner = useQuery({ queryKey: queryKeys.repoOwner(repo), queryFn: () => repoOwner(repo), retry: false });
   const editable = !owner.isSuccess || owner.data.viewer_rank !== "developer";
 
   const setForce = useMutation({
     mutationFn: (enabled: boolean) => putForcePush(repo, enabled),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["force-push", repo] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.forcePush(repo) }),
     onError,
   });
   const invalidate = (): void => {
     clearError();
-    qc.invalidateQueries({ queryKey: ["branch-rules", repo] });
+    qc.invalidateQueries({ queryKey: queryKeys.branchRules(repo) });
   };
   const add = useMutation({ mutationFn: (branch: string) => putBranchRule(repo, branch), onSuccess: invalidate, onError });
   const save = useMutation({

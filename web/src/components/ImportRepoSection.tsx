@@ -1,3 +1,4 @@
+import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useState, type ReactNode } from "react";
@@ -33,7 +34,7 @@ export function ImportForm(): ReactNode {
       setUrl("");
       setToken("");
       setName("");
-      qc.invalidateQueries({ queryKey: ["imports"] });
+      qc.invalidateQueries({ queryKey: queryKeys.imports });
     },
     onError,
   });
@@ -76,7 +77,7 @@ export function ImportJobs(): ReactNode {
   const t = useT();
   const groups = useRepoGroups();
   const jobs = useQuery({
-    queryKey: ["imports"],
+    queryKey: queryKeys.imports,
     queryFn: listImports,
     refetchInterval: (query) =>
       (query.state.data?.imports || []).some((j) => j.status === "running") ? 3000 : false,

@@ -3,6 +3,7 @@
 // physical id the API speaks), a repo without a group keeps its legacy
 // one-level /r/<name>. Pages read the physical id through useRepoId and
 // build every link through useRepoBase / repoHref — never by hand.
+import { queryKeys } from "./api/queryKeys";
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
 import { api } from "./api/client";
@@ -27,7 +28,7 @@ export function useRepoId(): string {
 export function useRepoGroups(): Record<string, string> {
   const mode = useMode();
   const q = useQuery({
-    queryKey: ["groups"],
+    queryKey: queryKeys.groups,
     queryFn: () => api<GroupsResponse>("/api/v1/groups"),
     retry: false,
     enabled: can(mode, "groups"),

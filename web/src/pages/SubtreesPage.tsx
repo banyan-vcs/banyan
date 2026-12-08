@@ -2,6 +2,7 @@
 // directory that owns a history, branch heads with their last commits, the
 // projected pill (refs/banyan/tree/<dir>), per-path activity, the two
 // clone recipes, and the runtime access rules (admin).
+import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { useState, type ReactNode } from "react";
@@ -27,19 +28,19 @@ export function SubtreesPage(): ReactNode {
   const [error, onError, clearError] = useMutationError();
 
   const listing = useQuery({
-    queryKey: ["subtrees", repo],
+    queryKey: queryKeys.subtrees(repo),
     queryFn: () => listSubtrees(repo),
     retry: false,
   });
   // GitLab-profile display names (hashed repo id → root/project); empty
   // in the standalone profile — same cache the repos page rides.
   const names = useQuery({
-    queryKey: ["gitlab-names"],
+    queryKey: queryKeys.gitlabNames,
     queryFn: listGitlabNames,
     retry: false,
   });
   const rules = useQuery({
-    queryKey: ["subtree-rules", repo],
+    queryKey: queryKeys.subtreeRules(repo),
     queryFn: () => listSubtreeRules(repo),
     retry: false,
   });
@@ -49,7 +50,7 @@ export function SubtreesPage(): ReactNode {
   // refs/banyan/tree/frameworks (docs/design/data-model.md §12)
   const top = sub ? sub.path.replace(/^\//, "").split("/")[0] : "";
   const activity = useQuery({
-    queryKey: ["log", repo, "", selected, "activity"],
+    queryKey: queryKeys.log(repo, "", selected, "activity"),
     queryFn: () => api<LogResponse>(`/api/v1/log${qs({ repo, limit: 10, path: selected })}`),
     enabled: selected !== "",
     retry: false,
@@ -60,13 +61,13 @@ export function SubtreesPage(): ReactNode {
     mutationFn: (r: { path: string; users: string[] }) => putSubtreeRule(repo, r),
     onSuccess: () => {
       clearError();
-      qc.invalidateQueries({ queryKey: ["subtree-rules", repo] });
+      qc.invalidateQueries({ queryKey: queryKeys.subtreeRules(repo) });
     },
     onError,
   });
   const delRule = useMutation({
     mutationFn: (path: string) => deleteSubtreeRule(repo, path),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["subtree-rules", repo] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.subtreeRules(repo) }),
     onError,
   });
 

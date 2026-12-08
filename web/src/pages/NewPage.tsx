@@ -2,6 +2,7 @@
 // repository (blank, or imported from a URL — the old imports page folded
 // in here) or a new group. The kind rides ?kind= so both menu entries are
 // shareable links.
+import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useState, type ReactNode } from "react";
@@ -27,7 +28,7 @@ function BlankRepoForm({ groups }: { groups: GroupInfo[] }): ReactNode {
   const [group, setGroup] = useState("");
   const [error, onError, clearError] = useMutationError();
   const repos = useQuery({
-    queryKey: ["repos"],
+    queryKey: queryKeys.repos,
     queryFn: listRepos,
   });
   const list = repos.data?.repos ?? [];
@@ -40,7 +41,7 @@ function BlankRepoForm({ groups }: { groups: GroupInfo[] }): ReactNode {
     onSuccess: () => {
       setName("");
       clearError();
-      qc.invalidateQueries({ queryKey: ["repos"] });
+      qc.invalidateQueries({ queryKey: queryKeys.repos });
       nav(repoHref(name, group || undefined));
     },
     onError,
@@ -109,8 +110,8 @@ function GroupForm(): ReactNode {
       setName("");
       setDescription("");
       clearError();
-      qc.invalidateQueries({ queryKey: ["groups"] });
-      qc.invalidateQueries({ queryKey: ["repos"] });
+      qc.invalidateQueries({ queryKey: queryKeys.groups });
+      qc.invalidateQueries({ queryKey: queryKeys.repos });
       nav("/");
     },
     onError,
@@ -144,7 +145,7 @@ export function NewPage(): ReactNode {
   const canImport = can(mode, "import");
 
   const groups = useQuery({
-    queryKey: ["groups"],
+    queryKey: queryKeys.groups,
     queryFn: listGroups,
     retry: false,
     enabled: canGroup || canRepo,

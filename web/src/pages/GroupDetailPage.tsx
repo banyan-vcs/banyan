@@ -6,6 +6,7 @@
 // The table is the group's creator's or a service administrator's to change
 // (docs/design/branch-protection.md §1); the server's 403 reaches everyone
 // else through the page's error box.
+import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { useState, type ReactNode } from "react";
@@ -34,19 +35,19 @@ export function GroupDetailPage(): ReactNode {
   const [error, onError, clearError] = useMutationError();
 
   const groups = useQuery({
-    queryKey: ["groups"],
+    queryKey: queryKeys.groups,
     queryFn: listGroups,
     retry: false,
   });
   const info = groups.data?.groups.find((g) => g.name === name);
   const members = useQuery({
-    queryKey: ["group-members", name],
+    queryKey: queryKeys.groupMembers(name),
     queryFn: () => getGroupMembers(name),
     retry: false,
     enabled: groups.isSuccess,
   });
   const repos = useQuery({
-    queryKey: ["repos"],
+    queryKey: queryKeys.repos,
     queryFn: listRepos,
   });
 
@@ -55,7 +56,7 @@ export function GroupDetailPage(): ReactNode {
     onSuccess: () => {
       setUser("");
       clearError();
-      qc.invalidateQueries({ queryKey: ["group-members", name] });
+      qc.invalidateQueries({ queryKey: queryKeys.groupMembers(name) });
     },
     onError,
   });
