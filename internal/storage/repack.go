@@ -554,7 +554,7 @@ func (s *ObjectService) tryAppendMerge(ctx context.Context, repo string, set []m
 		return res, false, err
 	}
 	tmpName := tmp.Name()
-	w := newPackWriter(tmp)
+	w := newPackWriter(tmp, s.Algo)
 	w.write([]byte("PACK"))
 	var hdr [8]byte
 	binary.BigEndian.PutUint32(hdr[0:4], 2)

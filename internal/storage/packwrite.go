@@ -1,15 +1,13 @@
 package storage
 
 import (
+	"compress/zlib"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"hash"
 	"io"
 	"sync"
-
-	"compress/zlib"
-	"crypto/sha1"
 
 	"github.com/banyan-vcs/banyan/internal/gitdelta"
 	"github.com/banyan-vcs/banyan/internal/model"
@@ -35,8 +33,8 @@ type packWriter struct {
 	err error
 }
 
-func newPackWriter(w io.Writer) *packWriter {
-	h := sha1.New()
+func newPackWriter(w io.Writer, algo model.HashAlgo) *packWriter {
+	h := algo.New()
 	return &packWriter{w: w, h: h, mw: io.MultiWriter(w, h), zw: zlib.NewWriter(io.Discard)}
 }
 
@@ -103,8 +101,7 @@ func StreamEncodePack(w io.Writer, algo model.HashAlgo, count int, next func(int
 	if count < 0 || uint64(count) > 0xFFFFFFFF {
 		return fmt.Errorf("stream encode: object count %d out of pack range", count)
 	}
-	h := algo.New()
-	p := &packWriter{w: w, h: h, mw: io.MultiWriter(w, h), zw: zlib.NewWriter(io.Discard)}
+	p := newPackWriter(w, algo)
 	p.write([]byte("PACK"))
 	var hdr [8]byte
 	binary.BigEndian.PutUint32(hdr[0:4], 2) // version
@@ -162,7 +159,7 @@ func EncodePackThin(w io.Writer, algo model.HashAlgo,
 		entries = append(entries, thinPackEntry{oid, writeTypeTag, data})
 	}
 
-	pw := newPackWriter(w)
+	pw := newPackWriter(w, algo)
 	pw.write([]byte("PACK"))
 	var hdr [8]byte
 	binary.BigEndian.PutUint32(hdr[0:4], 2)                    // version

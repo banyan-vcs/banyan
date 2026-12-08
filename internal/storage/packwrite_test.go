@@ -2,8 +2,10 @@ package storage
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -126,4 +128,33 @@ func TestEncodePackThinRoundTrip(t *testing.T) {
 	require.NoError(t, EncodePack(&plain,
 		map[model.OID][]byte{oE1: cE1, oE2: cE2, oF: cF}, nil, nil, nil))
 	assert.Less(t, len(raw), len(plain.Bytes()), "thin 包应小于非 delta 包")
+}
+
+// TestEncodePackThinSHA256Trailer verifies EncodePackThin hashes and writes a
+// 32-byte SHA-256 trailer when called with model.SHA256 rather than
+// hardcoding SHA-1.
+func TestEncodePackThinSHA256Trailer(t *testing.T) {
+	base := bytes.Repeat([]byte("sha256 stable base content line\n"), 200)
+	edit := append(append([]byte{}, base...), []byte("small edit\n")...)
+	oBase := model.ObjectOID(model.BlobType, base, model.SHA256)
+	oEdit := model.ObjectOID(model.BlobType, edit, model.SHA256)
+
+	var buf bytes.Buffer
+	err := EncodePackThin(&buf, model.SHA256,
+		map[model.OID][]byte{oEdit: edit}, nil, nil, nil,
+		map[model.OID]model.OID{oEdit: oBase},
+		func(oid model.OID) (model.ObjectType, []byte, error) {
+			return model.BlobType, base, nil
+		})
+	require.NoError(t, err)
+
+	raw := buf.Bytes()
+	require.Greater(t, len(raw), 12+32)
+	_, sum, ok, err := SpoolVerifiedCopy(io.Discard, bytes.NewReader(raw), model.SHA256)
+	require.NoError(t, err)
+	require.True(t, ok, "SHA-256 thin pack must end with a valid 32-byte SHA-256 trailer")
+
+	want := sha256.Sum256(raw[:len(raw)-32])
+	assert.Equal(t, hex.EncodeToString(want[:]), sum)
+	assert.Equal(t, want[:], raw[len(raw)-32:])
 }

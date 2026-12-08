@@ -123,7 +123,7 @@ func TestVerifyPackShapeMath(t *testing.T) {
 	// exact bytes tryAppendMerge used to write when its dedup trusted meta
 	// rows that SQL meta had re-pointed away.
 	var wbuf bytes.Buffer
-	w := newPackWriter(&wbuf)
+	w := newPackWriter(&wbuf, model.SHA1)
 	w.write([]byte("PACK"))
 	var hdr [8]byte
 	binary.BigEndian.PutUint32(hdr[0:4], 2)
@@ -162,7 +162,7 @@ func TestIngestPackRejectsUndercountedStream(t *testing.T) {
 	require.NoError(t, EncodePack(&p2, map[model.OID][]byte{oidD: bD}, nil, nil, nil))
 
 	var wbuf bytes.Buffer
-	w := newPackWriter(&wbuf)
+	w := newPackWriter(&wbuf, model.SHA1)
 	w.write([]byte("PACK"))
 	var hdr [8]byte
 	binary.BigEndian.PutUint32(hdr[0:4], 2)
