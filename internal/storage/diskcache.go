@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"container/list"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,15 +25,9 @@ type DiskPackCache struct {
 	Root     string
 	MaxBytes int64
 
-	mu    sync.Mutex
-	lru   *list.List // diskEntry, front = most recently used
-	index map[string]*list.Element
-	bytes int64
-}
-
-type diskEntry struct {
-	key  string // "<repo>/<packOID>"
-	size int64
+	mu  sync.Mutex
+	lru *byteLRU[string, uint64] // key "<repo>/<packOID>" → monotonic entry gen
+	gen uint64
 }
 
 // NewDiskPackCache opens (and rescans) the cache directory.
@@ -42,7 +35,7 @@ func NewDiskPackCache(root string, maxBytes int64) (*DiskPackCache, error) {
 	if maxBytes <= 0 {
 		maxBytes = 1 << 30 // 1 GiB default
 	}
-	c := &DiskPackCache{Root: root, MaxBytes: maxBytes, lru: list.New(), index: map[string]*list.Element{}}
+	c := &DiskPackCache{Root: root, MaxBytes: maxBytes, lru: newByteLRU[string, uint64](false)}
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, err
 	}
@@ -65,14 +58,14 @@ func NewDiskPackCache(root string, maxBytes int64) (*DiskPackCache, error) {
 		if ierr != nil {
 			return nil
 		}
-		c.index[key] = c.lru.PushFront(diskEntry{key: key, size: info.Size()})
-		c.bytes += info.Size()
+		c.gen++
+		c.lru.Add(key, c.gen, info.Size()) // the budget lands once, after the scan
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	c.evictLocked()
+	c.lru.Evict(c.MaxBytes, c.removeEvicted)
 	return c, nil
 }
 
@@ -112,26 +105,19 @@ func (c *DiskPackCache) path(key string) string {
 	return filepath.Join(c.Root, filepath.FromSlash(repo), pack+".pack")
 }
 
-func (c *DiskPackCache) dropIfSameLocked(key string, el *list.Element) {
-	if cur, ok := c.index[key]; ok && cur == el {
-		c.lru.Remove(el)
-		delete(c.index, key)
-		c.bytes -= el.Value.(diskEntry).size
+func (c *DiskPackCache) removeEvicted(key string, _ uint64) {
+	_ = os.Remove(c.path(key))
+}
+
+func (c *DiskPackCache) dropIfSameLocked(key string, gen uint64) {
+	if cur, _, ok := c.lru.Peek(key); ok && cur == gen {
+		c.lru.Delete(key)
 	}
 }
 
 func (c *DiskPackCache) recordLocked(key string, size int64) {
-	if el, dup := c.index[key]; dup {
-		old := el.Value.(diskEntry)
-		c.bytes += size - old.size
-		el.Value = diskEntry{key: key, size: size}
-		c.lru.MoveToFront(el)
-		c.evictLocked()
-		return
-	}
-	c.index[key] = c.lru.PushFront(diskEntry{key: key, size: size})
-	c.bytes += size
-	c.evictLocked()
+	c.gen++
+	c.lru.Put(key, c.gen, size, c.MaxBytes, c.removeEvicted)
 }
 
 // Get returns the cached pack bytes, touching LRU order.
@@ -141,7 +127,7 @@ func (c *DiskPackCache) Get(repo string, packOID model.OID) ([]byte, bool) {
 		return nil, false
 	}
 	c.mu.Lock()
-	el, hit := c.index[key]
+	gen, _, hit := c.lru.Peek(key)
 	c.mu.Unlock()
 	if !hit {
 		return nil, false
@@ -149,15 +135,15 @@ func (c *DiskPackCache) Get(repo string, packOID model.OID) ([]byte, bool) {
 	raw, err := os.ReadFile(c.path(key))
 	if err != nil {
 		// Vanished underneath us (operator cleanup, eviction race): drop it
-		// only if this element is still the live entry for key.
+		// only if this entry generation is still the live entry for key.
 		c.mu.Lock()
-		c.dropIfSameLocked(key, el)
+		c.dropIfSameLocked(key, gen)
 		c.mu.Unlock()
 		return nil, false
 	}
 	c.mu.Lock()
-	if cur, ok := c.index[key]; ok && cur == el {
-		c.lru.MoveToFront(el)
+	if cur, _, ok := c.lru.Peek(key); ok && cur == gen {
+		c.lru.Touch(key)
 	}
 	c.mu.Unlock()
 	return raw, true
@@ -170,8 +156,7 @@ func (c *DiskPackCache) Put(repo string, packOID model.OID, raw []byte) error {
 	if !ok {
 		return nil
 	}
-	path := c.path(key)
-	if err := landAtomic(path, raw); err != nil {
+	if err := landAtomic(c.path(key), raw); err != nil {
 		return err
 	}
 	c.mu.Lock()
@@ -180,25 +165,11 @@ func (c *DiskPackCache) Put(repo string, packOID model.OID, raw []byte) error {
 	return nil
 }
 
-func (c *DiskPackCache) evictLocked() {
-	for c.bytes > c.MaxBytes && c.lru.Len() > 0 {
-		oldest := c.lru.Back()
-		if oldest == nil {
-			return
-		}
-		entry := oldest.Value.(diskEntry)
-		c.lru.Remove(oldest)
-		delete(c.index, entry.key)
-		c.bytes -= entry.size
-		_ = os.Remove(c.path(entry.key))
-	}
-}
-
 // Stats reports (entries, bytes) — observability + tests.
 func (c *DiskPackCache) Stats() (int, int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.lru.Len(), c.bytes
+	return c.lru.Len(), c.lru.Bytes()
 }
 
 // GetCapped returns the cached pack bytes only when the file is at most
@@ -211,13 +182,9 @@ func (c *DiskPackCache) GetCapped(repo string, packOID model.OID, maxBytes int64
 		return nil, false
 	}
 	c.mu.Lock()
-	el, hit := c.index[key]
-	if hit && el.Value.(diskEntry).size > maxBytes {
-		c.mu.Unlock()
-		return nil, false
-	}
+	_, size, hit := c.lru.Peek(key)
 	c.mu.Unlock()
-	if !hit {
+	if !hit || size > maxBytes {
 		return nil, false
 	}
 	return c.Get(repo, packOID)
@@ -231,7 +198,7 @@ func (c *DiskPackCache) Open(repo string, packOID model.OID) (*os.File, int64, b
 		return nil, 0, false
 	}
 	c.mu.Lock()
-	el, hit := c.index[key]
+	gen, _, hit := c.lru.Peek(key)
 	c.mu.Unlock()
 	if !hit {
 		return nil, 0, false
@@ -239,7 +206,7 @@ func (c *DiskPackCache) Open(repo string, packOID model.OID) (*os.File, int64, b
 	f, err := os.Open(c.path(key))
 	if err != nil {
 		c.mu.Lock()
-		c.dropIfSameLocked(key, el)
+		c.dropIfSameLocked(key, gen)
 		c.mu.Unlock()
 		return nil, 0, false
 	}
@@ -249,8 +216,8 @@ func (c *DiskPackCache) Open(repo string, packOID model.OID) (*os.File, int64, b
 		return nil, 0, false
 	}
 	c.mu.Lock()
-	if cur, ok := c.index[key]; ok && cur == el {
-		c.lru.MoveToFront(el)
+	if cur, _, ok := c.lru.Peek(key); ok && cur == gen {
+		c.lru.Touch(key)
 	}
 	c.mu.Unlock()
 	return f, st.Size(), true
@@ -264,11 +231,8 @@ func (c *DiskPackCache) SizeHit(repo string, packOID model.OID) (int64, bool) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	el, hit := c.index[key]
-	if !hit {
-		return 0, false
-	}
-	return el.Value.(diskEntry).size, true
+	_, size, hit := c.lru.Peek(key)
+	return size, hit
 }
 
 // CachePut is an in-progress streaming cache write (the tee target of
