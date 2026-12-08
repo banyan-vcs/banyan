@@ -11,12 +11,10 @@
 package rpc
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/banyan-vcs/banyan/internal/importer"
 )
@@ -66,39 +64,26 @@ func (s *Server) handleImports(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWriteRank(w, r) {
 		return
 	}
-	if _, err := s.Meta.GetRepo(r.Context(), name); err == nil {
-		writeErr(w, http.StatusConflict, "CONFLICT_REF_CAS", "repository already exists — imports land on fresh names only")
-		return
-	}
-	if err := s.Meta.CreateRepo(r.Context(), name, s.Algo); err != nil {
-		writeServiceErr(w, err)
-		return
-	}
-	// The importer owns what it imports (docs/design/branch-protection.md §6).
-	if owner := s.createdBy(r); owner != "" {
-		if err := s.Meta.SetRepoOwner(r.Context(), name, owner); err != nil {
-			_ = s.Meta.DeleteRepo(r.Context(), name)
-			writeServiceErr(w, err)
-			return
-		}
-	}
-
-	// The fetch outlives the request only in wall-clock terms — it runs on
-	// a bounded background context so a slow remote cannot be cancelled by
-	// the caller disconnecting, and cannot hang the server forever.
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
-	res, err := importer.Fetch(ctx, s.Objects, s.Svc, name, raw, req.SourceAuthorization, true)
+	res, err := importer.ImportRepo(r.Context(), s.Svc, importer.ImportRepoRequest{
+		Name:                name,
+		URL:                 raw,
+		SourceAuthorization: req.SourceAuthorization,
+		Owner:               s.createdBy(r),
+	})
 	if err != nil {
-		_ = s.Objects.DeleteRepo(context.Background(), name)
-		code, status := importErrStatus(err)
-		writeErr(w, status, code, "import failed: "+err.Error())
+		var fetchErr *importer.FetchError
+		switch {
+		case errors.Is(err, importer.ErrRepoAlreadyExists):
+			writeErr(w, http.StatusConflict, "CONFLICT_REF_CAS", err.Error())
+		case errors.As(err, &fetchErr):
+			code, status := importErrStatus(fetchErr.Err)
+			writeErr(w, status, code, "import failed: "+fetchErr.Err.Error())
+		default:
+			writeServiceErr(w, err)
+		}
 		return
 	}
-	if res.DefaultBranch != "" && res.DefaultBranch != "main" {
-		_ = s.Meta.SetDefaultBranch(ctx, name, res.DefaultBranch)
-	}
-	writeJSON(w, http.StatusOK, importResponse{Repo: name, Refs: res.Refs, DefaultBranch: res.DefaultBranch, URL: raw})
+	writeJSON(w, http.StatusOK, importResponse{Repo: res.Repo, Refs: res.Refs, DefaultBranch: res.DefaultBranch, URL: res.URL})
 }
 
 // importErrStatus maps engine failures onto the JSON face's codes: a bad

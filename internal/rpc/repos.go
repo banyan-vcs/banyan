@@ -1,11 +1,13 @@
 package rpc
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/banyan-vcs/banyan/internal/auth"
 	"github.com/banyan-vcs/banyan/internal/meta"
+	"github.com/banyan-vcs/banyan/internal/service"
 )
 
 // (docs/design/branch-protection.md §6): the acting user, except on the dev
@@ -51,52 +53,20 @@ func (s *Server) handleRepos(w http.ResponseWriter, r *http.Request) {
 		if !s.requireWriteRank(w, r) {
 			return
 		}
-		if err := s.Meta.CreateRepo(r.Context(), req.Name, s.Algo); err != nil {
-			writeServiceErr(w, err)
+		err := s.Svc.CreateRepoWithMetadata(r.Context(), service.CreateRepoOptions{
+			Name:        req.Name,
+			Owner:       s.createdBy(r),
+			Parent:      req.Parent,
+			Group:       req.Group,
+			Description: req.Description,
+		})
+		if errors.Is(err, service.ErrGroupsUnavailable) {
+			writeErr(w, http.StatusNotFound, "NOT_FOUND", err.Error())
 			return
 		}
-		// The creator becomes the repository owner
-		// (docs/design/branch-protection.md §6): whoever opens a repository
-		// can protect it. Like the links below, a failed write rolls the
-		// create back.
-		if owner := s.createdBy(r); owner != "" {
-			if err := s.Meta.SetRepoOwner(r.Context(), req.Name, owner); err != nil {
-				_ = s.Meta.DeleteRepo(r.Context(), req.Name)
-				writeServiceErr(w, err)
-				return
-			}
-		}
-		// Link after create; a refused link (missing parent, over-deep chain)
-		// rolls the half-created repo back — creation stays all-or-nothing
-		// (the imports precedent).
-		if req.Parent != "" {
-			if err := s.Meta.SetRepoParent(r.Context(), req.Name, req.Parent); err != nil {
-				_ = s.Meta.DeleteRepo(r.Context(), req.Name)
-				writeServiceErr(w, err)
-				return
-			}
-		}
-		// The group label follows the same all-or-nothing rule: an unknown
-		// group rolls the create back too.
-		if req.Group != "" {
-			if gs := s.groupStore(); gs == nil {
-				_ = s.Meta.DeleteRepo(r.Context(), req.Name)
-				writeErr(w, http.StatusNotFound, "NOT_FOUND", "groups not available on this deployment's metadata plane")
-				return
-			} else if err := gs.SetRepoGroup(r.Context(), req.Name, req.Group); err != nil {
-				_ = s.Meta.DeleteRepo(r.Context(), req.Name)
-				writeServiceErr(w, err)
-				return
-			}
-		}
-		// The display one-liner rides along (display metadata, no rollback
-		// semantics to violate — a failed write still fails the create).
-		if req.Description != "" {
-			if err := s.Meta.SetRepoDescription(r.Context(), req.Name, req.Description); err != nil {
-				_ = s.Meta.DeleteRepo(r.Context(), req.Name)
-				writeServiceErr(w, err)
-				return
-			}
+		if err != nil {
+			writeServiceErr(w, err)
+			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"name": req.Name, "parent": req.Parent})
 	default:
