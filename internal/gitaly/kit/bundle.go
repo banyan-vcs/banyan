@@ -197,56 +197,67 @@ func ParseBundleHeader(data []byte) (refs []BundleRef, prerequisites []model.OID
 	}
 }
 
-// copyClosure walks the tip's commit/tree/blob closure in the source
-// repository and persists every object into the target repository.
-func (s *Base) CopyClosure(ctx context.Context, source, target string, tip model.OID) error {
-	lookup := s.Objects.Lookup(source)
-	var batch []service.PutObject
-	seen := map[model.OID]bool{}
-	add := func(oid model.OID) error {
+// walkCommitClosure visits every unique commit, tree, and non-gitlink blob
+// reachable from heads in commit-time-descending, tree-DFS order. seen may
+// be pre-seeded (e.g., with annotated tag objects). Returning false from
+// visit stops the walk.
+func (s *Base) walkCommitClosure(ctx context.Context, repo string, heads []model.OID, seen map[model.OID]bool, visit func(model.OID) bool) error {
+	lookup := s.Objects.Lookup(repo)
+	if seen == nil {
+		seen = map[model.OID]bool{}
+	}
+	emit := func(oid model.OID) bool {
 		if seen[oid] {
-			return nil
+			return true
 		}
 		seen[oid] = true
-		typ, raw, err := s.Objects.Raw(ctx, source, oid)
-		if err != nil {
-			return fmt.Errorf("copy %s: %w", oid, err)
-		}
-		batch = append(batch, service.PutObject{OID: oid, Type: string(typ), Data: raw})
-		return nil
+		return visit(oid)
 	}
-	var addTree func(tree model.OID) error
-	addTree = func(tree model.OID) error {
+	var walkTree func(tree model.OID) bool
+	walkTree = func(tree model.OID) bool {
 		if seen[tree] {
-			return nil
-		}
-		if err := add(tree); err != nil {
-			return err
+			return true
 		}
 		t, err := lookup.Tree(tree)
 		if err != nil {
-			return nil
+			return true
+		}
+		if !emit(tree) {
+			return false
 		}
 		for _, e := range t.Entries {
 			if e.IsDir {
-				if err := addTree(e.Target); err != nil {
-					return err
+				if !walkTree(e.Target) {
+					return false
 				}
-			} else if e.Mode != "160000" {
-				if err := add(e.Target); err != nil {
-					return err
+				continue
+			}
+			if e.Mode != "160000" {
+				if !emit(e.Target) {
+					return false
 				}
 			}
 		}
-		return nil
+		return true
 	}
-	if err := s.WalkParents(ctx, source, []model.OID{tip}, &WalkFilter{}, func(oid model.OID, rec *CommitRecord) bool {
-		if err := add(oid); err != nil {
+	return s.WalkParents(ctx, repo, heads, &WalkFilter{}, func(oid model.OID, rec *CommitRecord) bool {
+		if !emit(oid) {
 			return false
 		}
-		if err := addTree(rec.Tree); err != nil {
+		return walkTree(rec.Tree)
+	})
+}
+
+// copyClosure walks the tip's commit/tree/blob closure in the source
+// repository and persists every object into the target repository.
+func (s *Base) CopyClosure(ctx context.Context, source, target string, tip model.OID) error {
+	var batch []service.PutObject
+	if err := s.walkCommitClosure(ctx, source, []model.OID{tip}, nil, func(oid model.OID) bool {
+		typ, raw, err := s.Objects.Raw(ctx, source, oid)
+		if err != nil {
 			return false
 		}
+		batch = append(batch, service.PutObject{OID: oid, Type: string(typ), Data: raw})
 		return true
 	}); err != nil {
 		return err

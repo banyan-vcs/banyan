@@ -359,30 +359,12 @@ type BundleRef struct {
 // BundleClosure walks the union closure of the refs' objects (commits,
 // trees, blobs and tag objects) in a stable order.
 func (s *Base) BundleClosure(ctx context.Context, repo string, refs []BundleRef) ([]model.OID, error) {
-	lookup := s.Objects.Lookup(repo)
 	var order []model.OID
 	seen := map[model.OID]bool{}
 	add := func(oid model.OID) {
 		if !seen[oid] {
 			seen[oid] = true
 			order = append(order, oid)
-		}
-	}
-	var addTree func(tree model.OID)
-	addTree = func(tree model.OID) {
-		t, err := lookup.Tree(tree)
-		if err != nil {
-			return
-		}
-		add(tree)
-		for _, e := range t.Entries {
-			if e.IsDir {
-				addTree(e.Target)
-				continue
-			}
-			if e.Mode != "160000" {
-				add(e.Target)
-			}
 		}
 	}
 	var heads []model.OID
@@ -402,9 +384,8 @@ func (s *Base) BundleClosure(ctx context.Context, repo string, refs []BundleRef)
 			heads = append(heads, r.OID)
 		}
 	}
-	if err := s.WalkParents(ctx, repo, heads, &WalkFilter{}, func(oid model.OID, rec *CommitRecord) bool {
-		add(oid)
-		addTree(rec.Tree)
+	if err := s.walkCommitClosure(ctx, repo, heads, seen, func(oid model.OID) bool {
+		order = append(order, oid)
 		return true
 	}); err != nil {
 		return nil, err
