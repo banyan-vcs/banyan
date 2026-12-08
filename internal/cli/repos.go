@@ -191,45 +191,73 @@ func newRepoMembersCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command 
 	}
 }
 
-func newRepoMemberCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
+type memberSpec struct {
+	long        string
+	addUse      string
+	addShort    string
+	removeUse   string
+	removeShort string
+	args        cobra.PositionalArgs
+	set         func(r *remote, out output, args []string, rank string) error
+}
+
+func newMemberCmd(wsRoot *string, stdout, stderr io.Writer, spec memberSpec) *cobra.Command {
 	var rank string
 	add := &cobra.Command{
-		Use:   "add [repo] <user> [--rank viewer|developer|owner]",
-		Short: "grant a user a direct rank (default developer)",
-		Args:  cobra.RangeArgs(1, 2),
+		Use:   spec.addUse,
+		Short: spec.addShort,
+		Args:  spec.args,
 		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
-			r, user, err := r.repoAndUser(args)
-			if err != nil {
-				return err
-			}
 			if rank == "" {
 				rank = "developer"
 			}
-			return setRepoMember(r, out, user, rank)
+			return spec.set(r, out, args, rank)
 		}),
 	}
 	add.Flags().StringVar(&rank, "rank", "", "viewer, developer or owner (default developer)")
 	remove := &cobra.Command{
-		Use:   "remove [repo] <user>",
-		Short: "remove the direct grant",
-		Args:  cobra.RangeArgs(1, 2),
+		Use:   spec.removeUse,
+		Short: spec.removeShort,
+		Args:  spec.args,
 		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
-			r, user, err := r.repoAndUser(args)
-			if err != nil {
-				return err
-			}
-			return setRepoMember(r, out, user, "")
+			return spec.set(r, out, args, "")
 		}),
 	}
 	member := &cobra.Command{
 		Use:   "member",
 		Short: "membership: add | remove",
-		Long: `The repository's member table is the repository owner's to change — the
-one named when it was created, or a member of owner rank, direct or
-inherited — or a service administrator's. Anybody else answers FORBIDDEN.`,
+		Long:  spec.long,
 	}
 	member.AddCommand(add, remove)
 	return member
+}
+
+func printMemberChange(w io.Writer, user, rank, target string) {
+	if rank == "" {
+		fmt.Fprintf(w, "removed %s from %s\n", user, target)
+	} else {
+		fmt.Fprintf(w, "%s is %s of %s\n", user, rank, target)
+	}
+}
+
+func newRepoMemberCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
+	return newMemberCmd(wsRoot, stdout, stderr, memberSpec{
+		long: `The repository's member table is the repository owner's to change — the
+one named when it was created, or a member of owner rank, direct or
+inherited — or a service administrator's. Anybody else answers FORBIDDEN.`,
+		addUse:      "add [repo] <user> [--rank viewer|developer|owner]",
+		addShort:    "grant a user a direct rank (default developer)",
+		removeUse:   "remove [repo] <user>",
+		removeShort: "remove the direct grant",
+		args:        cobra.RangeArgs(1, 2),
+		set: func(r *remote, out output, args []string, rank string) error {
+			r, user, err := r.repoAndUser(args)
+			if err != nil {
+				return err
+			}
+			return setRepoMember(r, out, user, rank)
+		},
+	})
 }
 
 // repoAndUser settles `member add [repo] <user>`: two positionals are the
@@ -250,12 +278,15 @@ func setRepoMember(r *remote, out output, user, rank string) error {
 	var answer apitypes.RepoMemberResponse
 	return r.callJSON(out, http.MethodPut, r.repoPath("/members"),
 		apitypes.SetRepoMemberRequest{User: user, Rank: rank}, &answer, func() {
-			if rank == "" {
-				fmt.Fprintf(out.stdout, "removed %s from %s\n", answer.User, answer.Repo)
-			} else {
-				fmt.Fprintf(out.stdout, "%s is %s of %s\n", answer.User, answer.Rank, answer.Repo)
-			}
+			printMemberChange(out.stdout, answer.User, rankOf(rank, string(answer.Rank)), answer.Repo)
 		})
+}
+
+func rankOf(requested, actual string) string {
+	if requested == "" {
+		return ""
+	}
+	return actual
 }
 
 // listRepos prints the registry as a tree: children indent two spaces per
@@ -463,15 +494,16 @@ func humanBytes(n int64) string {
 // groupPath is /api/v1/groups/<name> followed by suffix.
 func groupPath(name, suffix string) string { return "/api/v1/groups/" + url.PathEscape(name) + suffix }
 
+func listGroups(r *remote, out output, _ []string) error {
+	var listing apitypes.ListGroupsResponse
+	return r.callJSON(out, http.MethodGet, "/api/v1/groups", nil, &listing, func() {
+		for _, g := range listing.Groups {
+			fmt.Fprintf(out.stdout, "%s\t%s\t%s\n", g.Name, g.CreatedBy, g.Description)
+		}
+	})
+}
+
 func newGroupCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
-	list := func(r *remote, out output, _ []string) error {
-		var listing apitypes.ListGroupsResponse
-		return r.callJSON(out, http.MethodGet, "/api/v1/groups", nil, &listing, func() {
-			for _, g := range listing.Groups {
-				fmt.Fprintf(out.stdout, "%s\t%s\t%s\n", g.Name, g.CreatedBy, g.Description)
-			}
-		})
-	}
 	parent := &cobra.Command{
 		Use:   "group",
 		Short: "groups: ls (bare) | create | delete | members | member",
@@ -480,18 +512,30 @@ labelled repository inherits. Bare, or as group ls, it lists them.
 Deleting one removes its members and labels with it; no confirmation is
 asked.`,
 		Args: cobra.NoArgs,
-		RunE: apiRun(wsRoot, false, stdout, stderr, list),
+		RunE: apiRun(wsRoot, false, stdout, stderr, listGroups),
 	}
+	parent.AddCommand(
+		newGroupLsCmd(wsRoot, stdout, stderr),
+		newGroupCreateCmd(wsRoot, stdout, stderr),
+		newGroupDeleteCmd(wsRoot, stdout, stderr),
+		newGroupMembersCmd(wsRoot, stdout, stderr),
+		newGroupMemberCmd(wsRoot, stdout, stderr),
+	)
+	return parent
+}
 
-	parent.AddCommand(&cobra.Command{
+func newGroupLsCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
+	return &cobra.Command{
 		Use:   "ls",
 		Short: "list groups with their repository labels",
 		Args:  cobra.NoArgs,
-		RunE:  apiRun(wsRoot, false, stdout, stderr, list),
-	})
+		RunE:  apiRun(wsRoot, false, stdout, stderr, listGroups),
+	}
+}
 
+func newGroupCreateCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 	var description string
-	create := &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "create <name> [-d <text>]",
 		Short: "create a group",
 		Args:  cobra.ExactArgs(1),
@@ -503,10 +547,12 @@ asked.`,
 				})
 		}),
 	}
-	create.Flags().StringVarP(&description, "description", "d", "", "what the group is for")
-	parent.AddCommand(create)
+	cmd.Flags().StringVarP(&description, "description", "d", "", "what the group is for")
+	return cmd
+}
 
-	parent.AddCommand(&cobra.Command{
+func newGroupDeleteCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
+	return &cobra.Command{
 		Use:   "delete <name>",
 		Short: "delete a group with its members and repository labels",
 		Args:  cobra.ExactArgs(1),
@@ -515,9 +561,11 @@ asked.`,
 				fmt.Fprintf(out.stdout, "deleted group %s\n", args[0])
 			})
 		}),
-	})
+	}
+}
 
-	parent.AddCommand(&cobra.Command{
+func newGroupMembersCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
+	return &cobra.Command{
 		Use:   "members <name>",
 		Short: "the group's member table",
 		Args:  cobra.ExactArgs(1),
@@ -529,48 +577,28 @@ asked.`,
 				}
 			})
 		}),
-	})
+	}
+}
 
-	var rank string
-	add := &cobra.Command{
-		Use:   "add <name> <user> [--rank viewer|developer|owner]",
-		Short: "grant a user a rank in the group (default developer)",
-		Args:  cobra.ExactArgs(2),
-		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
-			if rank == "" {
-				rank = "developer"
-			}
-			return setGroupMember(r, out, args[0], args[1], rank)
-		}),
-	}
-	add.Flags().StringVar(&rank, "rank", "", "viewer, developer or owner (default developer)")
-	remove := &cobra.Command{
-		Use:   "remove <name> <user>",
-		Short: "remove the member",
-		Args:  cobra.ExactArgs(2),
-		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
-			return setGroupMember(r, out, args[0], args[1], "")
-		}),
-	}
-	member := &cobra.Command{
-		Use:   "member",
-		Short: "membership: add | remove",
-		Long: `The group's member table is the group's creator to change, or a service
+func newGroupMemberCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
+	return newMemberCmd(wsRoot, stdout, stderr, memberSpec{
+		long: `The group's member table is the group's creator to change, or a service
 administrator's. Every repository labelled with the group inherits it.`,
-	}
-	member.AddCommand(add, remove)
-	parent.AddCommand(member)
-	return parent
+		addUse:      "add <name> <user> [--rank viewer|developer|owner]",
+		addShort:    "grant a user a rank in the group (default developer)",
+		removeUse:   "remove <name> <user>",
+		removeShort: "remove the member",
+		args:        cobra.ExactArgs(2),
+		set: func(r *remote, out output, args []string, rank string) error {
+			return setGroupMember(r, out, args[0], args[1], rank)
+		},
+	})
 }
 
 func setGroupMember(r *remote, out output, group, user, rank string) error {
 	var answer apitypes.GroupMemberResponse
 	return r.callJSON(out, http.MethodPut, groupPath(group, "/members"),
 		apitypes.SetGroupMemberRequest{User: user, Rank: rank}, &answer, func() {
-			if rank == "" {
-				fmt.Fprintf(out.stdout, "removed %s from group %s\n", answer.User, answer.Group)
-			} else {
-				fmt.Fprintf(out.stdout, "%s is %s of group %s\n", answer.User, answer.Rank, answer.Group)
-			}
+			printMemberChange(out.stdout, answer.User, rankOf(rank, string(answer.Rank)), "group "+answer.Group)
 		})
 }
