@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"go/ast"
+	"go/parser"
 	"go/token"
 	"net/http"
 	"net/http/httptest"
@@ -184,7 +185,7 @@ func TestContractGatewayCoversTheServer(t *testing.T) {
 	}
 
 	// The hand-written routers: the sub-routes they dispatch on.
-	for _, s := range comparedSegments(t, rpcDir+"/server.go", "handleRepoSub", "parts", 1) {
+	for _, s := range mapKeyLiterals(t, rpcDir+"/repos.go", "repoSubRoutes") {
 		require.True(t, under("/api/v1/repos/{repo}/"+s), "repos/%s is dispatched but not documented", s)
 	}
 	for _, s := range comparedSegments(t, rpcDir+"/mergerequests.go", "handleMergeRequests", "rest", 1) {
@@ -196,6 +197,47 @@ func TestContractGatewayCoversTheServer(t *testing.T) {
 	for _, s := range suffixArguments(t, rpcDir+"/groups.go", "handleGroupSub") {
 		require.True(t, under("/api/v1/groups/{name}"+s), "groups/<name>%s is dispatched but not documented", s)
 	}
+}
+
+// mapKeyLiterals answers the string keys of a package-level map literal.
+func mapKeyLiterals(t *testing.T, file, varName string) []string {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+	require.NoError(t, err)
+	var out []string
+	for _, decl := range f.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, name := range vs.Names {
+				if name.Name != varName || i >= len(vs.Values) {
+					continue
+				}
+				cl, ok := vs.Values[i].(*ast.CompositeLit)
+				require.True(t, ok, "%s is not a composite literal", varName)
+				for _, elt := range cl.Elts {
+					kv, ok := elt.(*ast.KeyValueExpr)
+					if !ok {
+						continue
+					}
+					if lit, ok := kv.Key.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						s, err := strconv.Unquote(lit.Value)
+						require.NoError(t, err)
+						out = append(out, s)
+					}
+				}
+			}
+		}
+	}
+	require.NotEmpty(t, out, "no keys found in %s (%s)", varName, file)
+	sort.Strings(out)
+	return out
 }
 
 // registeredPatterns answers the patterns a function hands to
