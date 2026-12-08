@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"context"
 	"io"
-	"net"
 	"os/exec"
 	"strings"
 	"testing"
@@ -19,20 +18,12 @@ import (
 	"github.com/banyan-vcs/banyan/integration/support"
 	"github.com/banyan-vcs/banyan/internal/gitaly"
 	"github.com/banyan-vcs/banyan/internal/gitalypb"
-	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 func TestT70GitalyClosingSurfaces(t *testing.T) {
 	support.NeedGit(t)
-	s, meta, objects := support.NewServerPlane(t)
-	gs := gitaly.NewServer(meta, objects, model.SHA1, gitaly.Options{Token: "t70"})
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	go func() { _ = gs.Serve(lis) }()
-	t.Cleanup(gs.Stop)
-	conn, err := gitaly.Dial(lis.Addr().String(), "t70")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
+	env := startGitaly(t, gitaly.Options{Token: "t70"})
+	s, conn := env.plane, env.conn
 	ctx := context.Background()
 	rs := gitalypb.NewRepositoryServiceClient(conn)
 	cs := gitalypb.NewConflictsServiceClient(conn)

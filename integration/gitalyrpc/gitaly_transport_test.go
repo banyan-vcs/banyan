@@ -9,7 +9,6 @@ package gitalyrpc
 import (
 	"context"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,21 +22,12 @@ import (
 	"github.com/banyan-vcs/banyan/integration/support"
 	"github.com/banyan-vcs/banyan/internal/gitaly"
 	"github.com/banyan-vcs/banyan/internal/gitalypb"
-	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 func TestT61GitalyTransportSurface(t *testing.T) {
 	support.NeedGit(t)
-	s, meta, objects := support.NewServerPlane(t)
-
-	gs := gitaly.NewServer(meta, objects, model.SHA1, gitaly.Options{Token: "t61"})
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	go func() { _ = gs.Serve(lis) }()
-	t.Cleanup(gs.Stop)
-	conn, err := gitaly.Dial(lis.Addr().String(), "t61")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
+	env := startGitaly(t, gitaly.Options{Token: "t61"})
+	s, conn := env.plane, env.conn
 	ctx := context.Background()
 	sh := gitalypb.NewSmartHTTPServiceClient(conn)
 	ss := gitalypb.NewSSHServiceClient(conn)
@@ -131,7 +121,7 @@ func TestT61GitalyTransportSurface(t *testing.T) {
 
 	// GitLab's flow: the repo exists before git traffic (Rails calls
 	// CreateRepository on project creation).
-	_, err = gitalypb.NewRepositoryServiceClient(conn).CreateRepository(ctx,
+	_, err := gitalypb.NewRepositoryServiceClient(conn).CreateRepository(ctx,
 		&gitalypb.CreateRepositoryRequest{Repository: &gitalypb.Repository{StorageName: "default", RelativePath: "proj"}})
 	require.NoError(t, err)
 

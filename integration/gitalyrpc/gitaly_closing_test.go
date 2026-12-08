@@ -9,7 +9,6 @@ import (
 	"bytes"
 	"context"
 	"io"
-	"net"
 	"strings"
 	"testing"
 
@@ -19,20 +18,12 @@ import (
 	"github.com/banyan-vcs/banyan/integration/support"
 	"github.com/banyan-vcs/banyan/internal/gitaly"
 	"github.com/banyan-vcs/banyan/internal/gitalypb"
-	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 func TestT76GitalyClosingPair(t *testing.T) {
 	support.NeedGit(t)
-	s, meta, objects := support.NewServerPlane(t)
-	gs := gitaly.NewServer(meta, objects, model.SHA1, gitaly.Options{Token: "t76"})
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	go func() { _ = gs.Serve(lis) }()
-	t.Cleanup(gs.Stop)
-	conn, err := gitaly.Dial(lis.Addr().String(), "t76")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
+	env := startGitaly(t, gitaly.Options{Token: "t76"})
+	s, conn := env.plane, env.conn
 	ctx := context.Background()
 	as := gitalypb.NewAnalysisServiceClient(conn)
 	ss := gitalypb.NewSSHServiceClient(conn)

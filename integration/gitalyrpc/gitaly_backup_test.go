@@ -9,7 +9,6 @@ package gitalyrpc
 
 import (
 	"context"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,22 +22,13 @@ import (
 	"github.com/banyan-vcs/banyan/integration/support"
 	"github.com/banyan-vcs/banyan/internal/gitaly"
 	"github.com/banyan-vcs/banyan/internal/gitalypb"
-	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 func TestT72GitalyBackupSurface(t *testing.T) {
 	support.NeedGit(t)
-	s, meta, objects := support.NewServerPlane(t)
 	sink := t.TempDir()
-	gs := gitaly.NewServer(meta, objects, model.SHA1, gitaly.Options{
-		Token: "t72", BackupDir: sink})
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	go func() { _ = gs.Serve(lis) }()
-	t.Cleanup(gs.Stop)
-	conn, err := gitaly.Dial(lis.Addr().String(), "t72")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
+	env := startGitaly(t, gitaly.Options{Token: "t72", BackupDir: sink})
+	s, conn := env.plane, env.conn
 	ctx := context.Background()
 	rs := gitalypb.NewRepositoryServiceClient(conn)
 	bs := gitalypb.NewBackupServiceClient(conn)
@@ -152,14 +142,7 @@ func TestT72GitalyBackupSurface(t *testing.T) {
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 
 	// --- an unconfigured sink refuses exactly like upstream ---
-	gs2 := gitaly.NewServer(meta, objects, model.SHA1, gitaly.Options{Token: "t72b"})
-	lis2, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	go func() { _ = gs2.Serve(lis2) }()
-	t.Cleanup(gs2.Stop)
-	conn2, err := gitaly.Dial(lis2.Addr().String(), "t72b")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn2.Close() })
+	_, conn2 := startGitalyServer(t, env.meta, env.objects, gitaly.Options{Token: "t72b"})
 	rs2 := gitalypb.NewRepositoryServiceClient(conn2)
 	bs2 := gitalypb.NewBackupServiceClient(conn2)
 	_, err = rs2.BackupRepository(ctx, &gitalypb.BackupRepositoryRequest{

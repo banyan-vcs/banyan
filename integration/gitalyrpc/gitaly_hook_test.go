@@ -10,7 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,20 +25,12 @@ import (
 	"github.com/banyan-vcs/banyan/internal/gitaly"
 	"github.com/banyan-vcs/banyan/internal/gitalypb"
 	"github.com/banyan-vcs/banyan/internal/meta"
-	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 func TestT75GitalyHookService(t *testing.T) {
 	support.NeedGit(t)
-	s, ms, objects := support.NewServerPlane(t)
-	gs := gitaly.NewServer(ms, objects, model.SHA1, gitaly.Options{Token: "t75"})
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	go func() { _ = gs.Serve(lis) }()
-	t.Cleanup(gs.Stop)
-	conn, err := gitaly.Dial(lis.Addr().String(), "t75")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
+	h := startGitaly(t, gitaly.Options{Token: "t75"})
+	s, ms, conn := h.plane, h.meta, h.conn
 	ctx := context.Background()
 	hs := gitalypb.NewHookServiceClient(conn)
 

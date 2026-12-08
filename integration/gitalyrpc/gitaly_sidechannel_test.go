@@ -32,7 +32,6 @@ import (
 	"github.com/banyan-vcs/banyan/integration/support"
 	"github.com/banyan-vcs/banyan/internal/gitaly"
 	"github.com/banyan-vcs/banyan/internal/gitalypb"
-	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 // miniWorkhorse speaks the client half of the multiplexed contract: it dials
@@ -186,14 +185,8 @@ func lastSidechannelID(ctx context.Context) string {
 
 func TestT62GitalySidechannelTransport(t *testing.T) {
 	support.NeedGit(t)
-	s, meta, objects := support.NewServerPlane(t)
-
-	gs := gitaly.NewServer(meta, objects, model.SHA1, gitaly.Options{Token: "t62"})
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	go func() { _ = gs.Serve(lis) }()
-	t.Cleanup(gs.Stop)
-	addr := lis.Addr().String()
+	env := startGitaly(t, gitaly.Options{Token: "t62"})
+	s, addr := env.plane, env.addr
 
 	ctx := context.Background()
 	wh := newMiniWorkhorse(t, addr, "t62")
@@ -202,7 +195,7 @@ func TestT62GitalySidechannelTransport(t *testing.T) {
 	ssc := gitalypb.NewSSHServiceClient(wh.conn)
 
 	// GitLab flow: create the repo, seed it through the native surface.
-	_, err = rsc.CreateRepository(ctx, &gitalypb.CreateRepositoryRequest{
+	_, err := rsc.CreateRepository(ctx, &gitalypb.CreateRepositoryRequest{
 		Repository: &gitalypb.Repository{StorageName: "default", RelativePath: "proj"}})
 	require.NoError(t, err)
 	src := t.TempDir()

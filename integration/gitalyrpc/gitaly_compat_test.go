@@ -7,7 +7,6 @@ package gitalyrpc
 
 import (
 	"context"
-	"net"
 	"sort"
 	"strings"
 	"testing"
@@ -20,7 +19,6 @@ import (
 	"github.com/banyan-vcs/banyan/integration/support"
 	"github.com/banyan-vcs/banyan/internal/gitaly"
 	"github.com/banyan-vcs/banyan/internal/gitalypb"
-	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 // statusFromError reports whether the gRPC error carries a detail of the
@@ -44,17 +42,8 @@ func statusFromError(err error, want any) (bool, error) {
 
 func TestT60GitalyCompatSurface(t *testing.T) {
 	support.NeedGit(t)
-	s, meta, objects := support.NewServerPlane(t)
-
-	// The gitaly frontend over the same plane.
-	gs := gitaly.NewServer(meta, objects, model.SHA1, gitaly.Options{Token: "t60-token"})
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	go func() { _ = gs.Serve(lis) }()
-	t.Cleanup(gs.Stop)
-	conn, err := gitaly.Dial(lis.Addr().String(), "t60-token")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
+	env := startGitaly(t, gitaly.Options{Token: "t60-token"})
+	s, conn := env.plane, env.conn
 	ctx := context.Background()
 
 	// Seed: three commits, a feature branch, an annotated and a lightweight

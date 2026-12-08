@@ -7,7 +7,6 @@ package gitalyrpc
 import (
 	"bytes"
 	"context"
-	"net"
 	"os"
 	"sort"
 	"strings"
@@ -23,20 +22,12 @@ import (
 	"github.com/banyan-vcs/banyan/integration/support"
 	"github.com/banyan-vcs/banyan/internal/gitaly"
 	"github.com/banyan-vcs/banyan/internal/gitalypb"
-	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 func TestT66GitalyRebaseSurface(t *testing.T) {
 	support.NeedGit(t)
-	s, meta, objects := support.NewServerPlane(t)
-	gs := gitaly.NewServer(meta, objects, model.SHA1, gitaly.Options{Token: "t66"})
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	go func() { _ = gs.Serve(lis) }()
-	t.Cleanup(gs.Stop)
-	conn, err := gitaly.Dial(lis.Addr().String(), "t66")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
+	env := startGitaly(t, gitaly.Options{Token: "t66"})
+	s, conn := env.plane, env.conn
 	ctx := context.Background()
 	op := gitalypb.NewOperationServiceClient(conn)
 
