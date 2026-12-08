@@ -149,20 +149,26 @@ func (s *SQLMetaStore) CreateGroup(ctx context.Context, g GroupInfo) error {
 }
 
 func (s *SQLMetaStore) DeleteGroup(ctx context.Context, name string) error {
-	res := s.orm.WithContext(ctx).Where("name = ?", name).Delete(&groupRow{})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return fmt.Errorf("%w: %s", ErrGroupUnknown, name)
-	}
-	// Assignments and members of a deleted group clear in the same breath —
-	// a repo never points at a missing group, and inherited grants never
-	// outlive their source.
-	if err := s.orm.WithContext(ctx).Where("group_name = ?", name).Delete(&repoGroupRow{}).Error; err != nil {
-		return err
-	}
-	return s.deleteGroupMembers(ctx, name)
+	// Three statements, one transaction. The stores run without the default
+	// one (gormstore.go), so the delete opens its own: committed one at a
+	// time, a failure in the middle leaves the group gone with its grants
+	// behind — a repo labelled by nobody, members inheriting from a ghost.
+	return s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := txq(tx).Where("name = ?", name).Delete(&groupRow{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return fmt.Errorf("%w: %s", ErrGroupUnknown, name)
+		}
+		// Assignments and members of a deleted group clear in the same
+		// breath — a repo never points at a missing group, and inherited
+		// grants never outlive their source.
+		if err := txq(tx).Where("group_name = ?", name).Delete(&repoGroupRow{}).Error; err != nil {
+			return err
+		}
+		return txq(tx).Where("group_name = ?", name).Delete(&groupMemberRow{}).Error
+	})
 }
 
 func (s *SQLMetaStore) ListGroups(ctx context.Context) ([]GroupInfo, error) {

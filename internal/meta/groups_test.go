@@ -8,7 +8,10 @@ package meta
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
+
+	"gorm.io/gorm"
 )
 
 func TestGroupStoreConformance(t *testing.T) {
@@ -81,6 +84,65 @@ func TestGroupStoreConformance(t *testing.T) {
 			}
 			if list, err = gs.ListGroups(ctx); err != nil || len(list) != 1 || list[0].Name != "docs" {
 				t.Fatalf("after delete: %+v err=%v", list, err)
+			}
+		})
+	}
+}
+
+// Deleting a group is three statements — the group, its assignments, its
+// members — and the comment above the code promises they clear "in the same
+// breath". Stores run without the default transaction (gormstore.go), so
+// the delete has to open one of its own: a group gone with its grants left
+// behind is a repo labelled by nobody, and members inheriting from a
+// ghost. The failure is injected on the second statement.
+func TestGroupDeleteIsAllOrNothing(t *testing.T) {
+	for name, o := range metaOpeners() {
+		t.Run(name, func(t *testing.T) {
+			ms, done := o(t)
+			defer done()
+			s, ok := ms.(*SQLMetaStore)
+			if !ok {
+				t.Skip("the memory store holds one mutex across the delete")
+			}
+			gs, members := GroupStore(s), MemberStore(s)
+			ctx := t.Context()
+			if err := gs.CreateGroup(ctx, GroupInfo{Name: "eng", CreatedBy: "alice"}); err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			if err := gs.SetRepoGroup(ctx, "demo", "eng"); err != nil {
+				t.Fatalf("assign: %v", err)
+			}
+			if err := members.SetGroupMember(ctx, "eng", Member{User: "bob", Rank: RankDeveloper, AddedBy: "alice"}); err != nil {
+				t.Fatalf("member: %v", err)
+			}
+
+			// The first delete goes through, the second is refused.
+			var pass atomic.Int32
+			pass.Store(1)
+			const hook = "test:refuse_the_second_delete"
+			if err := s.orm.Callback().Delete().After("gorm:delete").Register(hook, func(tx *gorm.DB) {
+				if pass.Add(-1) < 0 {
+					tx.AddError(errors.New("injected"))
+				}
+			}); err != nil {
+				t.Fatalf("register: %v", err)
+			}
+			t.Cleanup(func() { _ = s.orm.Callback().Delete().Remove(hook) })
+
+			if err := gs.DeleteGroup(ctx, "eng"); err == nil {
+				t.Fatal("the injected refusal must surface")
+			}
+			list, err := gs.ListGroups(ctx)
+			if err != nil || len(list) != 1 || list[0].Name != "eng" {
+				t.Errorf("a refused delete must leave the group: %+v err=%v", list, err)
+			}
+			assigned, err := gs.RepoGroups(ctx)
+			if err != nil || assigned["demo"] != "eng" {
+				t.Errorf("a refused delete must leave the assignment: %+v err=%v", assigned, err)
+			}
+			roster, err := members.GroupMembers(ctx, "eng")
+			if err != nil || len(roster) != 1 {
+				t.Errorf("a refused delete must leave the members: %+v err=%v", roster, err)
 			}
 		})
 	}

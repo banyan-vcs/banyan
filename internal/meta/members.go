@@ -398,9 +398,3 @@ func (s *SQLMetaStore) MemberRank(ctx context.Context, user, repo string) (strin
 	}
 	return rank, true, nil
 }
-
-// deleteGroupMembers clears the group's member table — DeleteGroup's
-// same-breath hygiene (the assignment-table precedent).
-func (s *SQLMetaStore) deleteGroupMembers(ctx context.Context, group string) error {
-	return s.orm.WithContext(ctx).Where("group_name = ?", group).Delete(&groupMemberRow{}).Error
-}
