@@ -52,6 +52,56 @@ func (cs *commitService) CommitIsAncestor(ctx context.Context, req *gitalypb.Com
 	return &gitalypb.CommitIsAncestorResponse{Value: ok}, nil
 }
 
+// streamCommits walks heads under filter, keeps matching commits, applies
+// offset/limit pagination, loads each commit via GitCommit, and streams it
+// via send. Errors from GitCommit, send, or the walk itself abort and return.
+func (cs *commitService) streamCommits(
+	ctx context.Context,
+	repo string,
+	heads []model.OID,
+	filter *kit.WalkFilter,
+	limit, offset uint32,
+	match func(model.OID, *kit.CommitRecord) bool,
+	send func(*gitalypb.GitCommit) error,
+) error {
+	var sent, skipped uint32
+	var errOut error
+	err := cs.WalkParents(ctx, repo, heads, filter, func(oid model.OID, rec *kit.CommitRecord) bool {
+		if match != nil && !match(oid, rec) {
+			return true
+		}
+		if skipped < offset {
+			skipped++
+			return true
+		}
+		if limit > 0 && sent >= limit {
+			return false
+		}
+		commit, cerr := cs.GitCommit(ctx, repo, oid)
+		if cerr != nil {
+			errOut = cerr
+			return false
+		}
+		if serr := send(commit); serr != nil {
+			errOut = serr
+			return false
+		}
+		sent++
+		return true
+	})
+	if errOut != nil {
+		return errOut
+	}
+	return err
+}
+
+func clampUint32(n int32) uint32 {
+	if n <= 0 {
+		return 0
+	}
+	return uint32(n)
+}
+
 func (cs *commitService) ListCommits(req *gitalypb.ListCommitsRequest, stream gitalypb.CommitService_ListCommitsServer) error {
 	ctx := stream.Context()
 	name, err := cs.ExistingRepo(ctx, req.GetRepository())
@@ -64,35 +114,15 @@ func (cs *commitService) ListCommits(req *gitalypb.ListCommitsRequest, stream gi
 		return err
 	}
 	limit, offset := kit.PaginationWindow(req.GetPaginationParams())
-	sent, skipped := uint32(0), uint32(0)
-	var errOut error
-	err = cs.WalkParents(ctx, name, heads, filter, func(oid model.OID, rec *kit.CommitRecord) bool {
-		if !filter.Matches(oid, rec, cs.rawCommit(ctx, name)) {
-			return true
-		}
-		if skipped < offset {
-			skipped++
-			return true
-		}
-		if limit > 0 && sent >= limit {
-			return false
-		}
-		commit, cerr := cs.GitCommit(ctx, name, oid)
-		if cerr != nil {
-			errOut = cerr
-			return false
-		}
-		if serr := stream.Send(&gitalypb.ListCommitsResponse{Commits: []*gitalypb.GitCommit{commit}}); serr != nil {
-			errOut = serr
-			return false
-		}
-		sent++
-		return true
-	})
-	if errOut != nil {
-		return errOut
-	}
-	return err
+	raw := cs.rawCommit(ctx, name)
+	return cs.streamCommits(ctx, name, heads, filter, limit, offset,
+		func(oid model.OID, rec *kit.CommitRecord) bool {
+			return filter.Matches(oid, rec, raw)
+		},
+		func(c *gitalypb.GitCommit) error {
+			return stream.Send(&gitalypb.ListCommitsResponse{Commits: []*gitalypb.GitCommit{c}})
+		},
+	)
 }
 
 func (cs *commitService) ListAllCommits(req *gitalypb.ListAllCommitsRequest, stream gitalypb.CommitService_ListAllCommitsServer) error {
@@ -112,33 +142,11 @@ func (cs *commitService) ListAllCommits(req *gitalypb.ListAllCommitsRequest, str
 		}
 	}
 	limit, offset := kit.PaginationWindow(req.GetPaginationParams())
-	sent, skipped := uint32(0), uint32(0)
-	filter := &kit.WalkFilter{}
-	var errOut error
-	err = cs.WalkParents(ctx, name, heads, filter, func(oid model.OID, rec *kit.CommitRecord) bool {
-		if skipped < offset {
-			skipped++
-			return true
-		}
-		if limit > 0 && sent >= limit {
-			return false
-		}
-		commit, cerr := cs.GitCommit(ctx, name, oid)
-		if cerr != nil {
-			errOut = cerr
-			return false
-		}
-		if serr := stream.Send(&gitalypb.ListAllCommitsResponse{Commits: []*gitalypb.GitCommit{commit}}); serr != nil {
-			errOut = serr
-			return false
-		}
-		sent++
-		return true
-	})
-	if errOut != nil {
-		return errOut
-	}
-	return err
+	return cs.streamCommits(ctx, name, heads, &kit.WalkFilter{}, limit, offset, nil,
+		func(c *gitalypb.GitCommit) error {
+			return stream.Send(&gitalypb.ListAllCommitsResponse{Commits: []*gitalypb.GitCommit{c}})
+		},
+	)
 }
 
 // walkQuery parses revision lists: one positive revision plus optional

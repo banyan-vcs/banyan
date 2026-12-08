@@ -42,41 +42,24 @@ func (cs *commitService) FindCommits(req *gitalypb.FindCommitsRequest, stream gi
 		return nil
 	}
 	filter := kit.PathFilter(req.GetPaths())
-	sent, skipped := int32(0), int32(0)
-	limit := req.GetLimit()
-	var errOut error
-	err = cs.WalkParents(ctx, name, []model.OID{head}, &kit.WalkFilter{}, func(oid model.OID, rec *kit.CommitRecord) bool {
-		if len(filter) > 0 {
-			touched := false
+	var match func(model.OID, *kit.CommitRecord) bool
+	if len(filter) > 0 {
+		match = func(_ model.OID, rec *kit.CommitRecord) bool {
 			for _, p := range filter {
 				if cs.PathTouched(ctx, name, rec, string(p)) {
-					touched = true
-					break
+					return true
 				}
 			}
-			if !touched {
-				return true
-			}
-		}
-		if skipped < req.GetOffset() {
-			skipped++
-			return true
-		}
-		if limit > 0 && sent >= limit {
 			return false
 		}
-		commit, cerr := cs.GitCommit(ctx, name, oid)
-		if cerr != nil {
-			return true
-		}
-		if serr := stream.Send(&gitalypb.FindCommitsResponse{Commits: []*gitalypb.GitCommit{commit}}); serr != nil {
-			errOut = serr
-			return false
-		}
-		sent++
-		return true
-	})
-	return errOut
+	}
+	return cs.streamCommits(ctx, name, []model.OID{head}, &kit.WalkFilter{},
+		clampUint32(req.GetLimit()), clampUint32(req.GetOffset()),
+		match,
+		func(c *gitalypb.GitCommit) error {
+			return stream.Send(&gitalypb.FindCommitsResponse{Commits: []*gitalypb.GitCommit{c}})
+		},
+	)
 }
 
 // CommitStats: additions/deletions of one commit against its first parent.
@@ -180,31 +163,16 @@ func (cs *commitService) CommitsByMessage(req *gitalypb.CommitsByMessageRequest,
 		return nil // nothing reachable: empty stream
 	}
 	raw := cs.rawCommit(ctx, name)
-	sent, skipped := int32(0), int32(0)
-	limit := req.GetLimit()
-	var errOut error
-	err = cs.WalkParents(ctx, name, []model.OID{head}, &kit.WalkFilter{}, func(oid model.OID, rec *kit.CommitRecord) bool {
-		if c, ok := raw(oid); ok && strings.Contains(c.Message, req.GetQuery()) {
-			if skipped < req.GetOffset() {
-				skipped++
-				return true
-			}
-			if limit > 0 && sent >= limit {
-				return false
-			}
-			commit, cerr := cs.GitCommit(ctx, name, oid)
-			if cerr != nil {
-				return true
-			}
-			if serr := stream.Send(&gitalypb.CommitsByMessageResponse{Commits: []*gitalypb.GitCommit{commit}}); serr != nil {
-				errOut = serr
-				return false
-			}
-			sent++
-		}
-		return true
-	})
-	return errOut
+	return cs.streamCommits(ctx, name, []model.OID{head}, &kit.WalkFilter{},
+		clampUint32(req.GetLimit()), clampUint32(req.GetOffset()),
+		func(oid model.OID, _ *kit.CommitRecord) bool {
+			c, ok := raw(oid)
+			return ok && strings.Contains(c.Message, req.GetQuery())
+		},
+		func(c *gitalypb.GitCommit) error {
+			return stream.Send(&gitalypb.CommitsByMessageResponse{Commits: []*gitalypb.GitCommit{c}})
+		},
+	)
 }
 
 // LastCommitForPath: the newest commit whose tree changed the path.
