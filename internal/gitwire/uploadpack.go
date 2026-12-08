@@ -928,7 +928,10 @@ func (s *Server) serveClosurePack(ctx context.Context, out io.Writer, vr Virtual
 			// Nothing written yet: the ladder below still can serve.
 		}
 	}
-	if cacheable {
+	// An empty closure is the v2 error shape (a failed closure ends the open
+	// packfile section with a bare header + trailer): served, never cached —
+	// a transient read failure must not pin an empty clone under its wants.
+	if cacheable && len(commits)+len(trees)+len(blobs)+len(tags) > 0 {
 		if raw, ok := s.Objects.CachedResponsePack(vr.Repo, vr.Sub, wants, ofsDelta); ok {
 			if _, werr := out.Write(raw); werr == nil {
 				return "closure-cache"

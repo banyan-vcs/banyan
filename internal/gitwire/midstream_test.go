@@ -173,3 +173,23 @@ func TestServeClosurePackEncodeError(t *testing.T) {
 			map[model.OID][]byte{}, trees, map[model.OID][]byte{}, map[model.OID][]byte{}, true, true, nil)
 	}()
 }
+
+// TestServeClosurePackNeverCachesEmpty: an empty closure is the v2 error
+// shape — a failed closure ends the already-open packfile section with a
+// bare header + trailer. It is served, but it must not enter the response
+// cache: stored under the want set, every later clone of the same wants
+// would be handed the empty pack.
+func TestServeClosurePackNeverCachesEmpty(t *testing.T) {
+	ms := meta.NewMemoryMetaStore()
+	local := storage.NewLocalShardStore(t.TempDir())
+	objects := storage.NewObjectService(ms, local, []storage.Node{{ID: "t1", Local: true}}, model.SHA1)
+	s := &Server{Meta: ms, Objects: objects, Algo: model.SHA1}
+	vr := VirtualRepo{Repo: "r"}
+	wants := []model.OID{model.OID(strings.Repeat("a", 40))}
+
+	rung := s.serveClosurePack(context.Background(), newBufWriter(io.Discard), vr, wants,
+		nil, nil, nil, nil, true, false, nil)
+	require.Equal(t, "encode", rung, "an empty closure is served, never cached")
+	_, cached := objects.CachedResponsePack(vr.Repo, vr.Sub, wants, false)
+	require.False(t, cached, "an empty closure must not enter the response cache")
+}

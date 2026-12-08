@@ -350,9 +350,10 @@ func TestServeClosurePackCachesByEncodedBytes(t *testing.T) {
 		t.Fatal("nothing stored — the cache gate refused an easily-fitting pack")
 	}
 
-	// The repeat answers from the cache verbatim.
+	// The repeat answers from the cache verbatim (the closure is resident
+	// again — the cache lookup precedes the encode).
 	var second bytes.Buffer
-	rung = srv.serveClosurePack(t.Context(), &second, vr, wants, nil, nil, nil, nil, true, false, nil)
+	rung = srv.serveClosurePack(t.Context(), &second, vr, wants, blobs, trees, commits, tags, true, false, nil)
 	assert.Equal(t, "closure-cache", rung)
 	assert.Equal(t, first.Bytes(), second.Bytes())
 }
