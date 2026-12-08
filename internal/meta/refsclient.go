@@ -54,6 +54,12 @@ func mapCode(code, message string) error {
 		return fmt.Errorf("%w: %s", ErrRepoRenamedAway, message)
 	case "REPO_NOT_FOUND":
 		return fmt.Errorf("%w: %s", ErrRepoNotFound, message)
+	case "REPO_RENAMING":
+		return fmt.Errorf("%w: %s", ErrRepoRenaming, message)
+	case "REPO_PARENT_CYCLE":
+		return fmt.Errorf("%w: %s", ErrRepoCycle, message)
+	case "REPO_DEPTH":
+		return fmt.Errorf("%w: %s", ErrRepoDepth, message)
 	case "TIMELINE_UNKNOWN":
 		return fmt.Errorf("%w: %s", ErrTimelineUnknown, message)
 	case "PACK_NOT_FOUND":

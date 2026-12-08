@@ -232,6 +232,15 @@ func writeErr(w http.ResponseWriter, err error) {
 		code, status = "REPO_RENAMED_AWAY", http.StatusConflict
 	case errors.Is(err, meta.ErrRepoNotFound):
 		code, status = "REPO_NOT_FOUND", http.StatusNotFound
+	// A fence stands over the name: the write waits, it is not a fault. The
+	// hierarchy refusals are the caller's pick — a parent that loops or nests
+	// too deep.
+	case errors.Is(err, meta.ErrRepoRenaming):
+		code, status = "REPO_RENAMING", http.StatusConflict
+	case errors.Is(err, meta.ErrRepoCycle):
+		code, status = "REPO_PARENT_CYCLE", http.StatusBadRequest
+	case errors.Is(err, meta.ErrRepoDepth):
+		code, status = "REPO_DEPTH", http.StatusBadRequest
 	case errors.Is(err, meta.ErrTimelineUnknown):
 		code, status = "TIMELINE_UNKNOWN", http.StatusNotFound
 	case errors.Is(err, meta.ErrPackNotFound):

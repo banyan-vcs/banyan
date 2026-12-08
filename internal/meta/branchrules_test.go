@@ -22,129 +22,137 @@ func TestBranchRuleStoreConformance(t *testing.T) {
 			if !ok {
 				t.Fatalf("backend %s does not implement BranchRuleStore", name)
 			}
-			ctx := context.Background()
-
-			// --- the two-level shorthand fills the settings ---
-			if err := rs.PutBranchRule(ctx, BranchRule{Repo: "r", Branch: "main", Level: RuleMergeRequestOnly, Approvals: 2}); err != nil {
-				t.Fatalf("put merge-request-only: %v", err)
-			}
-			if err := rs.PutBranchRule(ctx, BranchRule{Repo: "r", Branch: "rel", Level: RuleProtected}); err != nil {
-				t.Fatalf("put protected: %v", err)
-			}
-			main, ok, err := rs.BranchRuleOf(ctx, "r", "", "main")
-			if err != nil || !ok {
-				t.Fatalf("rule of main: ok=%v err=%v", ok, err)
-			}
-			if want := (BranchRule{Repo: "r", Anchor: "/", Branch: "main", Level: RuleMergeRequestOnly,
-				Approvals: 2, DirectPush: RuleNone, Delete: RuleNone}); main != want {
-				t.Fatalf("merge-request-only shorthand = %+v, want %+v", main, want)
-			}
-			rel, _, err := rs.BranchRuleOf(ctx, "r", "/", "rel")
-			if err != nil {
-				t.Fatalf("rule of rel: %v", err)
-			}
-			if want := (BranchRule{Repo: "r", Anchor: "/", Branch: "rel", Level: RuleProtected,
-				DirectPush: RuleOwner, Delete: RuleNone}); rel != want {
-				t.Fatalf("protected shorthand = %+v, want %+v", rel, want)
-			}
-
-			// --- the four settings round-trip on their own ---
-			if err := rs.PutBranchRule(ctx, BranchRule{Repo: "r", Branch: "feat", DirectPush: RuleDeveloper,
-				Delete: RuleOwner, ForcePush: true, Approvals: 3}); err != nil {
-				t.Fatalf("put explicit: %v", err)
-			}
-			feat, ok, err := rs.BranchRuleOf(ctx, "r", "/", "feat")
-			if err != nil || !ok {
-				t.Fatalf("rule of feat: ok=%v err=%v", ok, err)
-			}
-			if want := (BranchRule{Repo: "r", Anchor: "/", Branch: "feat", Level: RuleProtected,
-				Approvals: 3, DirectPush: RuleDeveloper, Delete: RuleOwner, ForcePush: true}); feat != want {
-				t.Fatalf("explicit settings = %+v, want %+v", feat, want)
-			}
-
-			// --- one branch, two anchors: the key tells them apart ---
-			if err := rs.PutBranchRule(ctx, BranchRule{Repo: "r", Anchor: "/lib", Branch: "main", DirectPush: RuleDeveloper}); err != nil {
-				t.Fatalf("put subtree rule: %v", err)
-			}
-			lib, ok, err := rs.BranchRuleOf(ctx, "r", "/lib", "main")
-			if err != nil || !ok || lib.DirectPush != RuleDeveloper || lib.Approvals != 0 {
-				t.Fatalf("rule of /lib main = %+v ok=%v err=%v", lib, ok, err)
-			}
-			if again, _, _ := rs.BranchRuleOf(ctx, "r", "/", "main"); again != main {
-				t.Fatalf("the root's rule moved under a subtree write: %+v", again)
-			}
-			// Upsert is by the whole key.
-			if err := rs.PutBranchRule(ctx, BranchRule{Repo: "r", Anchor: "/lib", Branch: "main", Delete: RuleDeveloper}); err != nil {
-				t.Fatalf("upsert subtree rule: %v", err)
-			}
-			if lib, _, _ = rs.BranchRuleOf(ctx, "r", "/lib", "main"); lib.Delete != RuleDeveloper || lib.DirectPush != RuleOwner {
-				t.Fatalf("upserted subtree rule = %+v", lib)
-			}
-
-			// --- listing: the root's rules first, anchor then branch ---
-			rules, err := rs.BranchRules(ctx, "r")
-			if err != nil {
-				t.Fatalf("list: %v", err)
-			}
-			var got []string
-			for _, rule := range rules {
-				got = append(got, string(rule.Anchor)+":"+rule.Branch)
-			}
-			if want := []string{"/:feat", "/:main", "/:rel", "/lib:main"}; !slices.Equal(got, want) {
-				t.Fatalf("rule order = %v, want %v", got, want)
-			}
-			if rules, err = rs.BranchRules(ctx, "none"); err != nil || len(rules) != 0 {
-				t.Fatalf("rules of an unknown repo = %+v err=%v", rules, err)
-			}
-			if _, ok, err = rs.BranchRuleOf(ctx, "r", "/", "none"); err != nil || ok {
-				t.Fatalf("rule of a missing branch: ok=%v err=%v", ok, err)
-			}
-			if _, ok, err = rs.BranchRuleOf(ctx, "none", "/", "main"); err != nil || ok {
-				t.Fatalf("rule under another repo: ok=%v err=%v", ok, err)
-			}
-
-			// --- a refused write leaves the stored rule alone ---
-			for name, bad := range map[string]BranchRule{
-				"relative anchor":             {Repo: "r", Anchor: "lib", Branch: "main", DirectPush: RuleDeveloper},
-				"empty segment":               {Repo: "r", Anchor: "/lib//src", Branch: "main", DirectPush: RuleDeveloper},
-				"trailing slash":              {Repo: "r", Anchor: "/lib/", Branch: "main", DirectPush: RuleDeveloper},
-				"unknown rank":                {Repo: "r", Branch: "main", DirectPush: "viewer"},
-				"unknown deletion":            {Repo: "r", Branch: "main", Delete: "viewer"},
-				"unknown level":               {Repo: "r", Branch: "main", Level: "sacred"},
-				"too many approvals":          {Repo: "r", Branch: "main", DirectPush: RuleDeveloper, Approvals: 10},
-				"level disagrees":             {Repo: "r", Branch: "main", Level: RuleMergeRequestOnly, DirectPush: RuleOwner},
-				"no approval behind the gate": {Repo: "r", Branch: "main", DirectPush: RuleNone},
-				"no branch":                   {Repo: "r", Branch: ""},
-			} {
-				if err := rs.PutBranchRule(ctx, bad); err == nil {
-					t.Fatalf("%s: the store took %+v", name, bad)
-				}
-			}
-			if after, _, _ := rs.BranchRuleOf(ctx, "r", "/", "main"); after != main {
-				t.Fatalf("a refused write disturbed the stored rule: %+v", after)
-			}
-
-			// --- delete by the whole key, idempotent ---
-			if err := rs.DeleteBranchRule(ctx, "r", "/lib", "main"); err != nil {
-				t.Fatalf("delete subtree rule: %v", err)
-			}
-			if err := rs.DeleteBranchRule(ctx, "r", "/lib", "main"); err != nil {
-				t.Fatalf("delete subtree rule again: %v", err)
-			}
-			if _, ok, _ = rs.BranchRuleOf(ctx, "r", "/lib", "main"); ok {
-				t.Fatal("the subtree rule survived its delete")
-			}
-			if _, ok, _ = rs.BranchRuleOf(ctx, "r", "", "main"); !ok {
-				t.Fatal("deleting the subtree rule took the root's")
-			}
-			// Deleting under an anchor that has no rule touches nothing.
-			if err := rs.DeleteBranchRule(ctx, "r", "/lib", "feat"); err != nil {
-				t.Fatalf("delete a rule that is not there: %v", err)
-			}
-			if rules, err = rs.BranchRules(ctx, "r"); err != nil || len(rules) != 3 {
-				t.Fatalf("rules after the deletes = %+v err=%v", rules, err)
-			}
+			runBranchRuleConformance(t, rs)
 		})
+	}
+}
+
+// runBranchRuleConformance is the battery over any BranchRuleStore: the
+// backends behind metaOpeners, and the refs RPC through RemoteMeta
+// (wire_conformance_test.go).
+func runBranchRuleConformance(t *testing.T, rs BranchRuleStore) {
+	t.Helper()
+	ctx := context.Background()
+
+	// --- the two-level shorthand fills the settings ---
+	if err := rs.PutBranchRule(ctx, BranchRule{Repo: "r", Branch: "main", Level: RuleMergeRequestOnly, Approvals: 2}); err != nil {
+		t.Fatalf("put merge-request-only: %v", err)
+	}
+	if err := rs.PutBranchRule(ctx, BranchRule{Repo: "r", Branch: "rel", Level: RuleProtected}); err != nil {
+		t.Fatalf("put protected: %v", err)
+	}
+	main, ok, err := rs.BranchRuleOf(ctx, "r", "", "main")
+	if err != nil || !ok {
+		t.Fatalf("rule of main: ok=%v err=%v", ok, err)
+	}
+	if want := (BranchRule{Repo: "r", Anchor: "/", Branch: "main", Level: RuleMergeRequestOnly,
+		Approvals: 2, DirectPush: RuleNone, Delete: RuleNone}); main != want {
+		t.Fatalf("merge-request-only shorthand = %+v, want %+v", main, want)
+	}
+	rel, _, err := rs.BranchRuleOf(ctx, "r", "/", "rel")
+	if err != nil {
+		t.Fatalf("rule of rel: %v", err)
+	}
+	if want := (BranchRule{Repo: "r", Anchor: "/", Branch: "rel", Level: RuleProtected,
+		DirectPush: RuleOwner, Delete: RuleNone}); rel != want {
+		t.Fatalf("protected shorthand = %+v, want %+v", rel, want)
+	}
+
+	// --- the four settings round-trip on their own ---
+	if err := rs.PutBranchRule(ctx, BranchRule{Repo: "r", Branch: "feat", DirectPush: RuleDeveloper,
+		Delete: RuleOwner, ForcePush: true, Approvals: 3}); err != nil {
+		t.Fatalf("put explicit: %v", err)
+	}
+	feat, ok, err := rs.BranchRuleOf(ctx, "r", "/", "feat")
+	if err != nil || !ok {
+		t.Fatalf("rule of feat: ok=%v err=%v", ok, err)
+	}
+	if want := (BranchRule{Repo: "r", Anchor: "/", Branch: "feat", Level: RuleProtected,
+		Approvals: 3, DirectPush: RuleDeveloper, Delete: RuleOwner, ForcePush: true}); feat != want {
+		t.Fatalf("explicit settings = %+v, want %+v", feat, want)
+	}
+
+	// --- one branch, two anchors: the key tells them apart ---
+	if err := rs.PutBranchRule(ctx, BranchRule{Repo: "r", Anchor: "/lib", Branch: "main", DirectPush: RuleDeveloper}); err != nil {
+		t.Fatalf("put subtree rule: %v", err)
+	}
+	lib, ok, err := rs.BranchRuleOf(ctx, "r", "/lib", "main")
+	if err != nil || !ok || lib.DirectPush != RuleDeveloper || lib.Approvals != 0 {
+		t.Fatalf("rule of /lib main = %+v ok=%v err=%v", lib, ok, err)
+	}
+	if again, _, _ := rs.BranchRuleOf(ctx, "r", "/", "main"); again != main {
+		t.Fatalf("the root's rule moved under a subtree write: %+v", again)
+	}
+	// Upsert is by the whole key.
+	if err := rs.PutBranchRule(ctx, BranchRule{Repo: "r", Anchor: "/lib", Branch: "main", Delete: RuleDeveloper}); err != nil {
+		t.Fatalf("upsert subtree rule: %v", err)
+	}
+	if lib, _, _ = rs.BranchRuleOf(ctx, "r", "/lib", "main"); lib.Delete != RuleDeveloper || lib.DirectPush != RuleOwner {
+		t.Fatalf("upserted subtree rule = %+v", lib)
+	}
+
+	// --- listing: the root's rules first, anchor then branch ---
+	rules, err := rs.BranchRules(ctx, "r")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	var got []string
+	for _, rule := range rules {
+		got = append(got, string(rule.Anchor)+":"+rule.Branch)
+	}
+	if want := []string{"/:feat", "/:main", "/:rel", "/lib:main"}; !slices.Equal(got, want) {
+		t.Fatalf("rule order = %v, want %v", got, want)
+	}
+	if rules, err = rs.BranchRules(ctx, "none"); err != nil || len(rules) != 0 {
+		t.Fatalf("rules of an unknown repo = %+v err=%v", rules, err)
+	}
+	if _, ok, err = rs.BranchRuleOf(ctx, "r", "/", "none"); err != nil || ok {
+		t.Fatalf("rule of a missing branch: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err = rs.BranchRuleOf(ctx, "none", "/", "main"); err != nil || ok {
+		t.Fatalf("rule under another repo: ok=%v err=%v", ok, err)
+	}
+
+	// --- a refused write leaves the stored rule alone ---
+	for name, bad := range map[string]BranchRule{
+		"relative anchor":             {Repo: "r", Anchor: "lib", Branch: "main", DirectPush: RuleDeveloper},
+		"empty segment":               {Repo: "r", Anchor: "/lib//src", Branch: "main", DirectPush: RuleDeveloper},
+		"trailing slash":              {Repo: "r", Anchor: "/lib/", Branch: "main", DirectPush: RuleDeveloper},
+		"unknown rank":                {Repo: "r", Branch: "main", DirectPush: "viewer"},
+		"unknown deletion":            {Repo: "r", Branch: "main", Delete: "viewer"},
+		"unknown level":               {Repo: "r", Branch: "main", Level: "sacred"},
+		"too many approvals":          {Repo: "r", Branch: "main", DirectPush: RuleDeveloper, Approvals: 10},
+		"level disagrees":             {Repo: "r", Branch: "main", Level: RuleMergeRequestOnly, DirectPush: RuleOwner},
+		"no approval behind the gate": {Repo: "r", Branch: "main", DirectPush: RuleNone},
+		"no branch":                   {Repo: "r", Branch: ""},
+	} {
+		if err := rs.PutBranchRule(ctx, bad); err == nil {
+			t.Fatalf("%s: the store took %+v", name, bad)
+		}
+	}
+	if after, _, _ := rs.BranchRuleOf(ctx, "r", "/", "main"); after != main {
+		t.Fatalf("a refused write disturbed the stored rule: %+v", after)
+	}
+
+	// --- delete by the whole key, idempotent ---
+	if err := rs.DeleteBranchRule(ctx, "r", "/lib", "main"); err != nil {
+		t.Fatalf("delete subtree rule: %v", err)
+	}
+	if err := rs.DeleteBranchRule(ctx, "r", "/lib", "main"); err != nil {
+		t.Fatalf("delete subtree rule again: %v", err)
+	}
+	if _, ok, _ = rs.BranchRuleOf(ctx, "r", "/lib", "main"); ok {
+		t.Fatal("the subtree rule survived its delete")
+	}
+	if _, ok, _ = rs.BranchRuleOf(ctx, "r", "", "main"); !ok {
+		t.Fatal("deleting the subtree rule took the root's")
+	}
+	// Deleting under an anchor that has no rule touches nothing.
+	if err := rs.DeleteBranchRule(ctx, "r", "/lib", "feat"); err != nil {
+		t.Fatalf("delete a rule that is not there: %v", err)
+	}
+	if rules, err = rs.BranchRules(ctx, "r"); err != nil || len(rules) != 3 {
+		t.Fatalf("rules after the deletes = %+v err=%v", rules, err)
 	}
 }
 
