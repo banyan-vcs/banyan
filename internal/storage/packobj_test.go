@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"bytes"
+	"compress/zlib"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -158,4 +160,65 @@ func TestExtractVerifiesContentHash(t *testing.T) {
 	_, _, err = ExtractObject(raw, lied, model.SHA1, o1)
 	require.Error(t, err, "错内容的成功 inflate 必须被内容哈希终验击落")
 	assert.Contains(t, err.Error(), "hash mismatch")
+}
+
+// TestExtractCompressibleBlobExceedingPackSize verifies inflateAt does not
+// reject objects whose uncompressed size exceeds the compressed pack length.
+func TestExtractCompressibleBlobExceedingPackSize(t *testing.T) {
+	compressible := bytes.Repeat([]byte("a"), 128<<10)
+	empty := []byte{}
+	oBig := model.ObjectOID(model.BlobType, compressible, model.SHA1)
+	oEmpty := model.ObjectOID(model.BlobType, empty, model.SHA1)
+
+	var pack testBuffer
+	require.NoError(t, EncodePack(&pack, map[model.OID][]byte{
+		oBig:   compressible,
+		oEmpty: empty,
+	}, nil, nil, nil))
+	raw := pack.Bytes()
+	require.Greater(t, len(compressible), len(raw), "test precondition: blob uncompressed size must exceed pack bytes")
+
+	dp, err := DecodePack(raw)
+	require.NoError(t, err)
+	idxRaw, err := EncodeIdx(model.SHA1, dp.PackOID, dp.Offsets, dp.CRCs)
+	require.NoError(t, err)
+	idx, err := DecodeIdx(idxRaw, model.SHA1)
+	require.NoError(t, err)
+
+	typ, got, err := ExtractObject(raw, idx, model.SHA1, oBig)
+	require.NoError(t, err, "compressible blob larger than pack must extract cleanly")
+	assert.Equal(t, model.BlobType, typ)
+	assert.Equal(t, compressible, got)
+
+	typ, got, err = ExtractObject(raw, idx, model.SHA1, oEmpty)
+	require.NoError(t, err, "empty blob must extract cleanly")
+	assert.Equal(t, model.BlobType, typ)
+	assert.Equal(t, empty, got)
+
+	// A bogus huge declared size in a corrupt pack must fail cleanly on EOF
+	// without allocating gigabytes up front.
+	_, err = inflateAt(bytes.NewReader(raw), int64(idx.Entries[oBig])+3, 1<<40)
+	require.Error(t, err)
+}
+
+// TestInflateBoundedStreamsPastPrealloc: a declared size above the
+// up-front bound is read through the growing buffer and comes back whole,
+// with the stream's end still verified.
+func TestInflateBoundedStreamsPastPrealloc(t *testing.T) {
+	blob := bytes.Repeat([]byte("ab"), 64<<10) // 128 KiB, far past the bound below
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	_, err := zw.Write(blob)
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	src := bytes.NewReader(z.Bytes())
+
+	got, err := inflateBounded(src, 0, int64(len(blob)), 4<<10)
+	require.NoError(t, err)
+	assert.Equal(t, blob, got)
+
+	// A header that under-declares is refused on the growing path too.
+	_, err = inflateBounded(src, 0, int64(len(blob))-1, 4<<10)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exceeds declared size")
 }

@@ -194,21 +194,53 @@ func readObjectAt(src packSource, idx *PackIndex, off int64, algo model.HashAlgo
 	}
 }
 
+// maxInflatePrealloc bounds what a pack header's declared size reserves up
+// front. The declaration is untrusted: an object claiming more than this
+// is read through a growing buffer, so a corrupt header fails on EOF after
+// a bounded allocation instead of taking the process down.
+const maxInflatePrealloc = 16 << 20
+
 // inflateAt decompresses one zlib stream starting at pos; the header's
-// declared size must materialize exactly (a short stream means corruption).
-// The stream is read in windows from the source — only the object's own
-// bytes transit memory.
+// declared size must materialize exactly (a short stream means corruption,
+// a longer one a lying header). The stream is read in windows from the
+// source — only the object's own bytes transit memory.
 func inflateAt(src packSource, pos int64, size int64) ([]byte, error) {
-	if size < 0 || size > src.Size() {
-		return nil, fmt.Errorf("declared size %d exceeds pack", size)
+	return inflateBounded(src, pos, size, maxInflatePrealloc)
+}
+
+// inflateBounded is inflateAt with the up-front reservation bound given.
+// The declared size is never compared with the pack length: a compressible
+// object inflates past it.
+func inflateBounded(src packSource, pos int64, size, maxPrealloc int64) ([]byte, error) {
+	if size < 0 {
+		return nil, fmt.Errorf("negative declared size %d", size)
 	}
 	zr, err := zlib.NewReader(io.NewSectionReader(src, pos, src.Size()-pos))
 	if err != nil {
 		return nil, err
 	}
 	defer zr.Close()
-	out := make([]byte, size)
-	if _, err := io.ReadFull(zr, out); err != nil {
+	var out []byte
+	if size <= maxPrealloc {
+		out = make([]byte, size) // the common case: one exact allocation
+		if _, err := io.ReadFull(zr, out); err != nil {
+			return nil, err
+		}
+	} else {
+		var buf bytes.Buffer
+		buf.Grow(int(maxPrealloc))
+		if _, err := io.CopyN(&buf, zr, size); err != nil {
+			return nil, err
+		}
+		out = buf.Bytes()
+	}
+	// The stream must end with the object: one more readable byte is a
+	// header that under-declared. Reading for it also runs the zlib
+	// trailer's checksum.
+	var extra [1]byte
+	if n, err := zr.Read(extra[:]); n > 0 {
+		return nil, fmt.Errorf("inflated stream exceeds declared size %d", size)
+	} else if err != nil && err != io.EOF {
 		return nil, err
 	}
 	return out, nil
