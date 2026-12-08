@@ -115,15 +115,15 @@ func (p *RemotePolicy) RepoOwner(id Identity, repo string) bool {
 // RepoOwner (auth.OwnerChecker) passes inward for the decorators that own
 // no source of their own: tokens apply their scope at the gates that act
 // on the answer, directory rules narrow git traffic, the key table only
-// authenticates.
+// authenticates. The bodies are the shared passthrough forwarding.
 func (p *TokenPolicy) RepoOwner(id Identity, repo string) bool {
-	return innerOwner(p.Inner, id, repo)
+	return passthrough{Inner: p.Inner}.RepoOwner(id, repo)
 }
 
 func (p *SubtreeRulePolicy) RepoOwner(id Identity, repo string) bool {
-	return innerOwner(p.Inner, id, repo)
+	return passthrough{Inner: p.Inner}.RepoOwner(id, repo)
 }
 
 func (p *KeyPolicy) RepoOwner(id Identity, repo string) bool {
-	return innerOwner(p.Inner, id, repo)
+	return passthrough{Inner: p.Inner}.RepoOwner(id, repo)
 }

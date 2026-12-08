@@ -35,27 +35,27 @@ type SubtreeRulePolicy struct {
 	Rules meta.SubtreeRuleStore
 }
 
+// Identify, IdentifyKey, VisibleRefs, CanAdmin, RepoOwner and
+// InvalidateCredentials are pure forwarding (passthrough.go) — the rules
+// only narrow the two git decisions below.
 func (p *SubtreeRulePolicy) Identify(h *http.Request) Identity {
-	return p.Inner.Identify(h)
+	return passthrough{Inner: p.Inner}.Identify(h)
 }
 
 func (p *SubtreeRulePolicy) IdentifyKey(user string, keyBlob []byte) Identity {
-	return p.Inner.IdentifyKey(user, keyBlob)
+	return passthrough{Inner: p.Inner}.IdentifyKey(user, keyBlob)
 }
 
-// InvalidateCredentials forwards to the inner policy when it manages a
-// verified-credential cache (the password-change path — the production
-// assembly carries this decorator between the tokens and the static
-// policy, where a missing forwarder would leave the OLD password alive
-// until TTL lapse).
 func (p *SubtreeRulePolicy) InvalidateCredentials() {
-	if inv, ok := p.Inner.(CredentialInvalidator); ok {
-		inv.InvalidateCredentials()
-	}
+	passthrough{Inner: p.Inner}.InvalidateCredentials()
 }
 
 func (p *SubtreeRulePolicy) VisibleRefs(id Identity, repo string, refs []Ref) []Ref {
-	return p.Inner.VisibleRefs(id, repo, refs)
+	return passthrough{Inner: p.Inner}.VisibleRefs(id, repo, refs)
+}
+
+func (p *SubtreeRulePolicy) CanAdmin(id Identity, repo string) bool {
+	return passthrough{Inner: p.Inner}.CanAdmin(id, repo)
 }
 
 // ruleFor answers the shallowest rule covering the anchor (sub "" is the
@@ -116,13 +116,4 @@ func (p *SubtreeRulePolicy) CanPush(id Identity, repo, sub, branch string) bool 
 		}
 	}
 	return p.Inner.CanPush(id, repo, sub, branch)
-}
-
-// CanAdmin (auth.AdminChecker): the inner policy's admins — rules guard git
-// traffic, not the management plane that edits them.
-func (p *SubtreeRulePolicy) CanAdmin(id Identity, repo string) bool {
-	if ac, ok := p.Inner.(AdminChecker); ok {
-		return ac.CanAdmin(id, repo)
-	}
-	return false
 }

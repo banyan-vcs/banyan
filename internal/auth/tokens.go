@@ -95,24 +95,19 @@ func (p *TokenPolicy) IdentifyKey(user string, keyBlob []byte) Identity {
 	return p.Inner.IdentifyKey(user, keyBlob)
 }
 
-// InvalidateCredentials forwards to the inner policy when it manages a
-// verified-credential cache (the password-change path).
+// InvalidateCredentials, VisibleRefs and CanFetch are pure forwarding
+// (passthrough.go) — the token adds nothing to them.
+
 func (p *TokenPolicy) InvalidateCredentials() {
-	if inv, ok := p.Inner.(CredentialInvalidator); ok {
-		inv.InvalidateCredentials()
-	}
+	passthrough{Inner: p.Inner}.InvalidateCredentials()
 }
 
-// VisibleRefs delegates: branch visibility is the inner policy's rule set
-// (personal namespaces, snapshot roles). Scope never widens visibility.
 func (p *TokenPolicy) VisibleRefs(id Identity, repo string, refs []Ref) []Ref {
-	return p.Inner.VisibleRefs(id, repo, refs)
+	return passthrough{Inner: p.Inner}.VisibleRefs(id, repo, refs)
 }
 
-// CanFetch: every valid scope reaches here; the inner policy still decides
-// repo/directory access.
 func (p *TokenPolicy) CanFetch(id Identity, repo, sub string) bool {
-	return p.Inner.CanFetch(id, repo, sub)
+	return passthrough{Inner: p.Inner}.CanFetch(id, repo, sub)
 }
 
 // CanPush: the token ceiling is write — a read-scoped token can never push
@@ -124,13 +119,10 @@ func (p *TokenPolicy) CanPush(id Identity, repo, sub, branch string) bool {
 	return p.Inner.CanPush(id, repo, sub, branch)
 }
 
-// CanAdmin: an admin-scoped token, or the inner policy's own admins.
+// CanAdmin: an admin-scoped token, or the inner policy's admins.
 func (p *TokenPolicy) CanAdmin(id Identity, repo string) bool {
 	if id.Scope != "" {
 		return meta.ScopeRank(id.Scope) >= meta.ScopeRank(meta.ScopeAdmin)
 	}
-	if ac, ok := p.Inner.(AdminChecker); ok {
-		return ac.CanAdmin(id, repo)
-	}
-	return false
+	return passthrough{Inner: p.Inner}.CanAdmin(id, repo)
 }

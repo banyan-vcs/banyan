@@ -29,9 +29,31 @@ type KeyPolicy struct {
 }
 
 // Identify delegates: the key table is an SSH credential, HTTP Basic
-// never touches it.
+// never touches it. VisibleRefs, CanFetch, CanPush, CanAdmin,
+// RepoOwner and InvalidateCredentials are pure forwarding (passthrough.go)
+// — the key table only answers IdentifyKey.
 func (p *KeyPolicy) Identify(h *http.Request) Identity {
-	return p.Inner.Identify(h)
+	return passthrough{Inner: p.Inner}.Identify(h)
+}
+
+func (p *KeyPolicy) VisibleRefs(id Identity, repo string, refs []Ref) []Ref {
+	return passthrough{Inner: p.Inner}.VisibleRefs(id, repo, refs)
+}
+
+func (p *KeyPolicy) CanFetch(id Identity, repo, sub string) bool {
+	return passthrough{Inner: p.Inner}.CanFetch(id, repo, sub)
+}
+
+func (p *KeyPolicy) CanPush(id Identity, repo, sub, branch string) bool {
+	return passthrough{Inner: p.Inner}.CanPush(id, repo, sub, branch)
+}
+
+func (p *KeyPolicy) CanAdmin(id Identity, repo string) bool {
+	return passthrough{Inner: p.Inner}.CanAdmin(id, repo)
+}
+
+func (p *KeyPolicy) InvalidateCredentials() {
+	passthrough{Inner: p.Inner}.InvalidateCredentials()
 }
 
 // IdentifyKey: the table's owner answers first (a store error or a miss
@@ -42,33 +64,4 @@ func (p *KeyPolicy) IdentifyKey(user string, keyBlob []byte) Identity {
 		return Identity{User: owner, Name: owner}
 	}
 	return p.Inner.IdentifyKey(user, keyBlob)
-}
-
-// InvalidateCredentials forwards to the inner policy when it manages a
-// verified-credential cache (the password-change path).
-func (p *KeyPolicy) InvalidateCredentials() {
-	if inv, ok := p.Inner.(CredentialInvalidator); ok {
-		inv.InvalidateCredentials()
-	}
-}
-
-func (p *KeyPolicy) VisibleRefs(id Identity, repo string, refs []Ref) []Ref {
-	return p.Inner.VisibleRefs(id, repo, refs)
-}
-
-func (p *KeyPolicy) CanFetch(id Identity, repo, sub string) bool {
-	return p.Inner.CanFetch(id, repo, sub)
-}
-
-func (p *KeyPolicy) CanPush(id Identity, repo, sub, branch string) bool {
-	return p.Inner.CanPush(id, repo, sub, branch)
-}
-
-// CanAdmin (auth.AdminChecker): the inner policy's admins — the key table
-// authenticates, it never widens the management plane.
-func (p *KeyPolicy) CanAdmin(id Identity, repo string) bool {
-	if ac, ok := p.Inner.(AdminChecker); ok {
-		return ac.CanAdmin(id, repo)
-	}
-	return false
 }

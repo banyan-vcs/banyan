@@ -31,24 +31,23 @@ type MemberPolicy struct {
 	Members meta.MemberStore
 }
 
+// Identify, IdentifyKey, VisibleRefs, CanAdmin and InvalidateCredentials
+// are pure forwarding (passthrough.go) — the ledger only gates the two git
+// decisions below, and answers the owner question itself (owner.go).
 func (p *MemberPolicy) Identify(h *http.Request) Identity {
-	return p.Inner.Identify(h)
+	return passthrough{Inner: p.Inner}.Identify(h)
 }
 
 func (p *MemberPolicy) IdentifyKey(user string, keyBlob []byte) Identity {
-	return p.Inner.IdentifyKey(user, keyBlob)
+	return passthrough{Inner: p.Inner}.IdentifyKey(user, keyBlob)
 }
 
-// InvalidateCredentials forwards to the inner policy when it manages a
-// verified-credential cache (the password-change path).
 func (p *MemberPolicy) InvalidateCredentials() {
-	if inv, ok := p.Inner.(CredentialInvalidator); ok {
-		inv.InvalidateCredentials()
-	}
+	passthrough{Inner: p.Inner}.InvalidateCredentials()
 }
 
 func (p *MemberPolicy) VisibleRefs(id Identity, repo string, refs []Ref) []Ref {
-	return p.Inner.VisibleRefs(id, repo, refs)
+	return passthrough{Inner: p.Inner}.VisibleRefs(id, repo, refs)
 }
 
 // rankOn answers the identity's effective rank and whether the repo is
@@ -90,11 +89,6 @@ func (p *MemberPolicy) CanPush(id Identity, repo, sub, branch string) bool {
 	return p.Inner.CanPush(id, repo, sub, branch)
 }
 
-// CanAdmin (auth.AdminChecker): the inner policy's admins — the member
-// ledger guards git traffic, not the management plane that edits it.
 func (p *MemberPolicy) CanAdmin(id Identity, repo string) bool {
-	if ac, ok := p.Inner.(AdminChecker); ok {
-		return ac.CanAdmin(id, repo)
-	}
-	return false
+	return passthrough{Inner: p.Inner}.CanAdmin(id, repo)
 }
