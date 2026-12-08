@@ -281,31 +281,21 @@ func (s *Server) serveSessionCore(ctx context.Context, service, path, protocol s
 }
 
 // serveSSHUploadV2: one advertisement, then a command loop until the client
-// ends the session (serve.c protocol_v2_serve_loop).
+// ends the session (serve.c protocol_v2_serve_loop). The loop IS
+// serveV2Command — the HTTP POST path drives the same dispatch, one
+// command per request.
 func (s *Server) serveSSHUploadV2(ctx context.Context, br *bufio.Reader, out *bufWriter, vr VirtualRepo, id auth.Identity) int {
 	s.advertiseV2Packets(out)
 	_ = out.Flush()
 	for {
-		command, args, ended, err := readV2Command(br)
-		if err != nil {
-			_ = WritePacket(out, []byte("ERR "+err.Error()+"\n"))
-			_ = WriteFlush(out)
-			_ = out.Flush()
-			return 1
-		}
+		ended, failed := s.serveV2Command(ctx, br, out, vr, id)
+		_ = out.Flush()
 		if ended {
 			return 0
 		}
-		switch command {
-		case "ls-refs":
-			s.lsRefsV2(ctx, out, vr, args, id)
-		case "fetch":
-			s.fetchV2(ctx, out, vr, args, id)
-		default:
-			_ = WritePacket(out, []byte("ERR unknown command "+command+"\n"))
-			_ = WriteFlush(out)
+		if failed {
+			return 1
 		}
-		_ = out.Flush()
 	}
 }
 

@@ -11,11 +11,9 @@ import (
 	"bufio"
 	"context"
 	"fmt"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/banyan-vcs/banyan/internal/auth"
 	"github.com/banyan-vcs/banyan/internal/model"
@@ -127,16 +125,19 @@ func readV2Command(br *bufio.Reader) (command string, args []string, ended bool,
 }
 
 // serveV2Command dispatches one v2 command (shared by the stateless HTTP
-// POST loop and the stateful SSH session loop).
-func (s *Server) serveV2Command(ctx context.Context, br *bufio.Reader, out *bufWriter, vr VirtualRepo, id auth.Identity) {
+// POST loop and the stateful SSH session loop). ended reports the client
+// terminating the session (EOF or a bare flush-pkt — serve.c ends the
+// loop there); failed reports a protocol error answered with an ERR pkt,
+// which the stateful transport maps to a failing exit status.
+func (s *Server) serveV2Command(ctx context.Context, br *bufio.Reader, out *bufWriter, vr VirtualRepo, id auth.Identity) (ended, failed bool) {
 	command, args, ended, err := readV2Command(br)
 	if err != nil {
 		_ = WritePacket(out, []byte("ERR "+err.Error()+"\n"))
 		_ = WriteFlush(out)
-		return
+		return false, true
 	}
 	if ended {
-		return
+		return true, false
 	}
 	switch command {
 	case "ls-refs":
@@ -147,6 +148,7 @@ func (s *Server) serveV2Command(ctx context.Context, br *bufio.Reader, out *bufW
 		_ = WritePacket(out, []byte("ERR unknown command "+command+"\n"))
 		_ = WriteFlush(out)
 	}
+	return false, false
 }
 
 // lsRefsV2 serves command=ls-refs: pkt-lines "<oid> <refname>
@@ -405,12 +407,9 @@ func (s *Server) fetchV2(ctx context.Context, out *bufWriter, vr VirtualRepo, ar
 	// Full-clone budget (docs/operations/performance.md §6): clone-shaped requests against an
 	// oversized repo die BEFORE the packfile section — an ERR pkt after the
 	// section header would be parsed as sideband framing ("bad band #N").
-	cacheable := len(fa.haves) == 0 && fa.depth == 0 && fa.filter == nil
-	if cacheable && len(fa.clientShallow) == 0 {
-		if bytes, banned := s.fullCloneExceeded(ctx, vr, fa.wants); banned {
-			s.rejectFullClone(out, vr.Repo, bytes, s.fullCloneBudget())
-			return
-		}
+	shape := fa.serveShape()
+	if s.gateFullClone(ctx, out, vr, &shape) {
+		return
 	}
 
 	// Packfile section header + sideband framing go on the wire before the
@@ -423,58 +422,23 @@ func (s *Server) fetchV2(ctx context.Context, out *bufWriter, vr VirtualRepo, ar
 	// unconditional in v2, independent of the sideband-all capability.
 	sb := sidebandWriter{w: out}
 	// Serve ladder shared with v1 (docs/operations/performance.md P2-2): stored-pack verbatim →
-	// clone-shaped response cache → online encoding. Thin packs (haves
-	// present) are client-specific and never cached.
-	// Clone-shaped fast path (docs/storage/storage.md §5): enumeration-only probe + verbatim
-	// stream — the closure (object bytes resident) is skipped entirely, so
-	// big repos serve in a small memory window.
-	if cacheable && len(fa.clientShallow) == 0 {
-		if fast, ok := s.tryExactPackStream(ctx, sb, vr, fa.wants, true); ok {
-			_ = WriteFlush(out)
-			log.Printf("v2 fetch %s%s: %d wants → %s (closure skipped)", vr.Repo, vr.Sub, len(fa.wants), fast)
-			return
-		}
-		// Multi-pack closure: streaming encode (docs/storage/storage.md §3) — the response
-		// cache answers repeat clones without walking, the first one streams
-		// entry by entry; small repos fall back to the closure ladder.
-		if s.tryStreamingServe(ctx, sb, vr, fa.wants, fa.ofsDelta) {
-			_ = WriteFlush(out)
-			return
-		}
-	}
-
-	// Deepen-shaped (docs/storage/storage.md §3): shallow clone / deepen / unshallow — the
-	// shallow-info section is already written; the pack streams like a
-	// clone, with the same depth/graft/have pruning the ladder applies.
-	if fa.filter == nil && (fa.depth > 0 || len(fa.clientShallow) > 0) {
-		if s.tryDeepenServe(ctx, sb, vr, fa.wants, fa.depth, fa.clientShallow, fa.haves) {
-			_ = WriteFlush(out)
-			return
-		}
-	}
-
-	closureStart := time.Now()
-	blobs, trees, commits, tags, excluded, cerr := s.closure(ctx, vr, fa.wants, fa.depth, fa.clientShallow, fa.haves, fa.filter)
-	if cerr != nil {
-		// Section headers are already on the wire; finish with an empty pack
-		// (valid: header + trailer) so the client fails cleanly at index-pack.
-		log.Printf("v2 fetch %s%s: closure: %v", vr.Repo, vr.Sub, cerr)
-		blobs, trees, commits, tags = nil, nil, nil, nil
-	}
-	var plan *thinPackPlan
-	if fa.thinPack && len(fa.haves) > 0 {
-		plan = &thinPackPlan{
-			bases:    s.thinBases(ctx, vr, commits, excluded),
-			loadBase: func(oid model.OID) (model.ObjectType, []byte, error) { return s.Objects.Raw(ctx, vr.Repo, oid) },
-		}
-	}
-	encodeStart := time.Now()
-	served := s.serveClosurePack(ctx, sb, vr, fa.wants, blobs, trees, commits, tags, cacheable, fa.ofsDelta, plan)
-	countServeRung(served)
+	// streaming rungs → closure + thin plan → serveClosurePack. Thin packs
+	// (haves present) are client-specific and never cached. The section is
+	// open from here: a failed closure ends as a valid empty pack.
+	shape.emptyPackOnErr = true
+	s.serveFetchPack(ctx, sb, vr, &shape)
 	_ = WriteFlush(out)
-	log.Printf("v2 fetch %s%s: %d wants → %d commits, %d trees, %d blobs (have-subtracted %d, filter %s, closure %s, serve %s/%s)",
-		vr.Repo, vr.Sub, len(fa.wants), len(commits), len(trees), len(blobs), len(excluded), filterSpecName(fa.filter),
-		time.Since(closureStart).Round(time.Millisecond), served, time.Since(encodeStart).Round(time.Millisecond))
+}
+
+// serveShape is a v2 fetch request's ladder input.
+func (fa *v2FetchArgs) serveShape() fetchServe {
+	return fetchServe{
+		wants: fa.wants, haves: fa.haves, clientShallow: fa.clientShallow,
+		depth: fa.depth, filter: fa.filter,
+		ofsDelta:  fa.ofsDelta,
+		thin:      fa.thinPack,
+		logPrefix: "v2 fetch",
+	}
 }
 
 // sidebandWriter wraps a writer into v2 packfile-section framing: chunks of

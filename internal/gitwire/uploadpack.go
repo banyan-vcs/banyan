@@ -178,7 +178,7 @@ func (s *Server) serveUploadPack(w http.ResponseWriter, r *http.Request, vr Virt
 }
 
 // finishFetch serves the pack for an accumulated request: authorization
-// gates, closure, thin-pack plan and the serve ladder (docs/operations/performance.md P2-2).
+// gates, then the serve ladder (docs/operations/performance.md P2-2).
 // Shared by the HTTP and SSH transports.
 func (s *Server) finishFetch(ctx context.Context, out *bufWriter, vr VirtualRepo, id auth.Identity, st *fetchReq) {
 	// Consolidate quiescence — the v1/SSH twin of fetchV2's hold.
@@ -210,68 +210,142 @@ func (s *Server) finishFetch(ctx context.Context, out *bufWriter, vr VirtualRepo
 		return
 	}
 
-	// Clone-shaped fast path (docs/storage/storage.md §5): no haves, depth, filter or
-	// shallow — the client wants a whole history. Oversized repos are
-	// refused first (full-clone budget, docs/operations/performance.md §6), then one stored pack
-	// may hold exactly that object set and stream verbatim without building
-	// the closure: multi-hundred-MB repos serve in a small memory window.
-	if len(st.haves) == 0 && st.depth == 0 && st.filter == nil && len(st.clientShallow) == 0 {
-		if bytes, banned := s.fullCloneExceeded(ctx, vr, st.wants); banned {
-			s.rejectFullClone(out, vr.Repo, bytes, s.fullCloneBudget())
+	shape := st.serveShape()
+	if s.gateFullClone(ctx, out, vr, &shape) {
+		return // the budget refusal is already on the wire
+	}
+	s.serveFetchPack(ctx, out, vr, &shape)
+	_ = out.Flush()
+}
+
+// serveShape is a v1 request's ladder input.
+func (st *fetchReq) serveShape() fetchServe {
+	return fetchServe{
+		wants: st.wants, haves: st.haves, clientShallow: st.clientShallow,
+		depth: st.depth, filter: st.filter,
+		ofsDelta:  st.clientOfsDelta,
+		thin:      st.clientThin,
+		logPrefix: "upload-pack",
+	}
+}
+
+// fetchServe is the request state the shared pack-serve ladder consumes —
+// everything after the transport has finished its own framing (auth
+// gates, ACK/shallow sections). The shape predicates carry the ladder's
+// routing; they are the exact conditions the v0/v1 and v2 paths used to
+// evaluate inline.
+type fetchServe struct {
+	wants, haves, clientShallow []model.OID
+	depth                       int
+	filter                      *FilterSpec
+	ofsDelta                    bool // client accepted OFS_DELTA
+	thin                        bool // client asked for a thin pack
+	// emptyPackOnErr: the v2 packfile section is already open when the
+	// closure fails — serve a valid empty pack so the client fails cleanly
+	// at index-pack. v0/v1 end the response quietly instead (the client
+	// reports the missing objects).
+	emptyPackOnErr bool
+	// logPrefix labels the serve logs ("upload-pack" / "v2 fetch").
+	logPrefix string
+}
+
+// cloneShaped is the whole-history signature: no haves, depth, filter or
+// shallow boundary — the client wants everything.
+func (f *fetchServe) cloneShaped() bool {
+	return len(f.haves) == 0 && f.depth == 0 && f.filter == nil && len(f.clientShallow) == 0
+}
+
+// cacheable is the clone-shaped response-cache gate: the shallow boundary
+// does not disqualify (the pack shape is decided by depth/haves/filter
+// alone).
+func (f *fetchServe) cacheable() bool {
+	return len(f.haves) == 0 && f.depth == 0 && f.filter == nil
+}
+
+// deepenShaped: shallow clone / deepen / unshallow carry depth/shallow
+// state the streaming rung prunes typed.
+func (f *fetchServe) deepenShaped() bool {
+	return f.filter == nil && (f.depth > 0 || len(f.clientShallow) > 0)
+}
+
+// gateFullClone refuses an oversized clone-shaped fetch against the
+// repo-size budget (docs/operations/performance.md §6). It runs in the
+// caller because the v2 refusal must precede the packfile section header —
+// an ERR pkt after it would be parsed as sideband framing. True = the
+// refusal is on the wire.
+func (s *Server) gateFullClone(ctx context.Context, budgetOut *bufWriter, vr VirtualRepo, f *fetchServe) bool {
+	if !f.cloneShaped() {
+		return false
+	}
+	if bytes, banned := s.fullCloneExceeded(ctx, vr, f.wants); banned {
+		s.rejectFullClone(budgetOut, vr.Repo, bytes, s.fullCloneBudget())
+		return true
+	}
+	return false
+}
+
+// serveFetchPack is the serve ladder shared by the v0/v1 finishFetch and
+// the v2 fetch (docs/storage/storage.md §5, docs/operations/performance.md P2-2): verbatim
+// fast path → streaming rungs → deepen rung → closure + thin plan →
+// serveClosurePack. w receives the pack bytes (v0/v1: the response; v2:
+// the sideband-framed packfile section). The caller owns the transport's
+// end-of-response framing and flush.
+func (s *Server) serveFetchPack(ctx context.Context, w io.Writer, vr VirtualRepo, f *fetchServe) {
+	// Clone-shaped fast path (docs/storage/storage.md §5): one stored pack may hold
+	// exactly the wanted object set and stream verbatim without building
+	// the closure — multi-hundred-MB repos serve in a small memory window.
+	if f.cloneShaped() {
+		if served, ok := s.tryExactPackStream(ctx, w, vr, f.wants, true); ok {
+			log.Printf("%s %s%s: %d wants → %s (closure skipped)", f.logPrefix, vr.Repo, vr.Sub, len(f.wants), served)
 			return
 		}
-		if served, ok := s.tryExactPackStream(ctx, out, vr, st.wants, true); ok {
-			_ = out.Flush()
-			log.Printf("upload-pack %s%s: %d wants → %s (closure skipped)", vr.Repo, vr.Sub, len(st.wants), served)
-			return
-		}
-		// Multi-pack closure: streaming encode (docs/storage/storage.md §3) — nothing beyond
-		// the current object resident, small repos fall back to the closure
-		// ladder below.
-		if s.tryStreamingServe(ctx, out, vr, st.wants, st.clientOfsDelta) {
-			_ = out.Flush()
+		// Multi-pack closure: streaming encode (docs/storage/storage.md §3) — nothing
+		// beyond the current object resident, small repos fall back to the
+		// closure ladder below.
+		if s.tryStreamingServe(ctx, w, vr, f.wants, f.ofsDelta) {
 			return
 		}
 	}
 
-	// Deepen-shaped (docs/storage/storage.md §3): shallow clone / deepen / unshallow carry
-	// depth/shallow state — the ladder's closure would materialize every
-	// object body, the streaming rung carries the same depth/graft/have
-	// pruning typed (the shallow section is already on the wire above).
-	if st.filter == nil && (st.depth > 0 || len(st.clientShallow) > 0) {
-		if s.tryDeepenServe(ctx, out, vr, st.wants, st.depth, st.clientShallow, st.haves) {
-			_ = out.Flush()
+	// Deepen-shaped (docs/storage/storage.md §3): the ladder's closure would
+	// materialize every object body, the streaming rung carries the same
+	// depth/graft/have pruning typed (the shallow section is already on
+	// the wire above).
+	if f.deepenShaped() {
+		if s.tryDeepenServe(ctx, w, vr, f.wants, f.depth, f.clientShallow, f.haves) {
 			return
 		}
 	}
 
 	closureStart := time.Now()
-	blobs, trees, commits, tags, exclude, err := s.closure(ctx, vr, st.wants, st.depth, st.clientShallow, st.haves, st.filter)
+	blobs, trees, commits, tags, exclude, err := s.closure(ctx, vr, f.wants, f.depth, f.clientShallow, f.haves, f.filter)
 	closureDur := time.Since(closureStart)
 	if err != nil {
-		log.Printf("upload-pack %s%s: closure: %v", vr.Repo, vr.Sub, err)
-		// The stream is live; finish with an empty response. The client will report missing objects.
-		_ = out.Flush()
-		return
+		log.Printf("%s %s%s: closure: %v", f.logPrefix, vr.Repo, vr.Sub, err)
+		if !f.emptyPackOnErr {
+			// The stream is live; finish with an empty response. The client
+			// will report missing objects.
+			return
+		}
+		// The packfile section is open: finish with an empty pack (valid:
+		// header + trailer) so the client fails cleanly at index-pack.
+		blobs, trees, commits, tags, exclude = nil, nil, nil, nil, nil
 	}
-	// Thin pack (docs/operations/performance.md P2-6): with haves and a thin-pack client, delta the
-	// served objects against same-path predecessors the client holds.
+	// Thin pack (docs/operations/performance.md P2-6): with haves and a thin-pack
+	// client, delta the served objects against same-path predecessors the
+	// client holds.
 	var plan *thinPackPlan
-	if st.clientThin && len(st.haves) > 0 {
+	if f.thin && len(f.haves) > 0 {
 		plan = &thinPackPlan{
 			bases:    s.thinBases(ctx, vr, commits, exclude),
 			loadBase: func(oid model.OID) (model.ObjectType, []byte, error) { return s.Objects.Raw(ctx, vr.Repo, oid) },
 		}
 	}
 	encodeStart := time.Now()
-	// Hot-path serve ladder (docs/storage/storage.md §5, docs/operations/performance.md P2-2): stored-pack verbatim
-	// → clone-shaped response cache → online encoding (delta past threshold).
-	cacheable := len(st.haves) == 0 && st.depth == 0 && st.filter == nil
-	served := s.serveClosurePack(ctx, out, vr, st.wants, blobs, trees, commits, tags, cacheable, st.clientOfsDelta, plan)
+	served := s.serveClosurePack(ctx, w, vr, f.wants, blobs, trees, commits, tags, f.cacheable(), f.ofsDelta, plan)
 	countServeRung(served)
-	_ = out.Flush()
-	log.Printf("upload-pack %s%s: %d wants → %d commits, %d trees, %d blobs (have-subtracted %d, filter %s, closure %s, serve %s/%s)",
-		vr.Repo, vr.Sub, len(st.wants), len(commits), len(trees), len(blobs), len(exclude), filterSpecName(st.filter),
+	log.Printf("%s %s%s: %d wants → %d commits, %d trees, %d blobs (have-subtracted %d, filter %s, closure %s, serve %s/%s)",
+		f.logPrefix, vr.Repo, vr.Sub, len(f.wants), len(commits), len(trees), len(blobs), len(exclude), filterSpecName(f.filter),
 		closureDur.Round(time.Millisecond), served, time.Since(encodeStart).Round(time.Millisecond))
 }
 
