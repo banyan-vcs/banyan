@@ -367,8 +367,10 @@ rename 移动期间并发 push——字节落旧名、注册/CAS 也落旧名，
 | rendezvous / 副本放置 | `internal/storage/shard.go`（完整实现） |
 | ShardStore 接口 + 本地盘实现 | `internal/storage/shardstore.go` |
 | pack/idx 读写封装 | `internal/storage/packfile.go` |
-| MetaStore 接口（四角色组合）+ 内存实现 | `internal/meta/metastore.go` |
+| MetaStore 接口（四角色组合）、各角色的类型与哨兵错误 | `internal/meta/metastore.go` |
+| 内存实现 | `internal/meta/memorystore.go` |
 | MetaStore SQL 三方言（含 SQLite WAL + IMMEDIATE CAS） | `internal/meta/metastore_sql.go` / `internal/meta/metastore_sqlite.go` |
+| 元数据 schema（三方言的基线表、增量迁移建的表、列宽拼写；2026-12-09 自 SQL 存储拆出） | `internal/meta/schema.go` |
 | MetaStore GORM 数据访问层（行模型/挂载/fence 探针，2026-11-15） | `internal/meta/gormstore.go` |
 | 元数据 RPC 端点表（refs 服务与网关客户端共用：路径、请求与应答的形状、错误码表，2026-12-09） | `internal/meta/wire.go` |
 | 元数据远端（refs 角色客户端） | `internal/meta/refsclient.go` |
