@@ -15,10 +15,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-git/go-git/v5/plumbing/format/packfile"
+
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/metrics"
 	"github.com/banyan-vcs/banyan/internal/model"
-	"github.com/go-git/go-git/v5/plumbing/format/packfile"
 )
 
 // Ingest telemetry: what landed, and how much of it — the push plane's
@@ -648,17 +649,20 @@ func (s *ObjectService) Prefetch(ctx context.Context, repo string, oids []model.
 // the in-memory synth table (the same-process view Raw would see). Used by
 // the fetch negotiation paths (have-ACK checks): no object bytes fetched.
 func (s *ObjectService) Known(ctx context.Context, repo string, oids []model.OID) map[model.OID]bool {
-	out := map[model.OID]bool{}
+	out := make(map[model.OID]bool, len(oids))
 	s.synthMu.Lock()
-	synth := s.synth[repo]
+	if synth := s.synth[repo]; synth != nil {
+		for _, oid := range oids {
+			if _, ok := synth[oid]; ok {
+				out[oid] = true
+			}
+		}
+	}
 	s.synthMu.Unlock()
 	var missing []model.OID
 	for _, oid := range oids {
-		if synth != nil {
-			if _, ok := synth[oid]; ok {
-				out[oid] = true
-				continue
-			}
+		if out[oid] {
+			continue
 		}
 		if _, ok := s.locHit(repo, oid); ok {
 			out[oid] = true
@@ -1171,16 +1175,19 @@ func (s *ObjectService) SinglePackCover(ctx context.Context, repo string, wants 
 // from thrashing when a closure spans many packs.
 func (s *ObjectService) Placements(ctx context.Context, repo string, oids []model.OID) map[model.OID]model.OID {
 	s.Prefetch(ctx, repo, oids)
-	s.synthMu.Lock()
-	synth := s.synth[repo]
-	s.synthMu.Unlock()
 	out := make(map[model.OID]model.OID, len(oids))
-	for _, oid := range oids {
-		if synth != nil {
+	s.synthMu.Lock()
+	if synth := s.synth[repo]; synth != nil {
+		for _, oid := range oids {
 			if _, ok := synth[oid]; ok {
 				out[oid] = ""
-				continue
 			}
+		}
+	}
+	s.synthMu.Unlock()
+	for _, oid := range oids {
+		if _, isSynth := out[oid]; isSynth {
+			continue
 		}
 		if loc, ok := s.locHit(repo, oid); ok {
 			out[oid] = loc.PackOID

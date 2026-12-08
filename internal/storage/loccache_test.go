@@ -2,6 +2,8 @@ package storage
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -155,4 +157,55 @@ func TestSynthBatchPacksOnce(t *testing.T) {
 		assert.Equal(t, model.CommitType, typ)
 		assert.Equal(t, body, data)
 	}
+}
+
+// TestKnownPlacementsConcurrentSynth verifies Known and Placements do not
+// read the per-repo synth map after releasing synthMu while PutSynthetic
+// writes concurrently.
+func TestKnownPlacementsConcurrentSynth(t *testing.T) {
+	ctx := context.Background()
+	ms := meta.NewMemoryMetaStore()
+	local := NewLocalShardStore(t.TempDir())
+	svc := NewObjectService(ms, local, []Node{{ID: "n1", Local: true}}, model.SHA1)
+	require.NoError(t, ms.CreateRepo(ctx, "r", model.SHA1))
+
+	// Hold a synth batch open so PutSynthetic writes straight to the in-memory
+	// synth map without per-object pack I/O, maximizing contention on the map.
+	svc.BeginSynthBatch("r")
+	defer svc.EndSynthBatch("r")
+
+	seed := []byte("seed")
+	seedOID := model.ObjectOID(model.BlobType, seed, model.SHA1)
+	svc.PutSynthetic("r", seedOID, model.BlobType, seed)
+
+	oids := make([]model.OID, 64)
+	for i := range oids {
+		oids[i] = model.ObjectOID(model.BlobType, []byte(fmt.Sprintf("obj-%d", i)), model.SHA1)
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 400; i++ {
+			body := []byte(fmt.Sprintf("synth-%d", i))
+			oid := model.ObjectOID(model.BlobType, body, model.SHA1)
+			svc.PutSynthetic("r", oid, model.BlobType, body)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 400; i++ {
+			got := svc.Known(ctx, "r", oids)
+			_ = got
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 400; i++ {
+			got := svc.Placements(ctx, "r", oids)
+			_ = got
+		}
+	}()
+	wg.Wait()
 }
