@@ -1834,9 +1834,9 @@ func (l *LocalShardStore) ListKeys() ([]string, error) {
 	return out, nil
 }
 
-// CleanTmp removes crashed-landing leftovers (.put-* tmp files from
-// landAtomic/ReceivePack aborts) older than minAge. Returns count and
-// reclaimed bytes. A tmp file is never referenced — only age gates it.
+// CleanTmp removes crashed-landing leftovers (.put-* and .recv-* tmp files from
+// landAtomic/PutPackStream/ReceivePack aborts) older than minAge. Returns count
+// and reclaimed bytes. A tmp file is never referenced — only age gates it.
 func (l *LocalShardStore) CleanTmp(repo string, minAge time.Duration) (int, int64, error) {
 	if !validKeyPath(repo) {
 		return 0, 0, fmt.Errorf("clean %s: repo must be a clean relative path", repo)
@@ -1845,7 +1845,11 @@ func (l *LocalShardStore) CleanTmp(repo string, minAge time.Duration) (int, int6
 	cutoff := time.Now().Add(-minAge)
 	root := filepath.Join(l.Root, repo, "packs")
 	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasPrefix(d.Name(), ".put-") {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		if !strings.HasPrefix(name, ".put-") && !strings.HasPrefix(name, ".recv-") {
 			return nil
 		}
 		info, serr := d.Info()

@@ -251,3 +251,49 @@ func TestPackTrailerVerifiedAgainstPackOID(t *testing.T) {
 		}
 	})
 }
+
+// TestLocalShardStoreCleanTmpRemovesRecv verifies CleanTmp reclaims aged
+// .recv-* files left by ReceivePack in addition to .put-* leftovers, while
+// leaving young in-flight temp files and committed packs untouched.
+func TestLocalShardStoreCleanTmpRemovesRecv(t *testing.T) {
+	store := NewLocalShardStore(t.TempDir())
+	shardDir := filepath.Join(store.Root, "r", "packs", "aa")
+	if err := os.MkdirAll(shardDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile := func(name string, size int, age time.Duration) string {
+		p := filepath.Join(shardDir, name)
+		if err := os.WriteFile(p, make([]byte, size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if age > 0 {
+			past := time.Now().Add(-age)
+			if err := os.Chtimes(p, past, past); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return p
+	}
+	oldPut := writeFile(".put-stale", 10, 5*time.Minute)
+	oldRecv := writeFile(".recv-stale", 25, 5*time.Minute)
+	youngRecv := writeFile(".recv-inflight", 40, 0)
+	livePack := writeFile("pack-aa11111111111111111111111111111111111111.pack", 50, 5*time.Minute)
+
+	removed, reclaimed, err := store.CleanTmp("r", time.Minute)
+	if err != nil {
+		t.Fatalf("CleanTmp: %v", err)
+	}
+	if removed != 2 || reclaimed != 35 {
+		t.Fatalf("CleanTmp = (%d, %d), want (2, 35)", removed, reclaimed)
+	}
+	for _, gone := range []string{oldPut, oldRecv} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Fatalf("expected %s to be removed", gone)
+		}
+	}
+	for _, kept := range []string{youngRecv, livePack} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Fatalf("expected %s to remain: %v", kept, err)
+		}
+	}
+}
