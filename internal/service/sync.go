@@ -193,6 +193,12 @@ func (s *Service) syncOnce(ctx context.Context, repo string, sub model.AnchorPat
 		return &SyncResult{Status: "uptodate", Head: st.Head}, false, nil
 	}
 
+	// Durability before any ref mutation: a committed head must never point
+	// at synthesized objects that still sit only in this process's memory.
+	if err := s.Objects.FlushSynthBatch(repo); err != nil {
+		return nil, false, fmt.Errorf("persisting sync objects: %w", err)
+	}
+
 	// Fork point first (safe under either CAS outcome: Base only bounds the
 	// weave's local zone, and every commit between old and new zone bounds
 	// is root content), then the head CAS.
