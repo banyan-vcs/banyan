@@ -452,36 +452,65 @@ func (os *operationService) UserSquash(ctx context.Context, req *gitalypb.UserSq
 	return &gitalypb.UserSquashResponse{SquashSha: squashOID.String()}, nil
 }
 
+// cherryRevertParams carries the shared fields of UserCherryPick and
+// UserRevert plus the revert flag and the three wire error detail builders.
+type cherryRevertParams struct {
+	repo              *gitalypb.Repository
+	user              *gitalypb.User
+	commit            *gitalypb.GitCommit
+	branchName        []byte
+	message           []byte
+	startBranchName   []byte
+	startRepository   *gitalypb.Repository
+	dryRun            bool
+	timestamp         *timestamppb.Timestamp
+	expectedOldOID    string
+	commitAuthorName  []byte
+	commitAuthorEmail []byte
+
+	revert         bool
+	conflictDetail func(paths []string) error
+	emptyDetail    func() error
+	divergedDetail func(oldRev, newRev model.OID) error
+}
+
+func (p cherryRevertParams) opName() string {
+	if p.revert {
+		return "revert"
+	}
+	return "cherry-pick"
+}
+
 // cherryPickRevert is the shared body of UserCherryPick and UserRevert:
 // both apply a single commit's change as a 3-way onto the start revision,
 // difference only in which side plays base and theirs.
-func (os *operationService) cherryPickRevert(ctx context.Context, req cherryRevertRequest) (*gitalypb.OperationBranchUpdate, error) {
-	name, err := os.ExistingRepo(ctx, req.GetRepository())
+func (os *operationService) cherryPickRevert(ctx context.Context, req cherryRevertParams) (*gitalypb.OperationBranchUpdate, error) {
+	name, err := os.ExistingRepo(ctx, req.repo)
 	if err != nil {
 		return nil, err
 	}
-	if req.GetCommit() == nil || req.GetCommit().GetId() == "" {
+	if req.commit == nil || req.commit.GetId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "empty Commit")
 	}
-	branch := string(req.GetBranchName())
+	branch := string(req.branchName)
 	if !validBranchName(branch) {
 		return nil, status.Error(codes.InvalidArgument, "empty BranchName")
 	}
-	if len(req.GetMessage()) == 0 {
+	if len(req.message) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "empty Message")
 	}
-	if req.GetStartRepository() != nil {
+	if req.startRepository != nil {
 		return nil, status.Error(codes.InvalidArgument,
 			"start_repository: cross-repository operations are not supported on this node")
 	}
-	committer, err := requestIdentity(req.GetUser(), req.GetTimestamp())
+	committer, err := requestIdentity(req.user, req.timestamp)
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 
 	// Start revision: the start branch (default the target branch) supplies
 	// the tree the change applies onto; the CAS base is the target branch.
-	startBranch := string(req.GetStartBranchName())
+	startBranch := string(req.startBranchName)
 	if startBranch == "" {
 		startBranch = branch
 	}
@@ -506,7 +535,7 @@ func (os *operationService) cherryPickRevert(ctx context.Context, req cherryReve
 	branchCreated := false
 	var oldrev model.OID // client-view expectation (advertised tip)
 	advertised, raw, hasBranch := os.branchState(ctx, name, branch)
-	if expected := req.GetExpectedOldOid(); expected != "" {
+	if expected := req.expectedOldOID; expected != "" {
 		if !kit.IsHexOID(expected) {
 			return nil, status.Errorf(codes.InvalidArgument, "invalid expected old object ID: %q", expected)
 		}
@@ -524,9 +553,9 @@ func (os *operationService) cherryPickRevert(ctx context.Context, req cherryReve
 		}
 	}
 
-	changeOID, err := os.PeelToCommit(ctx, name, model.OID(req.GetCommit().GetId()))
+	changeOID, err := os.PeelToCommit(ctx, name, model.OID(req.commit.GetId()))
 	if err != nil {
-		return nil, status.Errorf(codes.NotFound, "%s: commit lookup: commit not found: %q", req.opName(), req.GetCommit().GetId())
+		return nil, status.Errorf(codes.NotFound, "%s: commit lookup: commit not found: %q", req.opName(), req.commit.GetId())
 	}
 	changeRec, err := os.CommitRecord(ctx, name, changeOID)
 	if err != nil {
@@ -541,7 +570,7 @@ func (os *operationService) cherryPickRevert(ctx context.Context, req cherryReve
 	theirs := changeOID
 	noBase := false
 	theirsEmpty := false
-	if req.isRevert() {
+	if req.revert {
 		baseCommit = changeOID
 		if len(changeRec.Parents) > 0 {
 			theirs = changeRec.Parents[0]
@@ -559,7 +588,7 @@ func (os *operationService) cherryPickRevert(ctx context.Context, req cherryReve
 	// Identities: cherry-pick keeps the picked commit's author (overridable
 	// via explicit fields); revert authors as the acting user.
 	author := committer
-	if !req.isRevert() {
+	if !req.revert {
 		typ, raw, aerr := os.Objects.Raw(ctx, name, changeOID)
 		if aerr != nil || typ != model.CommitType {
 			return nil, status.Errorf(codes.Internal, "read picked commit: %v", aerr)
@@ -569,7 +598,7 @@ func (os *operationService) cherryPickRevert(ctx context.Context, req cherryReve
 			return nil, status.Errorf(codes.Internal, "decode picked commit: %v", derr)
 		}
 		author = decoded.Author
-		if n, e := string(req.GetCommitAuthorName()), string(req.GetCommitAuthorEmail()); n != "" && e != "" {
+		if n, e := string(req.commitAuthorName), string(req.commitAuthorEmail); n != "" && e != "" {
 			author = model.Identity{Name: n, Email: e, When: committer.When}
 		}
 	}
@@ -578,8 +607,8 @@ func (os *operationService) cherryPickRevert(ctx context.Context, req cherryReve
 		ours: start, theirs: theirs, baseCommit: baseCommit, noBase: noBase, theirsEmpty: theirsEmpty,
 		parents: []model.OID{start},
 		author:  author, committer: committer,
-		message:   string(req.GetMessage()),
-		oursLabel: "HEAD", theirsLabel: shortRev(req.GetCommit().GetId()),
+		message:   string(req.message),
+		oursLabel: "HEAD", theirsLabel: shortRev(req.commit.GetId()),
 	})
 	if err != nil {
 		return nil, err
@@ -595,7 +624,7 @@ func (os *operationService) cherryPickRevert(ctx context.Context, req cherryReve
 		return nil, req.emptyDetail()
 	}
 
-	if req.GetDryRun() {
+	if req.dryRun {
 		newRev = start
 	} else {
 		if !branchCreated {
@@ -624,97 +653,48 @@ func (os *operationService) cherryPickRevert(ctx context.Context, req cherryReve
 	}, nil
 }
 
-// cherryRevertRequest abstracts the two single-commit flows' shared accessors.
-type cherryRevertRequest interface {
-	GetRepository() *gitalypb.Repository
-	GetUser() *gitalypb.User
-	GetCommit() *gitalypb.GitCommit
-	GetBranchName() []byte
-	GetMessage() []byte
-	GetStartBranchName() []byte
-	GetStartRepository() *gitalypb.Repository
-	GetDryRun() bool
-	GetTimestamp() *timestamppb.Timestamp
-	GetExpectedOldOid() string
-	GetCommitAuthorName() []byte
-	GetCommitAuthorEmail() []byte
-	isRevert() bool
-	opName() string
-	conflictDetail(paths []string) error
-	emptyDetail() error
-	divergedDetail(oldRev, newRev model.OID) error
-}
-
-type cherryPickReq struct {
-	*gitalypb.UserCherryPickRequest
-}
-
-func (cherryPickReq) isRevert() bool { return false }
-func (cherryPickReq) opName() string { return "cherry-pick" }
-func (r cherryPickReq) conflictDetail(paths []string) error {
-	return kit.WithDetail(codes.FailedPrecondition, "cherry pick: conflict",
-		&gitalypb.UserCherryPickError{
-			Error: &gitalypb.UserCherryPickError_CherryPickConflict{
-				CherryPickConflict: &gitalypb.MergeConflictError{ConflictingFiles: conflictFiles(paths)},
-			},
-		})
-}
-func (cherryPickReq) emptyDetail() error {
-	return kit.WithDetail(codes.FailedPrecondition, "cherry-pick: could not apply because the result was empty",
-		&gitalypb.UserCherryPickError{
-			Error: &gitalypb.UserCherryPickError_ChangesAlreadyApplied{
-				ChangesAlreadyApplied: &gitalypb.ChangesAlreadyAppliedError{},
-			},
-		})
-}
-func (cherryPickReq) divergedDetail(oldRev, newRev model.OID) error {
-	return kit.WithDetail(codes.FailedPrecondition, "cherry-pick: branch diverged",
-		&gitalypb.UserCherryPickError{
-			Error: &gitalypb.UserCherryPickError_TargetBranchDiverged{
-				TargetBranchDiverged: &gitalypb.NotAncestorError{
-					ParentRevision: []byte(oldRev.String()),
-					ChildRevision:  []byte(newRev.String()),
-				},
-			},
-		})
-}
-
-type revertReq struct{ *gitalypb.UserRevertRequest }
-
-func (revertReq) isRevert() bool               { return true }
-func (revertReq) opName() string               { return "revert" }
-func (revertReq) GetCommitAuthorName() []byte  { return nil }
-func (revertReq) GetCommitAuthorEmail() []byte { return nil }
-func (r revertReq) conflictDetail(paths []string) error {
-	return kit.WithDetail(codes.FailedPrecondition, "revert: there are conflicting files",
-		&gitalypb.UserRevertError{
-			Error: &gitalypb.UserRevertError_MergeConflict{
-				MergeConflict: &gitalypb.MergeConflictError{ConflictingFiles: conflictFiles(paths)},
-			},
-		})
-}
-func (revertReq) emptyDetail() error {
-	return kit.WithDetail(codes.FailedPrecondition, "revert: could not apply because the result was empty",
-		&gitalypb.UserRevertError{
-			Error: &gitalypb.UserRevertError_ChangesAlreadyApplied{
-				ChangesAlreadyApplied: &gitalypb.ChangesAlreadyAppliedError{},
-			},
-		})
-}
-func (revertReq) divergedDetail(oldRev, newRev model.OID) error {
-	return kit.WithDetail(codes.FailedPrecondition, "revert: branch diverged",
-		&gitalypb.UserRevertError{
-			Error: &gitalypb.UserRevertError_NotAncestor{
-				NotAncestor: &gitalypb.NotAncestorError{
-					ParentRevision: []byte(oldRev.String()),
-					ChildRevision:  []byte(newRev.String()),
-				},
-			},
-		})
-}
-
 func (os *operationService) UserCherryPick(ctx context.Context, req *gitalypb.UserCherryPickRequest) (*gitalypb.UserCherryPickResponse, error) {
-	update, err := os.cherryPickRevert(ctx, cherryPickReq{req})
+	update, err := os.cherryPickRevert(ctx, cherryRevertParams{
+		repo:              req.GetRepository(),
+		user:              req.GetUser(),
+		commit:            req.GetCommit(),
+		branchName:        req.GetBranchName(),
+		message:           req.GetMessage(),
+		startBranchName:   req.GetStartBranchName(),
+		startRepository:   req.GetStartRepository(),
+		dryRun:            req.GetDryRun(),
+		timestamp:         req.GetTimestamp(),
+		expectedOldOID:    req.GetExpectedOldOid(),
+		commitAuthorName:  req.GetCommitAuthorName(),
+		commitAuthorEmail: req.GetCommitAuthorEmail(),
+		conflictDetail: func(paths []string) error {
+			return kit.WithDetail(codes.FailedPrecondition, "cherry pick: conflict",
+				&gitalypb.UserCherryPickError{
+					Error: &gitalypb.UserCherryPickError_CherryPickConflict{
+						CherryPickConflict: &gitalypb.MergeConflictError{ConflictingFiles: conflictFiles(paths)},
+					},
+				})
+		},
+		emptyDetail: func() error {
+			return kit.WithDetail(codes.FailedPrecondition, "cherry-pick: could not apply because the result was empty",
+				&gitalypb.UserCherryPickError{
+					Error: &gitalypb.UserCherryPickError_ChangesAlreadyApplied{
+						ChangesAlreadyApplied: &gitalypb.ChangesAlreadyAppliedError{},
+					},
+				})
+		},
+		divergedDetail: func(oldRev, newRev model.OID) error {
+			return kit.WithDetail(codes.FailedPrecondition, "cherry-pick: branch diverged",
+				&gitalypb.UserCherryPickError{
+					Error: &gitalypb.UserCherryPickError_TargetBranchDiverged{
+						TargetBranchDiverged: &gitalypb.NotAncestorError{
+							ParentRevision: []byte(oldRev.String()),
+							ChildRevision:  []byte(newRev.String()),
+						},
+					},
+				})
+		},
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -722,7 +702,46 @@ func (os *operationService) UserCherryPick(ctx context.Context, req *gitalypb.Us
 }
 
 func (os *operationService) UserRevert(ctx context.Context, req *gitalypb.UserRevertRequest) (*gitalypb.UserRevertResponse, error) {
-	update, err := os.cherryPickRevert(ctx, revertReq{req})
+	update, err := os.cherryPickRevert(ctx, cherryRevertParams{
+		repo:            req.GetRepository(),
+		user:            req.GetUser(),
+		commit:          req.GetCommit(),
+		branchName:      req.GetBranchName(),
+		message:         req.GetMessage(),
+		startBranchName: req.GetStartBranchName(),
+		startRepository: req.GetStartRepository(),
+		dryRun:          req.GetDryRun(),
+		timestamp:       req.GetTimestamp(),
+		expectedOldOID:  req.GetExpectedOldOid(),
+		revert:          true,
+		conflictDetail: func(paths []string) error {
+			return kit.WithDetail(codes.FailedPrecondition, "revert: there are conflicting files",
+				&gitalypb.UserRevertError{
+					Error: &gitalypb.UserRevertError_MergeConflict{
+						MergeConflict: &gitalypb.MergeConflictError{ConflictingFiles: conflictFiles(paths)},
+					},
+				})
+		},
+		emptyDetail: func() error {
+			return kit.WithDetail(codes.FailedPrecondition, "revert: could not apply because the result was empty",
+				&gitalypb.UserRevertError{
+					Error: &gitalypb.UserRevertError_ChangesAlreadyApplied{
+						ChangesAlreadyApplied: &gitalypb.ChangesAlreadyAppliedError{},
+					},
+				})
+		},
+		divergedDetail: func(oldRev, newRev model.OID) error {
+			return kit.WithDetail(codes.FailedPrecondition, "revert: branch diverged",
+				&gitalypb.UserRevertError{
+					Error: &gitalypb.UserRevertError_NotAncestor{
+						NotAncestor: &gitalypb.NotAncestorError{
+							ParentRevision: []byte(oldRev.String()),
+							ChildRevision:  []byte(newRev.String()),
+						},
+					},
+				})
+		},
+	})
 	if err != nil {
 		return nil, err
 	}
