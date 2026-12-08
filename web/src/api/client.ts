@@ -66,3 +66,7 @@ export function qs(params: Record<string, string | number | undefined>): string 
   const s = q.toString();
   return s === "" ? "" : "?" + s;
 }
+
+export function adminBlocked(q: { isError: boolean; error: unknown }): boolean {
+  return q.isError && q.error instanceof Error && (q.error.message.includes("403") || q.error.message.includes("FORBIDDEN"));
+}

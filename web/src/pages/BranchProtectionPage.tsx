@@ -21,7 +21,7 @@ import {
 } from "../api/branchrules";
 import { useT } from "../i18n";
 import { ErrorBox, Spinner } from "../components/ui";
-import { api } from "../api/client";
+import { adminBlocked, api } from "../api/client";
 import { useRepoId } from "../repo";
 import { useMutationError } from "../useMutationError";
 
@@ -164,10 +164,6 @@ export function BranchProtectionPage(): ReactNode {
   const busyKey = (key: string): boolean =>
     (save.isPending && !!save.variables && ruleKey(save.variables.rule) === key) ||
     (del.isPending && !!del.variables && ruleKey(del.variables) === key);
-
-  const adminBlocked = (q: { isError: boolean; error: unknown }): boolean => {
-    return q.isError && q.error instanceof Error && (q.error.message.includes("403") || q.error.message.includes("FORBIDDEN"));
-  };
 
   return (
     <>

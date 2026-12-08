@@ -7,7 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { useState, type ReactNode } from "react";
-import { api } from "../api/client";
+import { adminBlocked, api } from "../api/client";
 import { repoOwner } from "../api/branchrules";
 import type { GroupsResponse } from "../api/groups";
 import { can, useMode } from "../mode";
@@ -109,10 +109,6 @@ export function SettingsPage(): ReactNode {
     },
     onError,
   });
-
-  const adminBlocked = (q: { isError: boolean; error: unknown }): boolean => {
-    return q.isError && q.error instanceof Error && (q.error.message.includes("403") || q.error.message.includes("FORBIDDEN"));
-  };
 
   return (
     <>
