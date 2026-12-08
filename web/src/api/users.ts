@@ -15,3 +15,6 @@ export const getUserAvatar = (name: string): Promise<UserAvatar> =>
 
 export const putMyAvatar = (avatarUrl: string): Promise<UserAvatar> =>
   api<UserAvatar>("/api/v1/me/avatar", { method: "PUT", body: JSON.stringify({ avatarUrl }) });
+
+export const changePassword = (current: string, next: string): Promise<unknown> =>
+  api("/api/v1/auth/password", { method: "POST", body: JSON.stringify({ current, next }) });

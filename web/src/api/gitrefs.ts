@@ -4,8 +4,11 @@
 // not there). OID length follows the payload, so sha256 repos parse fine;
 // the symref capability names the default branch.
 
-import { BASE_URL, onUnauthorized } from "./client";
+import { api, BASE_URL, onUnauthorized } from "./client";
 import type { RefEntry } from "./types";
+
+export const updateRef = (body: { repo: string; name: string; old: string; new: string }): Promise<unknown> =>
+  api("/api/v1/refs", { method: "POST", body: JSON.stringify(body) });
 
 export interface RefAdvertisement {
   refs: RefEntry[];

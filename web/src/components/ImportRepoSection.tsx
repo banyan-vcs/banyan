@@ -1,8 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useState, type ReactNode } from "react";
-import { api } from "../api/client";
-import { suggestName, type ImportJob } from "../api/imports";
+import { createImport, listImports, suggestName } from "../api/imports";
 import { repoHref, useRepoGroups } from "../repo";
 import { useSession } from "../session";
 import { useT } from "../i18n";
@@ -24,13 +23,10 @@ export function ImportForm(): ReactNode {
 
   const create = useMutation({
     mutationFn: () =>
-      api<{ id: string }>("/api/imports", {
-        method: "POST",
-        body: JSON.stringify({
-          url: url.trim(),
-          name: name.trim() || suggestName(url),
-          auth: mode === "token" ? { mode: "token", token } : { mode: "session" },
-        }),
+      createImport({
+        url: url.trim(),
+        name: name.trim() || suggestName(url),
+        auth: mode === "token" ? { mode: "token", token } : { mode: "session" },
       }),
     onSuccess: () => {
       clearError();
@@ -81,7 +77,7 @@ export function ImportJobs(): ReactNode {
   const groups = useRepoGroups();
   const jobs = useQuery({
     queryKey: ["imports"],
-    queryFn: () => api<{ imports: ImportJob[] }>("/api/imports"),
+    queryFn: listImports,
     refetchInterval: (query) =>
       (query.state.data?.imports || []).some((j) => j.status === "running") ? 3000 : false,
   });

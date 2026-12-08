@@ -8,8 +8,7 @@
 // Everything here is per-user, never repo-scoped.
 import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "../api/client";
-import { getUserAvatar, putMyAvatar } from "../api/users";
+import { changePassword, getUserAvatar, putMyAvatar } from "../api/users";
 import { useLocale, useT, type Locale, type LocaleChoice } from "../i18n";
 import { effectiveDark, setTheme, storedTheme, type ThemeChoice } from "../theme";
 import { useSession } from "../session";
@@ -230,11 +229,7 @@ function PasswordSection(): ReactNode {
   const [error, onError, clearError] = useMutationError();
   const [done, setDone] = useState(false);
   const change = useMutation({
-    mutationFn: () =>
-      api("/api/v1/auth/password", {
-        method: "POST",
-        body: JSON.stringify({ current, next }),
-      }),
+    mutationFn: () => changePassword(current, next),
     onSuccess: () => {
       setDone(true);
       clearError();

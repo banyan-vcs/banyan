@@ -6,9 +6,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { useState, type ReactNode } from "react";
 import { api, qs } from "../api/client";
+import { listGitlabNames } from "../api/repos";
+import { deleteSubtreeRule, listSubtreeRules, listSubtrees, putSubtreeRule } from "../api/subtrees";
 import { useSession } from "../session";
 import { useRepoBase, useRepoId } from "../repo";
-import type { LogResponse, SubtreeListing, SubtreeRule, SubtreeSummary } from "../api/types";
+import type { LogResponse, SubtreeRule, SubtreeSummary } from "../api/types";
 import { useT } from "../i18n";
 import { Empty, ErrorBox, Pill, Spinner, shortOid, whenStr } from "../components/ui";
 import { useMutationError } from "../useMutationError";
@@ -26,19 +28,19 @@ export function SubtreesPage(): ReactNode {
 
   const listing = useQuery({
     queryKey: ["subtrees", repo],
-    queryFn: () => api<SubtreeListing>(`/api/v1/subtrees${qs({ repo })}`),
+    queryFn: () => listSubtrees(repo),
     retry: false,
   });
   // GitLab-profile display names (hashed repo id → root/project); empty
   // in the standalone profile — same cache the repos page rides.
   const names = useQuery({
     queryKey: ["gitlab-names"],
-    queryFn: () => api<{ names: Record<string, string> }>("/api/gitlab-names"),
+    queryFn: listGitlabNames,
     retry: false,
   });
   const rules = useQuery({
     queryKey: ["subtree-rules", repo],
-    queryFn: () => api<{ rules: SubtreeRule[] }>(`/api/v1/repos/${encodeURIComponent(repo)}/subtree-access`),
+    queryFn: () => listSubtreeRules(repo),
     retry: false,
   });
   const admin = rules.isSuccess;
@@ -55,8 +57,7 @@ export function SubtreesPage(): ReactNode {
 
   const ruleOf = (path: string): SubtreeRule | undefined => (rules.data?.rules || []).find((r) => r.path === path);
   const putRule = useMutation({
-    mutationFn: (r: { path: string; users: string[] }) =>
-      api(`/api/v1/repos/${encodeURIComponent(repo)}/subtree-access`, { method: "PUT", body: JSON.stringify(r) }),
+    mutationFn: (r: { path: string; users: string[] }) => putSubtreeRule(repo, r),
     onSuccess: () => {
       clearError();
       qc.invalidateQueries({ queryKey: ["subtree-rules", repo] });
@@ -64,8 +65,7 @@ export function SubtreesPage(): ReactNode {
     onError,
   });
   const delRule = useMutation({
-    mutationFn: (path: string) =>
-      api(`/api/v1/repos/${encodeURIComponent(repo)}/subtree-access?path=${encodeURIComponent(path)}`, { method: "DELETE" }),
+    mutationFn: (path: string) => deleteSubtreeRule(repo, path),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["subtree-rules", repo] }),
     onError,
   });

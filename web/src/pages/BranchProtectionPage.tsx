@@ -21,7 +21,8 @@ import {
 } from "../api/branchrules";
 import { useT } from "../i18n";
 import { ErrorBox, Spinner } from "../components/ui";
-import { adminBlocked, api } from "../api/client";
+import { adminBlocked } from "../api/client";
+import { getForcePush, putForcePush } from "../api/repos";
 import { useRepoId } from "../repo";
 import { useMutationError } from "../useMutationError";
 
@@ -124,7 +125,7 @@ export function BranchProtectionPage(): ReactNode {
 
   const force = useQuery({
     queryKey: ["force-push", repo],
-    queryFn: () => api<{ repo: string; enabled: boolean }>(`/api/v1/repos/${encodeURIComponent(repo)}/force-push`),
+    queryFn: () => getForcePush(repo),
     retry: false,
   });
   const rules = useQuery({
@@ -140,8 +141,7 @@ export function BranchProtectionPage(): ReactNode {
   const editable = !owner.isSuccess || owner.data.viewer_rank !== "developer";
 
   const setForce = useMutation({
-    mutationFn: (enabled: boolean) =>
-      api(`/api/v1/repos/${encodeURIComponent(repo)}/force-push`, { method: "PUT", body: JSON.stringify({ enabled }) }),
+    mutationFn: (enabled: boolean) => putForcePush(repo, enabled),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["force-push", repo] }),
     onError,
   });

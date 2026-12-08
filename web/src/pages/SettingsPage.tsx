@@ -7,9 +7,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { useState, type ReactNode } from "react";
-import { adminBlocked, api } from "../api/client";
+import { adminBlocked } from "../api/client";
 import { repoOwner } from "../api/branchrules";
-import type { GroupsResponse } from "../api/groups";
+import { listGroups } from "../api/groups";
+import {
+  getRepoDescription,
+  getRepoGroup,
+  getRepoSize,
+  putRepoDescription,
+  putRepoGroup,
+  renameRepo,
+  repackRepo,
+} from "../api/repos";
 import { can, useMode } from "../mode";
 import { useT } from "../i18n";
 import { ErrorBox, Spinner, sizeStr } from "../components/ui";
@@ -30,12 +39,11 @@ export function SettingsPage(): ReactNode {
   // The display one-liner (the repository list truncates it): write rank.
   const descQuery = useQuery({
     queryKey: ["repo-desc", repo],
-    queryFn: () => api<{ repo: string; description: string }>(`/api/v1/repos/${encodeURIComponent(repo)}/description`),
+    queryFn: () => getRepoDescription(repo),
     retry: false,
   });
   const putDesc = useMutation({
-    mutationFn: (description: string) =>
-      api(`/api/v1/repos/${encodeURIComponent(repo)}/description`, { method: "PUT", body: JSON.stringify({ description }) }),
+    mutationFn: (description: string) => putRepoDescription(repo, description),
     onSuccess: () => {
       clearError();
       qc.invalidateQueries({ queryKey: ["repo-desc", repo] });
@@ -46,7 +54,7 @@ export function SettingsPage(): ReactNode {
 
   const size = useQuery({
     queryKey: ["size", repo],
-    queryFn: () => api<{ repo: string; bytes: number; packs: number }>(`/api/v1/repos/${encodeURIComponent(repo)}/size`),
+    queryFn: () => getRepoSize(repo),
     retry: false,
   });
   // The repository owner (docs/design/branch-protection.md §6): shown
@@ -59,19 +67,18 @@ export function SettingsPage(): ReactNode {
   // answers 403 to the rest.
   const label = useQuery({
     queryKey: ["repo-group", repo],
-    queryFn: () => api<{ repo: string; group: string }>(`/api/v1/repos/${encodeURIComponent(repo)}/group`),
+    queryFn: () => getRepoGroup(repo),
     retry: false,
     enabled: can(mode, "groups"),
   });
   const groups = useQuery({
     queryKey: ["groups"],
-    queryFn: () => api<GroupsResponse>("/api/v1/groups"),
+    queryFn: listGroups,
     retry: false,
     enabled: can(mode, "groups"),
   });
   const setGroup = useMutation({
-    mutationFn: (group: string) =>
-      api(`/api/v1/repos/${encodeURIComponent(repo)}/group`, { method: "PUT", body: JSON.stringify({ group }) }),
+    mutationFn: (group: string) => putRepoGroup(repo, group),
     onSuccess: () => {
       clearError();
       qc.invalidateQueries({ queryKey: ["repo-group", repo] });
@@ -80,7 +87,7 @@ export function SettingsPage(): ReactNode {
     onError,
   });
   const rename = useMutation({
-    mutationFn: () => api(`/api/v1/repos/${encodeURIComponent(repo)}/rename`, { method: "POST", body: JSON.stringify({ to }) }),
+    mutationFn: () => renameRepo(repo, to),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["repos"] });
       nav(`/r/${to}/settings`);
@@ -88,11 +95,7 @@ export function SettingsPage(): ReactNode {
     onError,
   });
   const repack = useMutation({
-    mutationFn: () =>
-      api<{ PacksBefore: number; PacksAfter: number; Objects: number; BytesBefore: number; BytesAfter: number; Delta: boolean }>(
-        "/api/v1/repack",
-        { method: "POST", body: JSON.stringify({ repo, threshold: 0 }) }
-      ),
+    mutationFn: () => repackRepo(repo),
     onSuccess: (res) => {
       setNote(
         t(

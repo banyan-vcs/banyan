@@ -5,11 +5,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useState, type ReactNode } from "react";
-import { api } from "../api/client";
-import { repoPath } from "../api/repos";
+import { createRepo, listRepos, repoPath } from "../api/repos";
 import { repoHref } from "../repo";
-import type { GroupInfo, GroupsResponse } from "../api/groups";
-import type { RepoInfo } from "../api/types";
+import { createGroup, listGroups, type GroupInfo } from "../api/groups";
 import { can, useMode } from "../mode";
 import { useT } from "../i18n";
 import { ImportForm, ImportJobs } from "../components/ImportRepoSection";
@@ -30,14 +28,14 @@ function BlankRepoForm({ groups }: { groups: GroupInfo[] }): ReactNode {
   const [error, onError, clearError] = useMutationError();
   const repos = useQuery({
     queryKey: ["repos"],
-    queryFn: () => api<{ repos: RepoInfo[] }>("/api/v1/repos"),
+    queryFn: listRepos,
   });
   const list = repos.data?.repos ?? [];
   const create = useMutation({
     mutationFn: () => {
       const body: Record<string, string> = { name, group, description };
       if (parent) body.parent = parent;
-      return api("/api/v1/repos", { method: "POST", body: JSON.stringify(body) });
+      return createRepo(body);
     },
     onSuccess: () => {
       setName("");
@@ -106,7 +104,7 @@ function GroupForm(): ReactNode {
   const [description, setDescription] = useState("");
   const [error, onError, clearError] = useMutationError();
   const create = useMutation({
-    mutationFn: () => api("/api/v1/groups", { method: "POST", body: JSON.stringify({ name: name.trim(), description }) }),
+    mutationFn: () => createGroup(name.trim(), description),
     onSuccess: () => {
       setName("");
       setDescription("");
@@ -147,7 +145,7 @@ export function NewPage(): ReactNode {
 
   const groups = useQuery({
     queryKey: ["groups"],
-    queryFn: () => api<GroupsResponse>("/api/v1/groups"),
+    queryFn: listGroups,
     retry: false,
     enabled: canGroup || canRepo,
   });

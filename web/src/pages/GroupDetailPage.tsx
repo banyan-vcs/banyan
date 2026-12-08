@@ -9,11 +9,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { useState, type ReactNode } from "react";
-import { api } from "../api/client";
 import { getGroupMembers, setGroupMember } from "../api/members";
-import { partitionByGroup, type GroupsResponse } from "../api/groups";
+import { listGroups, partitionByGroup } from "../api/groups";
+import { listRepos } from "../api/repos";
 import { repoHref } from "../repo";
-import type { RepoInfo } from "../api/types";
 import { can, useMode } from "../mode";
 import { useT } from "../i18n";
 import { Empty, ErrorBox, Pill, Spinner, whenStr } from "../components/ui";
@@ -36,7 +35,7 @@ export function GroupDetailPage(): ReactNode {
 
   const groups = useQuery({
     queryKey: ["groups"],
-    queryFn: () => api<GroupsResponse>("/api/v1/groups"),
+    queryFn: listGroups,
     retry: false,
   });
   const info = groups.data?.groups.find((g) => g.name === name);
@@ -48,7 +47,7 @@ export function GroupDetailPage(): ReactNode {
   });
   const repos = useQuery({
     queryKey: ["repos"],
-    queryFn: () => api<{ repos: RepoInfo[] }>("/api/v1/repos"),
+    queryFn: listRepos,
   });
 
   const save = useMutation({

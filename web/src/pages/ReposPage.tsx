@@ -9,8 +9,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { ReactNode } from "react";
-import { api } from "../api/client";
-import type { GroupInfo, GroupsResponse } from "../api/groups";
+import { listGroups, type GroupInfo } from "../api/groups";
+import { listGitlabNames, listRepos } from "../api/repos";
 import type { RepoInfo } from "../api/types";
 import { repoHref } from "../repo";
 import { can, useMode } from "../mode";
@@ -22,17 +22,17 @@ export function ReposPage(): ReactNode {
   const mode = useMode();
   const repos = useQuery({
     queryKey: ["repos"],
-    queryFn: () => api<{ repos: RepoInfo[] }>("/api/v1/repos"),
+    queryFn: listRepos,
   });
   const names = useQuery({
     queryKey: ["gitlab-names"],
-    queryFn: () => api<{ names: Record<string, string> }>("/api/gitlab-names"),
+    queryFn: listGitlabNames,
     retry: false,
     staleTime: 60_000,
   });
   const groups = useQuery({
     queryKey: ["groups"],
-    queryFn: () => api<GroupsResponse>("/api/v1/groups"),
+    queryFn: listGroups,
     retry: false,
     enabled: can(mode, "groups"),
   });

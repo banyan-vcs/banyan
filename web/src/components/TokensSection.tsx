@@ -6,19 +6,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useState } from "react";
-import { api } from "../api/client";
+import { listAllTokens, listMyTokens, mintToken, revokeToken, type MintResponse } from "../api/tokens";
 import type { TokenInfo } from "../api/types";
 import { useT } from "../i18n";
 import { useSession } from "../session";
 import { ErrorBox, Spinner, whenStr } from "./ui";
 import { useMutationError } from "../useMutationError";
-
-interface MintResponse {
-  token: string;
-  hash: string;
-  scope: string;
-  expires: number;
-}
 
 export function TokensSection(): ReactNode {
   const t = useT();
@@ -32,21 +25,17 @@ export function TokensSection(): ReactNode {
 
   const mine = useQuery({
     queryKey: ["tokens", "mine"],
-    queryFn: () => api<{ tokens: TokenInfo[] | null }>("/api/v1/auth/tokens"),
+    queryFn: listMyTokens,
     retry: false,
   });
   const all = useQuery({
     queryKey: ["tokens", "all"],
-    queryFn: () => api<{ tokens: TokenInfo[] | null }>("/api/v1/auth/tokens?all=1"),
+    queryFn: listAllTokens,
     retry: false,
   });
 
   const mint = useMutation({
-    mutationFn: () =>
-      api<MintResponse>("/api/v1/auth/tokens", {
-        method: "POST",
-        body: JSON.stringify({ name, scope, expires_days: parseInt(days, 10) || 0 }),
-      }),
+    mutationFn: () => mintToken({ name, scope, expires_days: parseInt(days, 10) || 0 }),
     onSuccess: (res) => {
       setMinted(res);
       setName("");
@@ -56,7 +45,7 @@ export function TokensSection(): ReactNode {
     onError,
   });
   const revoke = useMutation({
-    mutationFn: (hash: string) => api(`/api/v1/auth/tokens/${hash}`, { method: "DELETE" }),
+    mutationFn: (hash: string) => revokeToken(hash),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["tokens"] }),
     onError,
   });

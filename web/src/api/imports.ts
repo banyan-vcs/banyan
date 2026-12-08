@@ -1,5 +1,7 @@
 // imports.ts — the import face: job records from GET /api/imports and the
 // pure name suggestion shared with the form.
+import { api } from "./client";
+
 export interface ImportJob {
   id: string;
   repo: string;
@@ -25,3 +27,13 @@ export function suggestName(url: string): string {
   path = path.replace(/\/+$/, "").replace(/\.git$/, "");
   return path.split("/").filter(Boolean).pop() || "";
 }
+
+export const listImports = (): Promise<{ imports: ImportJob[] }> =>
+  api<{ imports: ImportJob[] }>("/api/imports");
+
+export const createImport = (body: {
+  url: string;
+  name: string;
+  auth: { mode: "token"; token: string } | { mode: "session" };
+}): Promise<{ id: string }> =>
+  api<{ id: string }>("/api/imports", { method: "POST", body: JSON.stringify(body) });

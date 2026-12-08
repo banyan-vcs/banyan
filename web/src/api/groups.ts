@@ -2,7 +2,17 @@
 // list with the repo→group assignment table, and the pure partition that
 // turns them plus the flat repo registry into the repository tree's shape
 // (group folders first, ungrouped roots after).
+import { api } from "./client";
 import type { RepoInfo } from "./types";
+
+export const listGroups = (): Promise<GroupsResponse> =>
+  api<GroupsResponse>("/api/v1/groups");
+
+export const createGroup = (name: string, description: string): Promise<unknown> =>
+  api("/api/v1/groups", { method: "POST", body: JSON.stringify({ name, description }) });
+
+export const deleteGroup = (name: string): Promise<unknown> =>
+  api(`/api/v1/groups/${encodeURIComponent(name)}`, { method: "DELETE" });
 
 export interface GroupInfo {
   name: string;

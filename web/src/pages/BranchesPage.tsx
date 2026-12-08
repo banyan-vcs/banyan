@@ -3,8 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useState, type ReactNode } from "react";
-import { api } from "../api/client";
-import { branchesOf, listRefs } from "../api/gitrefs";
+import { branchesOf, listRefs, updateRef } from "../api/gitrefs";
 import { ErrorBox, Pill, Spinner, shortOid } from "../components/ui";
 import { useRepoBase, useRepoId } from "../repo";
 import { useT } from "../i18n";
@@ -29,10 +28,7 @@ export function BranchesPage(): ReactNode {
       // the select defaults to the first row (default branch sorts first)
       const source = branches.find((b) => b.name === from) || branches[0];
       if (!source) throw new Error(t("no source branch to branch from"));
-      await api("/api/v1/refs", {
-        method: "POST",
-        body: JSON.stringify({ repo, name: `refs/heads/${name}`, old: "", new: source.oid }),
-      });
+      await updateRef({ repo, name: `refs/heads/${name}`, old: "", new: source.oid });
     },
     onSuccess: () => {
       setName("");
@@ -45,10 +41,7 @@ export function BranchesPage(): ReactNode {
     mutationFn: (branch: string) => {
       const b = branches.find((x) => x.name === branch);
       if (!b) throw new Error(t("branch vanished"));
-      return api("/api/v1/refs", {
-        method: "POST",
-        body: JSON.stringify({ repo, name: `refs/heads/${branch}`, old: b.oid, new: "" }),
-      });
+      return updateRef({ repo, name: `refs/heads/${branch}`, old: b.oid, new: "" });
     },
     onSuccess: invalidate,
     onError,

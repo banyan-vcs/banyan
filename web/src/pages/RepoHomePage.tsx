@@ -10,9 +10,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, qs } from "../api/client";
-import { repoPath } from "../api/repos";
+import { createRepo, listRepos, repoPath } from "../api/repos";
 import { branchesOf, listRefs } from "../api/gitrefs";
-import type { LogResponse, RepoInfo } from "../api/types";
+import type { LogResponse } from "../api/types";
 import { can, useMode } from "../mode";
 import { useT } from "../i18n";
 import { Empty, ErrorBox, Pill, Spinner, shortOid, whenStr } from "../components/ui";
@@ -41,7 +41,7 @@ export function RepoHomePage(): ReactNode {
   // cost no extra request.
   const registry = useQuery({
     queryKey: ["repos"],
-    queryFn: () => api<{ repos: RepoInfo[] }>("/api/v1/repos"),
+    queryFn: listRepos,
   });
   const list = registry.data?.repos ?? [];
   const info = list.find((r) => r.id === repo);
@@ -56,8 +56,7 @@ export function RepoHomePage(): ReactNode {
   });
 
   const createSub = useMutation({
-    mutationFn: (name: string) =>
-      api("/api/v1/repos", { method: "POST", body: JSON.stringify({ name, parent: repo }) }),
+    mutationFn: (name: string) => createRepo({ name, parent: repo }),
     onSuccess: (_d, name) => {
       setSubName("");
       clearSubError();

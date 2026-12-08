@@ -5,10 +5,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { ReactNode } from "react";
-import { api } from "../api/client";
-import { partitionByGroup, type GroupsResponse } from "../api/groups";
+import { deleteGroup, listGroups, partitionByGroup } from "../api/groups";
+import { listRepos } from "../api/repos";
 import { repoHref } from "../repo";
-import type { RepoInfo } from "../api/types";
 import { can, useMode } from "../mode";
 import { useT } from "../i18n";
 import { Empty, ErrorBox, Spinner, whenStr } from "../components/ui";
@@ -19,15 +18,15 @@ export function GroupsPage(): ReactNode {
   const qc = useQueryClient();
   const groups = useQuery({
     queryKey: ["groups"],
-    queryFn: () => api<GroupsResponse>("/api/v1/groups"),
+    queryFn: listGroups,
     retry: false,
   });
   const repos = useQuery({
     queryKey: ["repos"],
-    queryFn: () => api<{ repos: RepoInfo[] }>("/api/v1/repos"),
+    queryFn: listRepos,
   });
   const del = useMutation({
-    mutationFn: (name: string) => api(`/api/v1/groups/${encodeURIComponent(name)}`, { method: "DELETE" }),
+    mutationFn: (name: string) => deleteGroup(name),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["groups"] });
       qc.invalidateQueries({ queryKey: ["repos"] });
