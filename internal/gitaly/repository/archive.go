@@ -106,16 +106,16 @@ func (rs *repositoryService) GetArchive(req *gitalypb.GetArchiveRequest, stream 
 	})
 	switch req.GetFormat() {
 	case gitalypb.GetArchiveRequest_ZIP:
-		return kit.WriteZipArchive(out, entries, prefix, when, name, rs.Base)
+		return kit.WriteZipArchive(ctx, out, entries, prefix, when, name, rs.Base)
 	case gitalypb.GetArchiveRequest_TAR_GZ:
 		zw := gzip.NewWriter(out)
 		zw.Header.OS = 3 // gzip -n matches git's compressor byte for byte
-		if err := kit.WriteTarArchive(zw, entries, prefix, when, commitOID, name, rs.Base); err != nil {
+		if err := kit.WriteTarArchive(ctx, zw, entries, prefix, when, commitOID, name, rs.Base); err != nil {
 			return err
 		}
 		return zw.Close()
 	default:
-		return kit.WriteTarArchive(out, entries, prefix, when, commitOID, name, rs.Base)
+		return kit.WriteTarArchive(ctx, out, entries, prefix, when, commitOID, name, rs.Base)
 	}
 }
 

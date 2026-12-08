@@ -36,16 +36,16 @@ func (s *Base) RenderArchive(ctx context.Context, name string,
 	when := time.Unix(rec.When, 0).UTC()
 	switch format {
 	case gitalypb.GetArchiveRequest_ZIP:
-		return WriteZipArchive(w, entries, prefix, when, name, s)
+		return WriteZipArchive(ctx, w, entries, prefix, when, name, s)
 	case gitalypb.GetArchiveRequest_TAR_GZ:
 		zw := gzip.NewWriter(w)
 		zw.Header.OS = 3 // gzip -n matches git's compressor byte for byte
-		if err := WriteTarArchive(zw, entries, prefix, when, commitOID, name, s); err != nil {
+		if err := WriteTarArchive(ctx, zw, entries, prefix, when, commitOID, name, s); err != nil {
 			return err
 		}
 		return zw.Close()
 	default:
-		return WriteTarArchive(w, entries, prefix, when, commitOID, name, s)
+		return WriteTarArchive(ctx, w, entries, prefix, when, commitOID, name, s)
 	}
 }
 
@@ -219,7 +219,10 @@ func entryTarMode(e archiveEntry) int64 {
 	}
 }
 
-func WriteTarArchive(w io.Writer, entries []archiveEntry, prefix string, when time.Time, commitOID model.OID, repo string, b *Base) error {
+func WriteTarArchive(ctx context.Context, w io.Writer, entries []archiveEntry, prefix string, when time.Time, commitOID model.OID, repo string, b *Base) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	t := &tarWriter{w: w}
 	// pax_global_header carries the commit id as a pax comment record, the
 	// same "52 comment=<oid>\n" body git emits.
@@ -230,7 +233,6 @@ func WriteTarArchive(w io.Writer, entries []archiveEntry, prefix string, when ti
 	if err := t.data([]byte(pax)); err != nil {
 		return err
 	}
-	lookup := b.Objects.Lookup(repo)
 	full := func(path string) string {
 		if prefix == "" {
 			return path
@@ -244,6 +246,9 @@ func WriteTarArchive(w io.Writer, entries []archiveEntry, prefix string, when ti
 		}
 	}
 	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		name := full(e.path)
 		mode := entryTarMode(e)
 		switch {
@@ -252,22 +257,31 @@ func WriteTarArchive(w io.Writer, entries []archiveEntry, prefix string, when ti
 				return err
 			}
 		case e.mode == "120000":
-			_, raw, err := b.Objects.Raw(context.Background(), repo, e.oid)
+			_, raw, err := b.Objects.Raw(ctx, repo, e.oid)
 			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				continue
 			}
 			if err := t.header(name, mode, 0, when.Unix(), '2', string(raw)); err != nil {
 				return err
 			}
 		default:
-			tree, err := lookup.Blob(e.oid)
+			typ, blob, err := b.Objects.Raw(ctx, repo, e.oid)
 			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				continue
 			}
-			if err := t.header(name, mode, int64(len(tree)), when.Unix(), '0', ""); err != nil {
+			if typ != model.BlobType {
+				continue
+			}
+			if err := t.header(name, mode, int64(len(blob)), when.Unix(), '0', ""); err != nil {
 				return err
 			}
-			if err := t.data(tree); err != nil {
+			if err := t.data(blob); err != nil {
 				return err
 			}
 		}
@@ -284,7 +298,10 @@ func WriteTarArchive(w io.Writer, entries []archiveEntry, prefix string, when ti
 
 // ---- zip writer: entry-level git semantics on the standard library ----
 
-func WriteZipArchive(w io.Writer, entries []archiveEntry, prefix string, when time.Time, repo string, b *Base) error {
+func WriteZipArchive(ctx context.Context, w io.Writer, entries []archiveEntry, prefix string, when time.Time, repo string, b *Base) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	zw := zip.NewWriter(w)
 	full := func(path string) string {
 		if prefix == "" {
@@ -300,8 +317,10 @@ func WriteZipArchive(w io.Writer, entries []archiveEntry, prefix string, when ti
 			return err
 		}
 	}
-	ctx := context.Background()
 	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		name := full(e.path)
 		switch {
 		case e.isDir:
@@ -313,6 +332,9 @@ func WriteZipArchive(w io.Writer, entries []archiveEntry, prefix string, when ti
 		case e.mode == "120000":
 			_, raw, err := b.Objects.Raw(ctx, repo, e.oid)
 			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				continue
 			}
 			fh := &zip.FileHeader{Name: name, Modified: when, Method: zip.Deflate}
@@ -327,6 +349,9 @@ func WriteZipArchive(w io.Writer, entries []archiveEntry, prefix string, when ti
 		default:
 			_, data, err := b.Objects.Raw(ctx, repo, e.oid)
 			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				continue
 			}
 			fh := &zip.FileHeader{Name: name, Modified: when, Method: zip.Deflate}
