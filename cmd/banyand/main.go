@@ -252,16 +252,7 @@ func runAllInOne(ctx context.Context, cfg *config.Config) {
 	}
 
 	mux := http.NewServeMux()
-	gw := gitwire.NewServer(ms, objects, model.SHA1)
-	api := rpc.NewServer(ms, objects, model.SHA1)
-	api.DiffBlame = gitaly.Engines(ms, objects, model.SHA1, api.Svc)
-	api.SSHAddr, api.WebURL = cfg.SSH.Advertise, cfg.WebURL
-	objects.Addressing = meta.NewAddressing(cfg.Storage.Mode, ms)
-	gw.Convergence = cfg.Workflow.Convergence == "auto"
-	gw.FullCloneMaxBytes = cfg.FullCloneMaxBytes
-	gw.FetchMemBudget = cfg.FetchMemBudget
-	objects.FetchMemBudget = cfg.FetchMemBudget
-	gw.AdvertiseProjections = cfg.AdvertiseProjections
+	gw, api := newFrontends(cfg, ms, objects)
 	switch {
 	case cfg.Auth.Upstream != "":
 		// Console-fronted mode (docs/web/console.md §5): the console (banyand console) control plane
@@ -292,24 +283,7 @@ func runAllInOne(ctx context.Context, cfg *config.Config) {
 			}
 			log.Printf("auth: oauth providers %s (token → each provider's /user, in order)", strings.Join(ids, ", "))
 		}
-		if rs, ok := ms.(meta.SubtreeRuleStore); ok {
-			svc = &auth.SubtreeRulePolicy{Inner: svc, Rules: rs}
-			log.Printf("auth: subtree rules on (runtime directory access rules, docs/gateway/authorization.md §8)")
-		}
-		// The member ledger (docs/design/data-model.md §16): repositories
-		// with members (direct or inherited via their group) admit only
-		// those ranks; ungoverned repositories pass through unchanged.
-		if mm, ok := ms.(meta.MemberStore); ok {
-			svc = &auth.MemberPolicy{Inner: svc, Members: mm}
-			log.Printf("auth: member ledger on (group/repo member governance, docs/design/data-model.md §16)")
-		}
-		// User-managed SSH keys, outermost (docs/gateway/authorization.md
-		// §7a): the console's key table answers the handshake — token-fronted
-		// topologies gain the SSH transport without config-file keys.
-		if sk, ok := ms.(meta.SSHKeyStore); ok {
-			svc = &auth.KeyPolicy{Inner: svc, Keys: sk}
-			log.Printf("auth: user ssh keys on (console-managed key table, docs/gateway/authorization.md §7a)")
-		}
+		svc = decorateAuth(svc, ms)
 		gw.Auth = svc
 		api.Auth = svc
 	case staticPolicy(cfg) != nil || (!cfg.Dev && metaUserStore(ms)):
@@ -353,27 +327,7 @@ func runAllInOne(ctx context.Context, cfg *config.Config) {
 			svc = &auth.TokenPolicy{Inner: policy, Tokens: tr}
 			log.Printf("auth: token layer on (personal access tokens, scopes read/write/admin)")
 		}
-		// Runtime directory access rules narrow the whole stack (docs/gateway/authorization.md
-		// §8): the YAML subtree_access seed stays boot-time only.
-		if rs, ok := ms.(meta.SubtreeRuleStore); ok {
-			svc = &auth.SubtreeRulePolicy{Inner: svc, Rules: rs}
-			log.Printf("auth: subtree rules on (runtime directory access rules, docs/gateway/authorization.md §8)")
-		}
-		// The member ledger, outermost before the keys (docs/design/data-model.md §16): it
-		// decides admission, the inner layers keep shaping what admitted
-		// members may do. Not wired in the console-fronted branch — that
-		// topology syncs its policy from the console snapshot.
-		if mm, ok := ms.(meta.MemberStore); ok {
-			svc = &auth.MemberPolicy{Inner: svc, Members: mm}
-			log.Printf("auth: member ledger on (group/repo member governance, docs/design/data-model.md §16)")
-		}
-		// User-managed SSH keys, outermost (docs/gateway/authorization.md
-		// §7a): the console's key table answers the handshake before the
-		// static policy's config-file keys — both keep working.
-		if sk, ok := ms.(meta.SSHKeyStore); ok {
-			svc = &auth.KeyPolicy{Inner: svc, Keys: sk}
-			log.Printf("auth: user ssh keys on (console-managed key table, docs/gateway/authorization.md §7a)")
-		}
+		svc = decorateAuth(svc, ms)
 		gw.Auth = svc
 		api.Auth = svc
 		log.Printf("auth: enabled (%d users, %d admins)",
@@ -394,6 +348,45 @@ func runAllInOne(ctx context.Context, cfg *config.Config) {
 	if gs != nil {
 		gs.GracefulStop() // in-flight gRPC streams drain after the HTTP face
 	}
+}
+
+// newFrontends constructs and configures the gitwire and JSON RPC frontends
+// shared by all-in-one and gateway roles.
+func newFrontends(cfg *config.Config, ms meta.MetaStore, objects *storage.ObjectService) (*gitwire.Server, *rpc.Server) {
+	gw := gitwire.NewServer(ms, objects, model.SHA1)
+	api := rpc.NewServer(ms, objects, model.SHA1)
+	api.DiffBlame = gitaly.Engines(ms, objects, model.SHA1, api.Svc)
+	api.SSHAddr, api.WebURL = cfg.SSH.Advertise, cfg.WebURL
+	objects.Addressing = meta.NewAddressing(cfg.Storage.Mode, ms)
+	gw.Convergence = cfg.Workflow.Convergence == "auto"
+	gw.FullCloneMaxBytes = cfg.FullCloneMaxBytes
+	gw.FetchMemBudget = cfg.FetchMemBudget
+	objects.FetchMemBudget = cfg.FetchMemBudget
+	gw.AdvertiseProjections = cfg.AdvertiseProjections
+	return gw, api
+}
+
+// decorateAuth wraps an auth.Service with the metadata-plane policy layers in
+// fixed order: SubtreeRule -> Member -> Key.
+func decorateAuth(svc auth.Service, ms meta.MetaStore) auth.Service {
+	if rs, ok := ms.(meta.SubtreeRuleStore); ok {
+		svc = &auth.SubtreeRulePolicy{Inner: svc, Rules: rs}
+		log.Printf("auth: subtree rules on (runtime directory access rules, docs/gateway/authorization.md §8)")
+	}
+	// The member ledger (docs/design/data-model.md §16): repositories
+	// with members (direct or inherited via their group) admit only
+	// those ranks; ungoverned repositories pass through unchanged.
+	if mm, ok := ms.(meta.MemberStore); ok {
+		svc = &auth.MemberPolicy{Inner: svc, Members: mm}
+		log.Printf("auth: member ledger on (group/repo member governance, docs/design/data-model.md §16)")
+	}
+	// User-managed SSH keys, outermost (docs/gateway/authorization.md
+	// §7a): the console's key table answers the handshake.
+	if sk, ok := ms.(meta.SSHKeyStore); ok {
+		svc = &auth.KeyPolicy{Inner: svc, Keys: sk}
+		log.Printf("auth: user ssh keys on (console-managed key table, docs/gateway/authorization.md §7a)")
+	}
+	return svc
 }
 
 // toSSOProviders maps the config's auth.oauth list onto auth providers.
@@ -504,16 +497,7 @@ func runGateway(ctx context.Context, cfg *config.Config) {
 	}
 
 	mux := http.NewServeMux()
-	gw := gitwire.NewServer(ms, objects, model.SHA1)
-	api := rpc.NewServer(ms, objects, model.SHA1)
-	api.DiffBlame = gitaly.Engines(ms, objects, model.SHA1, api.Svc)
-	api.SSHAddr, api.WebURL = cfg.SSH.Advertise, cfg.WebURL
-	objects.Addressing = meta.NewAddressing(cfg.Storage.Mode, ms)
-	gw.Convergence = cfg.Workflow.Convergence == "auto"
-	gw.FullCloneMaxBytes = cfg.FullCloneMaxBytes
-	gw.FetchMemBudget = cfg.FetchMemBudget
-	objects.FetchMemBudget = cfg.FetchMemBudget
-	gw.AdvertiseProjections = cfg.AdvertiseProjections
+	gw, api := newFrontends(cfg, ms, objects)
 	switch {
 	case cfg.Auth.Upstream != "":
 		// Console-fronted mode on the gateway role (docs/web/console.md §5): same
