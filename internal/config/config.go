@@ -386,6 +386,20 @@ func LoadFromFlags(src FlagSource) (*Config, error) {
 
 // normalize validates cross-field consistency and fills derived defaults.
 func (c *Config) normalize() error {
+	for _, step := range []func() error{
+		c.normalizeCore,
+		c.normalizeAuth,
+		c.normalizeRoleRequirements,
+		c.normalizeObservabilityAndGitaly,
+	} {
+		if err := step(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Config) normalizeCore() error {
 	if c.Role == "" {
 		c.Role = "all-in-one"
 	}
@@ -454,6 +468,10 @@ func (c *Config) normalize() error {
 	if c.DefaultR < 1 {
 		c.DefaultR = 1
 	}
+	return nil
+}
+
+func (c *Config) normalizeAuth() error {
 	if len(c.Auth.ProtectedBranches) > 0 {
 		return fmt.Errorf("config: auth.protected_branches is retired — protect a branch with `banyan branch rule set <branch>`, then remove the key (docs/design/branch-protection.md §7)")
 	}
@@ -530,6 +548,10 @@ func (c *Config) normalize() error {
 			return fmt.Errorf("config: gitaly.listen requires gitaly.token in production mode; set dev: true for an unauthenticated frontend")
 		}
 	}
+	return nil
+}
+
+func (c *Config) normalizeRoleRequirements() error {
 	switch c.Role {
 	case "gateway":
 		if c.RefsAddr == "" {
@@ -552,6 +574,10 @@ func (c *Config) normalize() error {
 		// hold packs locally (all-in-one/storage) or never fetch them (refs).
 		return fmt.Errorf("config: cache.pack_dir is only meaningful for role gateway")
 	}
+	return nil
+}
+
+func (c *Config) normalizeObservabilityAndGitaly() error {
 	if c.Debug.MutexProfileFraction < 0 || c.Debug.BlockProfileRateNs < 0 {
 		return fmt.Errorf("config: debug profile rates must not be negative")
 	}
