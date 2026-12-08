@@ -194,19 +194,40 @@ func stackPush(wsRoot, message string, paths []string, stdout, stderr io.Writer)
 	if err != nil {
 		return cmdErr(stderr, err)
 	}
-	selects := func(rel string) bool {
-		if len(paths) == 0 {
-			return true
-		}
-		for _, p := range paths {
-			p = strings.TrimSuffix(filepath.ToSlash(p), "/")
-			if rel == p || strings.HasPrefix(rel, p+"/") {
-				return true
-			}
-		}
-		return false
+	selected, dirty, unmatched := selectDirtyPaths(st, paths)
+	if len(unmatched) > 0 {
+		return usageErr(stderr, "stack push: no dirty change matches %q (status first)", strings.Join(unmatched, ", "))
 	}
-	dirty := map[string]string{} // rel → M | D | ?
+	if len(selected) == 0 {
+		fmt.Fprintln(stdout, "nothing to stack, working tree clean")
+		return 0
+	}
+
+	doc, err := loadStack(ws.root)
+	if err != nil {
+		return cmdErr(stderr, err)
+	}
+	entry, nDelete, err := captureStackEntry(ws, doc.Next, message, selected, dirty)
+	if err != nil {
+		return cmdErr(stderr, err)
+	}
+	if err := revertCapturedPaths(ws, selected, dirty); err != nil {
+		return cmdErr(stderr, err)
+	}
+
+	doc.Next++
+	doc.Entries = append(doc.Entries, entry)
+	if err := doc.save(ws.root); err != nil {
+		return cmdErr(stderr, err)
+	}
+	files := len(entry.Changes) - nDelete
+	fmt.Fprintf(stdout, "stacked #%d %q (%d files, %d deletions) — paths reverted locally\n",
+		entry.ID, message, files, nDelete)
+	return 0
+}
+
+func selectDirtyPaths(st *status, paths []string) (selected []string, dirty map[string]string, unmatched []string) {
+	dirty = map[string]string{} // rel → M | D | ?
 	for _, p := range st.Modified {
 		dirty[p] = "M"
 	}
@@ -221,7 +242,19 @@ func stackPush(wsRoot, message string, paths []string, stdout, stderr io.Writer)
 		rels = append(rels, rel)
 	}
 	sort.Strings(rels)
-	var selected, unmatched []string
+
+	selects := func(rel string) bool {
+		if len(paths) == 0 {
+			return true
+		}
+		for _, p := range paths {
+			p = strings.TrimSuffix(filepath.ToSlash(p), "/")
+			if rel == p || strings.HasPrefix(rel, p+"/") {
+				return true
+			}
+		}
+		return false
+	}
 	for _, rel := range rels {
 		if selects(rel) {
 			selected = append(selected, rel)
@@ -241,21 +274,13 @@ func stackPush(wsRoot, message string, paths []string, stdout, stderr io.Writer)
 				unmatched = append(unmatched, p)
 			}
 		}
-		if len(unmatched) > 0 {
-			return usageErr(stderr, "stack push: no dirty change matches %q (status first)", strings.Join(unmatched, ", "))
-		}
 	}
-	if len(selected) == 0 {
-		fmt.Fprintln(stdout, "nothing to stack, working tree clean")
-		return 0
-	}
+	return selected, dirty, unmatched
+}
 
-	doc, err := loadStack(ws.root)
-	if err != nil {
-		return cmdErr(stderr, err)
-	}
+func captureStackEntry(ws *workspace, id int, message string, selected []string, dirty map[string]string) (stackEntry, int, error) {
 	entry := stackEntry{
-		ID:      doc.Next,
+		ID:      id,
 		Message: message,
 		Created: time.Now().Format(time.RFC3339),
 		Base:    ws.man.Commit,
@@ -267,38 +292,41 @@ func stackPush(wsRoot, message string, paths []string, stdout, stderr io.Writer)
 			entry.Changes = append(entry.Changes, stackChange{Path: rel, Delete: true})
 			nDelete++
 		case "M":
-			data, rerr := os.ReadFile(filepath.Join(ws.root, filepath.FromSlash(rel)))
-			if rerr != nil {
-				return cmdErr(stderr, rerr)
+			data, err := os.ReadFile(filepath.Join(ws.root, filepath.FromSlash(rel)))
+			if err != nil {
+				return stackEntry{}, 0, err
 			}
-			ch, cerr := stackCapture(ws.root, rel, data, ws.man.Files[rel].Mode)
-			if cerr != nil {
-				return cmdErr(stderr, cerr)
+			ch, err := stackCapture(ws.root, rel, data, ws.man.Files[rel].Mode)
+			if err != nil {
+				return stackEntry{}, 0, err
 			}
 			entry.Changes = append(entry.Changes, *ch)
 		case "?":
 			full := filepath.Join(ws.root, filepath.FromSlash(rel))
-			data, rerr := os.ReadFile(full)
-			if rerr != nil {
-				return cmdErr(stderr, rerr)
+			data, err := os.ReadFile(full)
+			if err != nil {
+				return stackEntry{}, 0, err
 			}
 			mode := "100644"
 			if info, serr := os.Stat(full); serr == nil && info.Mode().Perm()&0o111 != 0 {
 				mode = "100755"
 			}
-			ch, cerr := stackCapture(ws.root, rel, data, mode)
-			if cerr != nil {
-				return cmdErr(stderr, cerr)
+			ch, err := stackCapture(ws.root, rel, data, mode)
+			if err != nil {
+				return stackEntry{}, 0, err
 			}
 			entry.Changes = append(entry.Changes, *ch)
 		}
 	}
+	return entry, nDelete, nil
+}
 
-	// Revert the captured paths locally: tracked content comes back from the
-	// manifest OID (cache first, server backfill on a pruned cache — the
-	// same source apply uses); untracked files are removed (their bytes are
-	// now safe in the stack).
-	var client *client
+// revertCapturedPaths reverts captured paths locally: tracked content comes
+// back from the manifest OID (cache first, server backfill on a pruned cache —
+// the same source apply uses); untracked files are removed (their bytes are
+// now safe in the stack).
+func revertCapturedPaths(ws *workspace, selected []string, dirty map[string]string) error {
+	var c *client
 	for _, rel := range selected {
 		if dirty[rel] == "?" {
 			_ = os.Remove(filepath.Join(ws.root, filepath.FromSlash(rel)))
@@ -309,31 +337,23 @@ func stackPush(wsRoot, message string, paths []string, stdout, stderr io.Writer)
 			continue
 		}
 		var data []byte
-		if cached, gerr := ws.cacheGet(fs.OID); gerr {
+		if cached, ok := ws.cacheGet(fs.OID); ok {
 			data = cached
 		} else {
-			if client == nil {
-				client = wsClient(ws)
+			if c == nil {
+				c = wsClient(ws)
 			}
-			if data, err = client.getObject(ws.cfg.Repo, fs.OID); err != nil {
-				return cmdErr(stderr, err)
+			var err error
+			if data, err = c.getObject(ws.cfg.Repo, fs.OID); err != nil {
+				return err
 			}
 			ws.cachePut(fs.OID, data)
 		}
 		if err := writeFileState(ws.root, rel, data, fs.Mode); err != nil {
-			return cmdErr(stderr, err)
+			return err
 		}
 	}
-
-	doc.Next++
-	doc.Entries = append(doc.Entries, entry)
-	if err := doc.save(ws.root); err != nil {
-		return cmdErr(stderr, err)
-	}
-	files := len(entry.Changes) - nDelete
-	fmt.Fprintf(stdout, "stacked #%d %q (%d files, %d deletions) — paths reverted locally\n",
-		entry.ID, message, files, nDelete)
-	return 0
+	return nil
 }
 
 // stackCapture stores one blob in stack-blobs/ and returns the change record.
@@ -482,41 +502,10 @@ func stackCommit(wsRoot string, wantID int, stdout, stderr io.Writer) int {
 	c := wsClient(ws)
 	name, email := defaultAuthor()
 	landed := 0
-	flush := func() int {
-		if err := doc.save(ws.root); err != nil {
-			return cmdErr(stderr, err)
-		}
-		if err := ws.save(); err != nil {
-			return cmdErr(stderr, err)
-		}
-		doc.gcStackBlobs(ws.root)
-		return -1
-	}
 	for _, e := range land {
-		var changes []map[string]any
-		var uploads []cliproto.ObjectRecord
-		uploaded := map[string]bool{}
-		blobs := map[string][]byte{}
-		var gone []string // removals the base no longer has: done upstream
-		for _, ch := range e.Changes {
-			if ch.Delete {
-				if _, there := ws.man.Files[ch.Path]; !there {
-					gone = append(gone, ch.Path)
-					continue
-				}
-				changes = append(changes, map[string]any{"path": ch.Path, "delete": true})
-				continue
-			}
-			changes = append(changes, map[string]any{"path": ch.Path, "blob": ch.Blob, "mode": ch.Mode})
-			if !uploaded[ch.Blob] {
-				uploaded[ch.Blob] = true
-				data, rerr := os.ReadFile(stackBlobPath(ws.root, ch.Blob))
-				if rerr != nil {
-					return cmdErr(stderr, rerr)
-				}
-				blobs[ch.Blob] = data
-				uploads = append(uploads, cliproto.ObjectRecord{OID: ch.Blob, Type: "blob", Data: data})
-			}
+		changes, uploads, blobs, gone, err := prepareStackChanges(ws, e)
+		if err != nil {
+			return cmdErr(stderr, err)
 		}
 		if len(uploads) > 0 {
 			if err := c.putObjects(ws.cfg.Repo, uploads); err != nil {
@@ -535,8 +524,8 @@ func stackCommit(wsRoot string, wantID int, stdout, stderr io.Writer) int {
 		res, cerr := c.commit(ws.cfg.Repo, ws.cfg.Sub, ws.cfg.Branch, ws.man.Commit, e.Message, name, email, changes)
 		if cerr != nil {
 			if isConflictErr(cerr) {
-				if code := flush(); code >= 0 {
-					return code
+				if err := flushStackState(ws, doc); err != nil {
+					return cmdErr(stderr, err)
 				}
 				fmt.Fprintln(stderr, "conflict: base moved — run `banyan pull`, then retry `banyan stack commit`")
 				fmt.Fprintln(stderr, "error:", cerr)
@@ -544,33 +533,74 @@ func stackCommit(wsRoot string, wantID int, stdout, stderr io.Writer) int {
 			}
 			return cmdErr(stderr, cerr)
 		}
-		// Landing restores the entry to the working tree too: push reverted
-		// these paths away, so the checkout and the manifest advance together
-		// (the same contract runCommit applies). Local writes are best-effort
-		// behind the server's truth — status surfaces any drift.
-		for _, ch := range e.Changes {
-			if ch.Delete {
-				delete(ws.man.Files, ch.Path)
-				if rerr := os.Remove(filepath.Join(ws.root, filepath.FromSlash(ch.Path))); rerr != nil && !os.IsNotExist(rerr) {
-					fmt.Fprintf(stderr, "warning: remove %s: %v\n", ch.Path, rerr)
-				}
-				continue
-			}
-			if werr := writeFileState(ws.root, ch.Path, blobs[ch.Blob], ch.Mode); werr != nil {
-				fmt.Fprintf(stderr, "warning: restore %s: %v\n", ch.Path, werr)
-			}
-			ws.man.Files[ch.Path] = fileState{OID: ch.Blob, Mode: ch.Mode}
-		}
-		ws.man.Commit, ws.man.Tree = res.Head, res.Tree
+		applyLandedEntry(ws, e, blobs, res.Head, res.Tree, stderr)
 		if i := doc.byID(e.ID); i >= 0 {
 			doc.Entries = append(doc.Entries[:i], doc.Entries[i+1:]...)
 		}
 		landed++
 		fmt.Fprintf(stdout, "landed #%d %q → %s\n", e.ID, e.Message, short(res.Head))
 	}
-	if code := flush(); code >= 0 {
-		return code
+	if err := flushStackState(ws, doc); err != nil {
+		return cmdErr(stderr, err)
 	}
 	fmt.Fprintf(stdout, "landed %d entr%s, stack: %d left\n", landed, map[bool]string{true: "y", false: "ies"}[landed == 1], len(doc.Entries))
 	return 0
+}
+
+func flushStackState(ws *workspace, doc *stackDoc) error {
+	if err := doc.save(ws.root); err != nil {
+		return err
+	}
+	if err := ws.save(); err != nil {
+		return err
+	}
+	doc.gcStackBlobs(ws.root)
+	return nil
+}
+
+func prepareStackChanges(ws *workspace, e stackEntry) (changes []map[string]any, uploads []cliproto.ObjectRecord, blobs map[string][]byte, gone []string, err error) {
+	uploaded := map[string]bool{}
+	blobs = map[string][]byte{}
+	for _, ch := range e.Changes {
+		if ch.Delete {
+			if _, there := ws.man.Files[ch.Path]; !there {
+				gone = append(gone, ch.Path)
+				continue
+			}
+			changes = append(changes, map[string]any{"path": ch.Path, "delete": true})
+			continue
+		}
+		changes = append(changes, map[string]any{"path": ch.Path, "blob": ch.Blob, "mode": ch.Mode})
+		if !uploaded[ch.Blob] {
+			uploaded[ch.Blob] = true
+			data, rerr := os.ReadFile(stackBlobPath(ws.root, ch.Blob))
+			if rerr != nil {
+				return nil, nil, nil, nil, rerr
+			}
+			blobs[ch.Blob] = data
+			uploads = append(uploads, cliproto.ObjectRecord{OID: ch.Blob, Type: "blob", Data: data})
+		}
+	}
+	return changes, uploads, blobs, gone, nil
+}
+
+// applyLandedEntry restores the entry to the working tree too: push reverted
+// these paths away, so the checkout and the manifest advance together (the
+// same contract runCommit applies). Local writes are best-effort behind the
+// server's truth — status surfaces any drift.
+func applyLandedEntry(ws *workspace, e stackEntry, blobs map[string][]byte, head, tree string, stderr io.Writer) {
+	for _, ch := range e.Changes {
+		if ch.Delete {
+			delete(ws.man.Files, ch.Path)
+			if rerr := os.Remove(filepath.Join(ws.root, filepath.FromSlash(ch.Path))); rerr != nil && !os.IsNotExist(rerr) {
+				fmt.Fprintf(stderr, "warning: remove %s: %v\n", ch.Path, rerr)
+			}
+			continue
+		}
+		if werr := writeFileState(ws.root, ch.Path, blobs[ch.Blob], ch.Mode); werr != nil {
+			fmt.Fprintf(stderr, "warning: restore %s: %v\n", ch.Path, werr)
+		}
+		ws.man.Files[ch.Path] = fileState{OID: ch.Blob, Mode: ch.Mode}
+	}
+	ws.man.Commit, ws.man.Tree = head, tree
 }

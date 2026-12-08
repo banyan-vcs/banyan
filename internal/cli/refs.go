@@ -295,74 +295,21 @@ func renameBranch(r *remote, out output, oldName, newName string) error {
 		return &usageError{fmt.Sprintf("%s%s is the default branch of %s and cannot be renamed", headsPrefix, oldName, r.repo)}
 	}
 
-	// The rule on every timeline the old name is ruled on follows the
-	// branch. A rule on the new name would be overwritten by it — the name
-	// may be ruled before the branch exists — so such a rename is refused.
-	all, err := r.branchRules()
+	rules, err := auditRenameRules(r, oldName, newName)
 	if err != nil {
 		return err
 	}
-	var rules, taken []apitypes.BranchRule
-	for _, rule := range all {
-		switch rule.Branch {
-		case oldName:
-			rules = append(rules, rule)
-		case newName:
-			taken = append(taken, rule)
-		}
-	}
-	if len(taken) > 0 {
-		return &usageError{fmt.Sprintf("rename: %s%s already has a rule, which the rename would overwrite — remove it first or choose another name",
-			headsPrefix, newName)}
-	}
-	if len(rules) > 0 {
-		var standing apitypes.RepoOwnerResponse
-		if _, err := r.client.call(http.MethodGet, r.repoPath("/owner"), nil, &standing); err != nil {
-			return err
-		}
-		if standing.ViewerRank != apitypes.RepoRankOwner && standing.ViewerRank != apitypes.RepoRankAdmin {
-			return &usageError{fmt.Sprintf("rename: %s%s has a rule, so the repository owner or a service administrator renames it; you stand as a %s in %s",
-				headsPrefix, oldName, standing.ViewerRank, r.repo)}
-		}
-	}
-	// moveRule sets one of the rules on the new name, or removes it from the
-	// old one. The timeline it sits on follows it.
-	moveRule := func(method, branch string, rule apitypes.BranchRule, body any) error {
-		sub := ""
-		if rule.Anchor != "/" {
-			sub = rule.Anchor
-		}
-		_, err := r.client.call(method, rulePath(r, sub, "/"+escapePath(branch)), body, nil)
+	if err := carryBranchRules(r, newName, rules); err != nil {
 		return err
-	}
-	carry := func(rule apitypes.BranchRule) error {
-		return moveRule(http.MethodPut, newName, rule, apitypes.BranchRuleWrite{
-			DirectPush: stringPtr(string(rule.DirectPush)), Delete: stringPtr(string(rule.Delete)),
-			ForcePush: &rule.ForcePush, Approvals: &rule.Approvals,
-		})
-	}
-	uncarry := func() {
-		for _, rule := range rules {
-			_ = moveRule(http.MethodDelete, newName, rule, nil)
-		}
-	}
-
-	// The rule lands on the new name first: a refused write here leaves
-	// nothing behind.
-	for _, rule := range rules {
-		if err := carry(rule); err != nil {
-			uncarry()
-			return fmt.Errorf("rename: carrying the rule to %s%s: %w", headsPrefix, newName, err)
-		}
 	}
 	if _, err := r.client.call(http.MethodPost, "/api/v1/refs", apitypes.UpdateRefRequest{
 		Repo: r.repo, Name: headsPrefix + newName, Old: "", New: head,
 	}, nil); err != nil {
-		uncarry()
+		uncarryBranchRules(r, newName, rules)
 		return err
 	}
 	for _, rule := range rules {
-		if err := moveRule(http.MethodDelete, oldName, rule, nil); err != nil {
+		if err := moveBranchRule(r, http.MethodDelete, oldName, rule, nil); err != nil {
 			return fmt.Errorf("%s%s was created and carries the rule, but the rule stayed on %s%s too: %w",
 				headsPrefix, newName, headsPrefix, oldName, err)
 		}
@@ -382,6 +329,70 @@ func renameBranch(r *remote, out output, oldName, newName string) error {
 	}
 	fmt.Fprintf(out.stdout, "renamed %s%s -> %s%s (%s)\n", headsPrefix, oldName, headsPrefix, newName, short(head))
 	return nil
+}
+
+// auditRenameRules collects the rules on oldName, refuses if newName already
+// has a rule, and verifies that the caller is allowed to carry rules.
+func auditRenameRules(r *remote, oldName, newName string) ([]apitypes.BranchRule, error) {
+	all, err := r.branchRules()
+	if err != nil {
+		return nil, err
+	}
+	var rules, taken []apitypes.BranchRule
+	for _, rule := range all {
+		switch rule.Branch {
+		case oldName:
+			rules = append(rules, rule)
+		case newName:
+			taken = append(taken, rule)
+		}
+	}
+	if len(taken) > 0 {
+		return nil, &usageError{fmt.Sprintf("rename: %s%s already has a rule, which the rename would overwrite — remove it first or choose another name",
+			headsPrefix, newName)}
+	}
+	if len(rules) > 0 {
+		var standing apitypes.RepoOwnerResponse
+		if _, err := r.client.call(http.MethodGet, r.repoPath("/owner"), nil, &standing); err != nil {
+			return nil, err
+		}
+		if standing.ViewerRank != apitypes.RepoRankOwner && standing.ViewerRank != apitypes.RepoRankAdmin {
+			return nil, &usageError{fmt.Sprintf("rename: %s%s has a rule, so the repository owner or a service administrator renames it; you stand as a %s in %s",
+				headsPrefix, oldName, standing.ViewerRank, r.repo)}
+		}
+	}
+	return rules, nil
+}
+
+// moveBranchRule sets one rule on a branch, or removes it. The timeline it
+// sits on follows it.
+func moveBranchRule(r *remote, method, branch string, rule apitypes.BranchRule, body any) error {
+	sub := ""
+	if rule.Anchor != "/" {
+		sub = rule.Anchor
+	}
+	_, err := r.client.call(method, rulePath(r, sub, "/"+escapePath(branch)), body, nil)
+	return err
+}
+
+func carryBranchRules(r *remote, newName string, rules []apitypes.BranchRule) error {
+	for _, rule := range rules {
+		err := moveBranchRule(r, http.MethodPut, newName, rule, apitypes.BranchRuleWrite{
+			DirectPush: stringPtr(string(rule.DirectPush)), Delete: stringPtr(string(rule.Delete)),
+			ForcePush: &rule.ForcePush, Approvals: &rule.Approvals,
+		})
+		if err != nil {
+			uncarryBranchRules(r, newName, rules)
+			return fmt.Errorf("rename: carrying the rule to %s%s: %w", headsPrefix, newName, err)
+		}
+	}
+	return nil
+}
+
+func uncarryBranchRules(r *remote, newName string, rules []apitypes.BranchRule) {
+	for _, rule := range rules {
+		_ = moveBranchRule(r, http.MethodDelete, newName, rule, nil)
+	}
 }
 
 // stringPtr is a string the contract's optional fields ask for by address.
