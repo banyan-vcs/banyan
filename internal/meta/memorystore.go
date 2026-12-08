@@ -570,6 +570,11 @@ func (m *MemoryMetaStore) PutPack(_ context.Context, repo string, packOID model.
 	if _, ok := m.repos[repo]; !ok {
 		return fmt.Errorf("%w: %s", ErrRepoNotFound, repo)
 	}
+	// The same refusal as the SQL store: a pack nobody holds could never be
+	// read back, and the object index has no node to name for it.
+	if len(nodes) == 0 {
+		return fmt.Errorf("putpack %s/%s: no nodes", repo, packOID)
+	}
 	if m.packs[repo] == nil {
 		m.packs[repo] = map[model.OID][]string{}
 	}

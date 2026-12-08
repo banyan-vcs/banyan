@@ -274,6 +274,15 @@ func runMetaConformance(t *testing.T, m MetaStore) {
 	if err := m.PutPack(ctx, "nope", "p1", oids, []string{"n1"}); !errors.Is(err, ErrRepoNotFound) {
 		t.Fatalf("putpack unknown repo = %v", err)
 	}
+	// A pack with no holder is refused, not recorded: it could never be
+	// read back. The stores must agree on that — the memory store used to
+	// index out of range on the first object instead.
+	if err := m.PutPack(ctx, "r1", "p-no-nodes", []model.OID{"a9"}, nil); err == nil {
+		t.Fatal("putpack without nodes must be refused")
+	}
+	if _, err := m.GetPack(ctx, "r1", "p-no-nodes"); !errors.Is(err, ErrPackNotFound) {
+		t.Fatalf("a refused pack must not be recorded: %v", err)
+	}
 	loc, err := m.LocateObjects(ctx, "r1", []model.OID{"a2", "missing"})
 	if err != nil {
 		t.Fatalf("locate: %v", err)
