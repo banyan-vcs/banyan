@@ -55,17 +55,14 @@ func newLogCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 				q.Set("path", p)
 			}
 			var log apitypes.GetLogResponse
-			_, done, err := r.call(out, http.MethodGet, "/api/v1/log"+r.query(q), nil, &log)
-			if err != nil || done {
-				return err
-			}
-			for _, e := range log.Entries {
-				fmt.Fprintf(out.stdout, "%s %s\n", short(e.Oid), e.Subject)
-			}
-			if len(log.Entries) == 0 {
-				fmt.Fprintln(out.stdout, "(no history)")
-			}
-			return nil
+			return r.callJSON(out, http.MethodGet, "/api/v1/log"+r.query(q), nil, &log, func() {
+				for _, e := range log.Entries {
+					fmt.Fprintf(out.stdout, "%s %s\n", short(e.Oid), e.Subject)
+				}
+				if len(log.Entries) == 0 {
+					fmt.Fprintln(out.stdout, "(no history)")
+				}
+			})
 		}),
 	}
 	cmd.Flags().IntVarP(&limit, "limit", "n", 20, "entries to show")

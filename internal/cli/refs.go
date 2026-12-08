@@ -202,14 +202,11 @@ func createRefFamily(r *remote, out output, f refFamily, name, from, message str
 		}
 		target, kind = oid, "annotated, "
 	}
-	_, done, err := r.call(out, http.MethodPost, "/api/v1/refs", apitypes.UpdateRefRequest{
+	return r.callJSON(out, http.MethodPost, "/api/v1/refs", apitypes.UpdateRefRequest{
 		Repo: r.repo, Name: full, Old: "", New: target,
-	}, nil)
-	if err != nil || done {
-		return err
-	}
-	fmt.Fprintf(out.stdout, "created %s at %s (%sfrom %s)\n", full, short(target), kind, origin)
-	return nil
+	}, nil, func() {
+		fmt.Fprintf(out.stdout, "created %s at %s (%sfrom %s)\n", full, short(target), kind, origin)
+	})
 }
 
 // resolveAdvertised is where a revision names: a branch's or a tag's

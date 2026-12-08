@@ -52,12 +52,10 @@ func newUserPasswordCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command
 				return &exitError{usageErr(stderr, "user password: the new password is %d characters; 8 at least", len(nxt))}
 			}
 			return execAPI(wsRoot, false, stdout, stderr, nil, func(r *remote, out output, _ []string) error {
-				if _, done, err := r.call(out, http.MethodPost, "/api/v1/auth/password",
-					apitypes.ChangePasswordRequest{Current: cur, Next: nxt}, nil); err != nil || done {
-					return err
-				}
-				fmt.Fprintln(out.stdout, "password changed")
-				return nil
+				return r.callJSON(out, http.MethodPost, "/api/v1/auth/password",
+					apitypes.ChangePasswordRequest{Current: cur, Next: nxt}, nil, func() {
+						fmt.Fprintln(out.stdout, "password changed")
+					})
 			})
 		},
 	}
@@ -96,17 +94,12 @@ func newUserResetCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 		Short: "admin: reset one account (random password, shown once)",
 		Args:  cobra.ExactArgs(1),
 		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
-			res, done, err := r.call(out, http.MethodPost, "/api/v1/auth/reset-password", apitypes.ResetPasswordRequest{User: args[0]}, nil)
-			if err != nil || done {
-				return err
-			}
 			var reset apitypes.ResetPasswordResponse
-			if err := res.decode(&reset); err != nil {
-				return err
-			}
-			fmt.Fprintf(out.stdout, "%s's new password (shown once): %s\n", reset.User, reset.Password)
-			fmt.Fprintln(out.stdout, "the account must choose its own password at the next login")
-			return nil
+			return r.callJSON(out, http.MethodPost, "/api/v1/auth/reset-password",
+				apitypes.ResetPasswordRequest{User: args[0]}, &reset, func() {
+					fmt.Fprintf(out.stdout, "%s's new password (shown once): %s\n", reset.User, reset.Password)
+					fmt.Fprintln(out.stdout, "the account must choose its own password at the next login")
+				})
 		}),
 	}
 }

@@ -91,14 +91,11 @@ func newBranchRuleListCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Comma
 		Args:  cobra.NoArgs,
 		RunE: apiRun(wsRoot, true, stdout, stderr, func(r *remote, out output, _ []string) error {
 			var res apitypes.ListBranchRulesResponse
-			_, done, err := r.call(out, http.MethodGet, rulePath(r, sub, ""), nil, &res)
-			if err != nil || done {
-				return err
-			}
-			for _, rule := range res.Rules {
-				printRule(out, rule)
-			}
-			return nil
+			return r.callJSON(out, http.MethodGet, rulePath(r, sub, ""), nil, &res, func() {
+				for _, rule := range res.Rules {
+					printRule(out, rule)
+				}
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&sub, "sub", "", "only the rules on this directory's own timeline, such as /lib")
@@ -238,16 +235,10 @@ The rule has to exist — set makes one.`,
 
 // writeRule sends a rule write and prints the rule the server kept.
 func writeRule(r *remote, out output, method, path string, body any) error {
-	res, done, err := r.call(out, method, path, body, nil)
-	if err != nil || done {
-		return err
-	}
 	var rule apitypes.BranchRule
-	if err := res.decode(&rule); err != nil {
-		return err
-	}
-	printRule(out, rule)
-	return nil
+	return r.callJSON(out, method, path, body, &rule, func() {
+		printRule(out, rule)
+	})
 }
 
 func newBranchRuleDeleteCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
@@ -257,15 +248,13 @@ func newBranchRuleDeleteCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Com
 		Short: "remove the rule of one branch",
 		Args:  cobra.ExactArgs(1),
 		RunE: apiRun(wsRoot, true, stdout, stderr, func(r *remote, out output, args []string) error {
-			if _, done, err := r.call(out, http.MethodDelete, rulePath(r, sub, "/"+escapePath(args[0])), nil, nil); err != nil || done {
-				return err
-			}
-			where := " on " + sub
-			if sub == "" {
-				where = ""
-			}
-			fmt.Fprintf(out.stdout, "removed the rule on %s%s\n", args[0], where)
-			return nil
+			return r.callJSON(out, http.MethodDelete, rulePath(r, sub, "/"+escapePath(args[0])), nil, nil, func() {
+				where := " on " + sub
+				if sub == "" {
+					where = ""
+				}
+				fmt.Fprintf(out.stdout, "removed the rule on %s%s\n", args[0], where)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&sub, "sub", "", "the rule on this directory's own timeline, such as /lib")

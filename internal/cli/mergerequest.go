@@ -58,11 +58,9 @@ holds, which is exit 1.`,
 			Short: v.verb + " it, as the current user",
 			Args:  cobra.ExactArgs(1),
 			RunE: withMR(wsRoot, stdout, stderr, func(r *remote, out output, iid int64, _ []string) error {
-				if _, done, err := r.call(out, v.method, r.repoPath(mrPath(iid, v.suffix)), nil, nil); err != nil || done {
-					return err
-				}
-				fmt.Fprintf(out.stdout, v.line+"\n", iid)
-				return nil
+				return r.callJSON(out, v.method, r.repoPath(mrPath(iid, v.suffix)), nil, nil, func() {
+					fmt.Fprintf(out.stdout, v.line+"\n", iid)
+				})
 			}),
 		})
 	}
@@ -72,16 +70,11 @@ holds, which is exit 1.`,
 		Short: "merge into the target branch",
 		Args:  cobra.ExactArgs(1),
 		RunE: withMR(wsRoot, stdout, stderr, func(r *remote, out output, iid int64, _ []string) error {
-			res, done, err := r.call(out, http.MethodPost, r.repoPath(mrPath(iid, "/merge")), apitypes.MergeMergeRequestRequest{Message: &message}, nil)
-			if err != nil || done {
-				return err
-			}
 			var m apitypes.MergeRequestInfo
-			if err := res.decode(&m); err != nil {
-				return err
-			}
-			fmt.Fprintf(out.stdout, "!%d merged as %s\n", m.Iid, m.MergeCommit)
-			return nil
+			return r.callJSON(out, http.MethodPost, r.repoPath(mrPath(iid, "/merge")),
+				apitypes.MergeMergeRequestRequest{Message: &message}, &m, func() {
+					fmt.Fprintf(out.stdout, "!%d merged as %s\n", m.Iid, m.MergeCommit)
+				})
 		}),
 	}
 	merge.Flags().StringVarP(&message, "message", "m", "", "the merge commit's message (default: the server's)")
@@ -92,16 +85,10 @@ holds, which is exit 1.`,
 			Short: v.verb + " it",
 			Args:  cobra.ExactArgs(1),
 			RunE: withMR(wsRoot, stdout, stderr, func(r *remote, out output, iid int64, _ []string) error {
-				res, done, err := r.call(out, http.MethodPost, r.repoPath(mrPath(iid, v.suffix)), nil, nil)
-				if err != nil || done {
-					return err
-				}
 				var m apitypes.MergeRequestInfo
-				if err := res.decode(&m); err != nil {
-					return err
-				}
-				fmt.Fprintf(out.stdout, "!%d %s\n", m.Iid, v.done) // the verb, not the state it lands in
-				return nil
+				return r.callJSON(out, http.MethodPost, r.repoPath(mrPath(iid, v.suffix)), nil, &m, func() {
+					fmt.Fprintf(out.stdout, "!%d %s\n", m.Iid, v.done) // the verb, not the state it lands in
+				})
 			}),
 		})
 	}
@@ -245,16 +232,10 @@ func newMROpenCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 			if description != "" {
 				req.Description = &description
 			}
-			res, done, err := r.call(out, http.MethodPost, r.repoPath("/merge-requests"), req, nil)
-			if err != nil || done {
-				return err
-			}
 			var m apitypes.MergeRequestInfo
-			if err := res.decode(&m); err != nil {
-				return err
-			}
-			fmt.Fprintf(out.stdout, "!%d %s\n", m.Iid, r.mrURL(r.repo, m.Iid))
-			return nil
+			return r.callJSON(out, http.MethodPost, r.repoPath("/merge-requests"), req, &m, func() {
+				fmt.Fprintf(out.stdout, "!%d %s\n", m.Iid, r.mrURL(r.repo, m.Iid))
+			})
 		}),
 	}
 	cmd.Flags().StringVarP(&description, "description", "d", "", "the merge request's description")
@@ -424,16 +405,10 @@ func newMRCommentCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 			case side != "" || line > 0:
 				return &usageError{"merge-request comment: --side and --line go with --path"}
 			}
-			res, done, err := r.call(out, http.MethodPost, r.repoPath(mrPath(iid, "/comments")), req, nil)
-			if err != nil || done {
-				return err
-			}
 			var c apitypes.MergeRequestComment
-			if err := res.decode(&c); err != nil {
-				return err
-			}
-			fmt.Fprintf(out.stdout, "#%d on !%d\n", c.Id, c.Iid)
-			return nil
+			return r.callJSON(out, http.MethodPost, r.repoPath(mrPath(iid, "/comments")), req, &c, func() {
+				fmt.Fprintf(out.stdout, "#%d on !%d\n", c.Id, c.Iid)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&path, "path", "", "anchor the comment to this file")
@@ -461,16 +436,10 @@ func newMRReviewCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 				}
 				req.Body = &body
 			}
-			res, done, err := r.call(out, http.MethodPost, r.repoPath(mrPath(iid, "/review")), req, nil)
-			if err != nil || done {
-				return err
-			}
 			var c apitypes.MergeRequestComment
-			if err := res.decode(&c); err != nil {
-				return err
-			}
-			fmt.Fprintf(out.stdout, "#%d review %s on !%d\n", c.Id, verdict, c.Iid)
-			return nil
+			return r.callJSON(out, http.MethodPost, r.repoPath(mrPath(iid, "/review")), req, &c, func() {
+				fmt.Fprintf(out.stdout, "#%d review %s on !%d\n", c.Id, verdict, c.Iid)
+			})
 		}),
 	}
 }
@@ -488,12 +457,10 @@ func newMRResolveCmd(wsRoot *string, stdout, stderr io.Writer, verb string) *cob
 			if err != nil {
 				return err
 			}
-			if _, done, err := r.call(out, http.MethodPost, r.repoPath(mrPath(iid, "/comments/"+strconv.FormatInt(id, 10)+"/resolve")),
-				apitypes.ResolveMergeRequestCommentRequest{Resolved: resolved}, nil); err != nil || done {
-				return err
-			}
-			fmt.Fprintf(out.stdout, "%sd #%d on !%d\n", verb, id, iid)
-			return nil
+			return r.callJSON(out, http.MethodPost, r.repoPath(mrPath(iid, "/comments/"+strconv.FormatInt(id, 10)+"/resolve")),
+				apitypes.ResolveMergeRequestCommentRequest{Resolved: resolved}, nil, func() {
+					fmt.Fprintf(out.stdout, "%sd #%d on !%d\n", verb, id, iid)
+				})
 		}),
 	}
 }

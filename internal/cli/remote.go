@@ -137,6 +137,21 @@ func (r *remote) call(out output, method, path string, in, typed any) (res *resp
 	return res, true, out.answer(res.body)
 }
 
+// callJSON runs r.call with dst as its declared answer and calls render to
+// print the human-readable output. The answer is decoded before the machine
+// output check, so a 2xx body that is not the JSON the contract declares is
+// an error under --json and --jq as well, named after the call.
+func (r *remote) callJSON(out output, method, path string, in, dst any, render func()) error {
+	_, done, err := r.call(out, method, path, in, dst)
+	if err != nil || done {
+		return err
+	}
+	if render != nil {
+		render()
+	}
+	return nil
+}
+
 // scoped is the repository a repo-scoped subcommand works on: the
 // positional name when there is one, else the one the flags or the
 // workspace settled.

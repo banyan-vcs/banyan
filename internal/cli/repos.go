@@ -73,16 +73,13 @@ func newRepoCreateCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 				req.Group = &group
 			}
 			var created apitypes.CreateRepoResponse
-			_, done, err := r.call(out, http.MethodPost, "/api/v1/repos", req, &created)
-			if err != nil || done {
-				return err
-			}
-			if created.Parent != "" {
-				fmt.Fprintf(out.stdout, "created %s under %s\n", created.Name, created.Parent)
-			} else {
-				fmt.Fprintf(out.stdout, "created %s\n", created.Name)
-			}
-			return nil
+			return r.callJSON(out, http.MethodPost, "/api/v1/repos", req, &created, func() {
+				if created.Parent != "" {
+					fmt.Fprintf(out.stdout, "created %s under %s\n", created.Name, created.Parent)
+				} else {
+					fmt.Fprintf(out.stdout, "created %s\n", created.Name)
+				}
+			})
 		}),
 	}
 	cmd.Flags().StringVarP(&description, "description", "d", "", "the display one-liner")
@@ -148,12 +145,9 @@ func newRepoDeleteCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, done, err := r.call(out, http.MethodDelete, "/api/v1/repos/"+url.PathEscape(r.repo), nil, nil)
-			if err != nil || done {
-				return err
-			}
-			fmt.Fprintf(out.stdout, "deleted repository %s\n", r.repo)
-			return nil
+			return r.callJSON(out, http.MethodDelete, "/api/v1/repos/"+url.PathEscape(r.repo), nil, nil, func() {
+				fmt.Fprintf(out.stdout, "deleted repository %s\n", r.repo)
+			})
 		}),
 	}
 }
@@ -165,13 +159,10 @@ func newRepoRenameCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 		Args:  cobra.ExactArgs(2),
 		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
 			var renamed apitypes.RenameRepoResponse
-			_, done, err := r.call(out, http.MethodPost, "/api/v1/repos/"+url.PathEscape(args[0])+"/rename",
-				apitypes.RenameRepoRequest{To: args[1]}, &renamed)
-			if err != nil || done {
-				return err
-			}
-			fmt.Fprintf(out.stdout, "renamed %s -> %s\n", renamed.From, renamed.To)
-			return nil
+			return r.callJSON(out, http.MethodPost, "/api/v1/repos/"+url.PathEscape(args[0])+"/rename",
+				apitypes.RenameRepoRequest{To: args[1]}, &renamed, func() {
+					fmt.Fprintf(out.stdout, "renamed %s -> %s\n", renamed.From, renamed.To)
+				})
 		}),
 	}
 }
@@ -187,18 +178,15 @@ func newRepoMembersCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command 
 				return err
 			}
 			var members apitypes.ListRepoMembersResponse
-			_, done, err := r.call(out, http.MethodGet, r.repoPath("/members"), nil, &members)
-			if err != nil || done {
-				return err
-			}
-			for _, m := range members.Members {
-				line := m.User + "\t" + string(m.Rank)
-				if m.ViaGroup != "" {
-					line += "\t(via group " + m.ViaGroup + ")"
+			return r.callJSON(out, http.MethodGet, r.repoPath("/members"), nil, &members, func() {
+				for _, m := range members.Members {
+					line := m.User + "\t" + string(m.Rank)
+					if m.ViaGroup != "" {
+						line += "\t(via group " + m.ViaGroup + ")"
+					}
+					fmt.Fprintln(out.stdout, line)
 				}
-				fmt.Fprintln(out.stdout, line)
-			}
-			return nil
+			})
 		}),
 	}
 }
@@ -260,16 +248,14 @@ func (r *remote) repoAndUser(args []string) (*remote, string, error) {
 
 func setRepoMember(r *remote, out output, user, rank string) error {
 	var answer apitypes.RepoMemberResponse
-	_, done, err := r.call(out, http.MethodPut, r.repoPath("/members"), apitypes.SetRepoMemberRequest{User: user, Rank: rank}, &answer)
-	if err != nil || done {
-		return err
-	}
-	if rank == "" {
-		fmt.Fprintf(out.stdout, "removed %s from %s\n", answer.User, answer.Repo)
-	} else {
-		fmt.Fprintf(out.stdout, "%s is %s of %s\n", answer.User, answer.Rank, answer.Repo)
-	}
-	return nil
+	return r.callJSON(out, http.MethodPut, r.repoPath("/members"),
+		apitypes.SetRepoMemberRequest{User: user, Rank: rank}, &answer, func() {
+			if rank == "" {
+				fmt.Fprintf(out.stdout, "removed %s from %s\n", answer.User, answer.Repo)
+			} else {
+				fmt.Fprintf(out.stdout, "%s is %s of %s\n", answer.User, answer.Rank, answer.Repo)
+			}
+		})
 }
 
 // listRepos prints the registry as a tree: children indent two spaces per
@@ -480,14 +466,11 @@ func groupPath(name, suffix string) string { return "/api/v1/groups/" + url.Path
 func newGroupCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 	list := func(r *remote, out output, _ []string) error {
 		var listing apitypes.ListGroupsResponse
-		_, done, err := r.call(out, http.MethodGet, "/api/v1/groups", nil, &listing)
-		if err != nil || done {
-			return err
-		}
-		for _, g := range listing.Groups {
-			fmt.Fprintf(out.stdout, "%s\t%s\t%s\n", g.Name, g.CreatedBy, g.Description)
-		}
-		return nil
+		return r.callJSON(out, http.MethodGet, "/api/v1/groups", nil, &listing, func() {
+			for _, g := range listing.Groups {
+				fmt.Fprintf(out.stdout, "%s\t%s\t%s\n", g.Name, g.CreatedBy, g.Description)
+			}
+		})
 	}
 	parent := &cobra.Command{
 		Use:   "group",
@@ -514,13 +497,10 @@ asked.`,
 		Args:  cobra.ExactArgs(1),
 		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
 			var created apitypes.CreateGroupResponse
-			_, done, err := r.call(out, http.MethodPost, "/api/v1/groups",
-				apitypes.CreateGroupRequest{Name: args[0], Description: description}, &created)
-			if err != nil || done {
-				return err
-			}
-			fmt.Fprintf(out.stdout, "created group %s\n", created.Name)
-			return nil
+			return r.callJSON(out, http.MethodPost, "/api/v1/groups",
+				apitypes.CreateGroupRequest{Name: args[0], Description: description}, &created, func() {
+					fmt.Fprintf(out.stdout, "created group %s\n", created.Name)
+				})
 		}),
 	}
 	create.Flags().StringVarP(&description, "description", "d", "", "what the group is for")
@@ -531,12 +511,9 @@ asked.`,
 		Short: "delete a group with its members and repository labels",
 		Args:  cobra.ExactArgs(1),
 		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
-			_, done, err := r.call(out, http.MethodDelete, groupPath(args[0], ""), nil, nil)
-			if err != nil || done {
-				return err
-			}
-			fmt.Fprintf(out.stdout, "deleted group %s\n", args[0])
-			return nil
+			return r.callJSON(out, http.MethodDelete, groupPath(args[0], ""), nil, nil, func() {
+				fmt.Fprintf(out.stdout, "deleted group %s\n", args[0])
+			})
 		}),
 	})
 
@@ -546,14 +523,11 @@ asked.`,
 		Args:  cobra.ExactArgs(1),
 		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
 			var members apitypes.ListGroupMembersResponse
-			_, done, err := r.call(out, http.MethodGet, groupPath(args[0], "/members"), nil, &members)
-			if err != nil || done {
-				return err
-			}
-			for _, m := range members.Members {
-				fmt.Fprintf(out.stdout, "%s\t%s\n", m.User, m.Rank)
-			}
-			return nil
+			return r.callJSON(out, http.MethodGet, groupPath(args[0], "/members"), nil, &members, func() {
+				for _, m := range members.Members {
+					fmt.Fprintf(out.stdout, "%s\t%s\n", m.User, m.Rank)
+				}
+			})
 		}),
 	})
 
@@ -591,15 +565,12 @@ administrator's. Every repository labelled with the group inherits it.`,
 
 func setGroupMember(r *remote, out output, group, user, rank string) error {
 	var answer apitypes.GroupMemberResponse
-	_, done, err := r.call(out, http.MethodPut, groupPath(group, "/members"),
-		apitypes.SetGroupMemberRequest{User: user, Rank: rank}, &answer)
-	if err != nil || done {
-		return err
-	}
-	if rank == "" {
-		fmt.Fprintf(out.stdout, "removed %s from group %s\n", answer.User, answer.Group)
-	} else {
-		fmt.Fprintf(out.stdout, "%s is %s of group %s\n", answer.User, answer.Rank, answer.Group)
-	}
-	return nil
+	return r.callJSON(out, http.MethodPut, groupPath(group, "/members"),
+		apitypes.SetGroupMemberRequest{User: user, Rank: rank}, &answer, func() {
+			if rank == "" {
+				fmt.Fprintf(out.stdout, "removed %s from group %s\n", answer.User, answer.Group)
+			} else {
+				fmt.Fprintf(out.stdout, "%s is %s of group %s\n", answer.User, answer.Rank, answer.Group)
+			}
+		})
 }

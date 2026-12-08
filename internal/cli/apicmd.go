@@ -211,15 +211,12 @@ Prints the account name; --json the server's answer.`,
 		Args: cobra.NoArgs,
 		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, _ []string) error {
 			var me apitypes.WhoamiResponse
-			_, done, err := r.call(out, http.MethodGet, "/api/v1/auth/whoami", nil, &me)
-			if err != nil || done {
-				return err
-			}
-			fmt.Fprintln(out.stdout, me.User)
-			if me.MustChange {
-				fmt.Fprintln(out.stdout, "(the account must choose its own password at the next login)")
-			}
-			return nil
+			return r.callJSON(out, http.MethodGet, "/api/v1/auth/whoami", nil, &me, func() {
+				fmt.Fprintln(out.stdout, me.User)
+				if me.MustChange {
+					fmt.Fprintln(out.stdout, "(the account must choose its own password at the next login)")
+				}
+			})
 		}),
 	}
 }

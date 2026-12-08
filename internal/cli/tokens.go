@@ -51,14 +51,11 @@ the caller's.`,
 				q.Set("all", "1")
 			}
 			var list apitypes.ListTokensResponse
-			_, done, err := r.call(out, http.MethodGet, withQuery("/api/v1/auth/tokens", q), nil, &list)
-			if err != nil || done {
-				return err
-			}
-			for _, t := range list.Tokens {
-				fmt.Fprintln(out.stdout, tokenLine(t, all))
-			}
-			return nil
+			return r.callJSON(out, http.MethodGet, withQuery("/api/v1/auth/tokens", q), nil, &list, func() {
+				for _, t := range list.Tokens {
+					fmt.Fprintln(out.stdout, tokenLine(t, all))
+				}
+			})
 		}),
 	}
 	list.Flags().BoolVar(&all, "all", false, "every user's tokens (admin)")
@@ -86,19 +83,13 @@ the caller's.`,
 				s := apitypes.TokenScope(scope)
 				req.Scope = &s
 			}
-			res, done, err := r.call(out, http.MethodPost, "/api/v1/auth/tokens", req, nil)
-			if err != nil || done {
-				return err
-			}
 			var minted apitypes.CreateTokenResponse
-			if err := res.decode(&minted); err != nil {
-				return err
-			}
-			// stdout is the token and nothing else; the record goes to stderr.
-			fmt.Fprintln(out.stdout, minted.Token)
-			fmt.Fprintf(stderr, "name\t%s\nscope\t%s\nexpires\t%s\nhash\t%s\n", args[0], minted.Scope, expiry(minted.Expires), minted.Hash)
-			fmt.Fprintln(stderr, "shown once: it is not listed again — revoke it by its hash")
-			return nil
+			return r.callJSON(out, http.MethodPost, "/api/v1/auth/tokens", req, &minted, func() {
+				// stdout is the token and nothing else; the record goes to stderr.
+				fmt.Fprintln(out.stdout, minted.Token)
+				fmt.Fprintf(stderr, "name\t%s\nscope\t%s\nexpires\t%s\nhash\t%s\n", args[0], minted.Scope, expiry(minted.Expires), minted.Hash)
+				fmt.Fprintln(stderr, "shown once: it is not listed again — revoke it by its hash")
+			})
 		}),
 	}
 	create.Flags().StringVar(&scope, "scope", "", "read, write or admin (default write; never above your own rank)")
@@ -114,11 +105,9 @@ the caller's.`,
 			if err != nil {
 				return err
 			}
-			if _, done, err := r.call(out, http.MethodDelete, "/api/v1/auth/tokens/"+url.PathEscape(hash), nil, nil); err != nil || done {
-				return err
-			}
-			fmt.Fprintf(out.stdout, "revoked %s\n", hash)
-			return nil
+			return r.callJSON(out, http.MethodDelete, "/api/v1/auth/tokens/"+url.PathEscape(hash), nil, nil, func() {
+				fmt.Fprintf(out.stdout, "revoked %s\n", hash)
+			})
 		}),
 	})
 	return parent
@@ -201,14 +190,11 @@ listed back — a SHA256 fingerprint is the handle.`,
 			Args:  cobra.NoArgs,
 			RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, _ []string) error {
 				var list apitypes.ListSshKeysResponse
-				_, done, err := r.call(out, http.MethodGet, "/api/v1/auth/ssh-keys", nil, &list)
-				if err != nil || done {
-					return err
-				}
-				for _, k := range list.Keys {
-					fmt.Fprintf(out.stdout, "%s\t%s\t%s\t%s\n", k.Fingerprint, k.Type, when(k.AddedAt), k.Comment)
-				}
-				return nil
+				return r.callJSON(out, http.MethodGet, "/api/v1/auth/ssh-keys", nil, &list, func() {
+					for _, k := range list.Keys {
+						fmt.Fprintf(out.stdout, "%s\t%s\t%s\t%s\n", k.Fingerprint, k.Type, when(k.AddedAt), k.Comment)
+					}
+				})
 			}),
 		},
 		&cobra.Command{
@@ -232,16 +218,10 @@ listed back — a SHA256 fingerprint is the handle.`,
 				if strings.Contains(key, "\n") {
 					return &usageError{"ssh-key add: exactly one key — the line has a newline in it"}
 				}
-				res, done, err := r.call(out, http.MethodPost, "/api/v1/auth/ssh-keys", apitypes.AddSshKeyRequest{Key: key}, nil)
-				if err != nil || done {
-					return err
-				}
 				var added apitypes.AddSshKeyResponse
-				if err := res.decode(&added); err != nil {
-					return err
-				}
-				fmt.Fprintf(out.stdout, "added %s %s %s\n", added.Fingerprint, added.Type, added.Comment)
-				return nil
+				return r.callJSON(out, http.MethodPost, "/api/v1/auth/ssh-keys", apitypes.AddSshKeyRequest{Key: key}, &added, func() {
+					fmt.Fprintf(out.stdout, "added %s %s %s\n", added.Fingerprint, added.Type, added.Comment)
+				})
 			}),
 		},
 		&cobra.Command{
@@ -253,11 +233,9 @@ listed back — a SHA256 fingerprint is the handle.`,
 				if err != nil {
 					return err
 				}
-				if _, done, err := r.call(out, http.MethodDelete, withQuery("/api/v1/auth/ssh-keys", url.Values{"fingerprint": {fp}}), nil, nil); err != nil || done {
-					return err
-				}
-				fmt.Fprintf(out.stdout, "removed %s\n", fp)
-				return nil
+				return r.callJSON(out, http.MethodDelete, withQuery("/api/v1/auth/ssh-keys", url.Values{"fingerprint": {fp}}), nil, nil, func() {
+					fmt.Fprintf(out.stdout, "removed %s\n", fp)
+				})
 			}),
 		},
 	)

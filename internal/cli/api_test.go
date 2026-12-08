@@ -486,6 +486,23 @@ func TestAPIWhoamiAndVersion(t *testing.T) {
 	assert.Contains(t, errb, "error: --jq:")
 }
 
+// A 2xx answer that is not the JSON the command declares is an error under
+// --json and --jq as well, naming the call: the raw bytes are not passed
+// off as the answer.
+func TestAPINonContractAnswerIsAnError(t *testing.T) {
+	_, server := newFake(t, map[string]fakeAnswer{
+		"GET /api/v1/auth/whoami": {status: 200, body: `not json`},
+	})
+	t.Setenv("BANYAN_SERVER", server)
+
+	for _, args := range [][]string{{"whoami"}, {"--json", "whoami"}, {"--jq", ".user", "whoami"}} {
+		out, errb, code := run(t, args...)
+		assert.Equal(t, 2, code, args)
+		assert.Empty(t, out, args)
+		assert.Contains(t, errb, "GET /api/v1/auth/whoami: not the JSON the contract declares", args)
+	}
+}
+
 func TestAPITokenHintOn401(t *testing.T) {
 	_, server := newFake(t, map[string]fakeAnswer{
 		"GET /api/v1/auth/whoami": {status: 401, ctype: "text/plain", body: "authentication required\n"},
