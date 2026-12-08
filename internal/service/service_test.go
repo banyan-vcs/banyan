@@ -169,6 +169,59 @@ func TestFetchTreesDiff(t *testing.T) {
 	assert.Len(t, weird.Blobs, 3)
 }
 
+// TestFetchTreesSparseIncludesNestedDirs verifies cone semantics for sparse
+// Paths: the filter applies only at the view root's top level, so nested
+// directories inside an included top-level directory materialize in full
+// (both full fetch and diff fetch), while excluded top-level directories do
+// not.
+func TestFetchTreesSparseIncludesNestedDirs(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	files := map[string]string{
+		"README":             "root-file",
+		"lib/a.txt":          "lib-a",
+		"lib/nested/s.txt":   "lib-nested-s",
+		"lib/nested/d/x.txt": "lib-deep-x",
+		"docs/guide.md":      "docs-guide",
+		"docs/sub/extra.md":  "docs-sub-extra",
+	}
+	head1, tree1 := commitRoot(t, s, "r-sparse", files)
+	blobOID := func(content string) string {
+		return string(model.ObjectOID(model.BlobType, []byte(content), model.SHA1))
+	}
+
+	full, err := s.FetchTrees(ctx, FetchRequest{Repo: "r-sparse", Paths: []string{"lib"}})
+	require.NoError(t, err)
+	assert.Contains(t, full.Blobs, blobOID("root-file"), "root-level file must materialize")
+	assert.Contains(t, full.Blobs, blobOID("lib-a"), "direct child of included dir must materialize")
+	assert.Contains(t, full.Blobs, blobOID("lib-nested-s"), "nested dir under included dir must materialize")
+	assert.Contains(t, full.Blobs, blobOID("lib-deep-x"), "deeply nested dir under included dir must materialize")
+	assert.NotContains(t, full.Blobs, blobOID("docs-guide"), "excluded top-level dir must be skipped")
+	assert.NotContains(t, full.Blobs, blobOID("docs-sub-extra"), "nested files in excluded dir must be skipped")
+	assert.Len(t, full.Blobs, 4)
+
+	// Diff fetch with sparse Paths: new nested dir under lib materializes,
+	// edits under excluded docs are skipped.
+	putFiles(t, s, "r-sparse", map[string]string{
+		"lib/added/deep/new.txt": "lib-added-new",
+		"docs/changed.md":        "docs-changed",
+	})
+	_, err = s.CreateCommit(ctx, CommitRequest{
+		Repo: "r-sparse", Base: head1, Message: "update both",
+		Changes: changesFor(map[string]string{
+			"lib/added/deep/new.txt": "lib-added-new",
+			"docs/changed.md":        "docs-changed",
+		}),
+	})
+	require.NoError(t, err)
+
+	diff, err := s.FetchTrees(ctx, FetchRequest{Repo: "r-sparse", HaveTree: tree1, Paths: []string{"lib"}})
+	require.NoError(t, err)
+	assert.Contains(t, diff.Blobs, blobOID("lib-added-new"), "new nested dir under included dir must materialize on diff")
+	assert.NotContains(t, diff.Blobs, blobOID("docs-changed"), "excluded top-level dir must be skipped on diff")
+	assert.Len(t, diff.Blobs, 1)
+}
+
 func TestCreateCommitBaseMoved(t *testing.T) {
 	s := newService(t)
 	ctx := context.Background()

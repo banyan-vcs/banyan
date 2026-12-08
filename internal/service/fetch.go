@@ -126,8 +126,8 @@ func (s *Service) FetchTrees(ctx context.Context, req FetchRequest) (*FetchResul
 		return sparse[name]
 	}
 
-	var walk func(oid model.OID)
-	walk = func(oid model.OID) {
+	var walk func(oid model.OID, topLevel bool)
+	walk = func(oid model.OID, topLevel bool) {
 		if !emitTree(oid) {
 			return
 		}
@@ -139,30 +139,30 @@ func (s *Service) FetchTrees(ctx context.Context, req FetchRequest) (*FetchResul
 		// locate in one Meta round trip.
 		children := make([]model.OID, 0, len(t.Entries))
 		for _, e := range t.Entries {
-			if included(e.Name, e.IsDir) {
+			if !topLevel || included(e.Name, e.IsDir) {
 				children = append(children, e.Target)
 			}
 		}
 		s.Objects.Prefetch(ctx, req.Repo, children)
 		for _, e := range t.Entries {
-			if !included(e.Name, e.IsDir) {
+			if topLevel && !included(e.Name, e.IsDir) {
 				continue
 			}
 			if e.IsDir {
-				walk(e.Target)
+				walk(e.Target, false)
 			} else {
 				needBlob(e.Target)
 			}
 		}
 	}
 
-	var diff func(oldOID, newOID model.OID)
-	diff = func(oldOID, newOID model.OID) {
+	var diff func(oldOID, newOID model.OID, topLevel bool)
+	diff = func(oldOID, newOID model.OID, topLevel bool) {
 		if oldOID == newOID {
 			return
 		}
 		if oldOID.IsZero() {
-			walk(newOID) // newly created subtree: full walk
+			walk(newOID, topLevel) // newly created subtree: full walk
 			return
 		}
 		if !emitTree(newOID) {
@@ -171,7 +171,7 @@ func (s *Service) FetchTrees(ctx context.Context, req FetchRequest) (*FetchResul
 		oldTree, oerr := lookup.Tree(oldOID)
 		if oerr != nil {
 			res.Full = true
-			walk(newOID) // old tree unreadable here: degrade to full
+			walk(newOID, topLevel) // old tree unreadable here: degrade to full
 			return
 		}
 		newTree, nerr := lookup.Tree(newOID)
@@ -183,13 +183,16 @@ func (s *Service) FetchTrees(ctx context.Context, req FetchRequest) (*FetchResul
 			oldEntries[e.Name] = e
 		}
 		for _, e := range newTree.Entries {
+			if topLevel && !included(e.Name, e.IsDir) {
+				continue
+			}
 			old, had := oldEntries[e.Name]
 			if e.IsDir {
 				var oldSub model.OID
 				if had && old.IsDir {
 					oldSub = old.Target
 				}
-				diff(oldSub, e.Target)
+				diff(oldSub, e.Target, false)
 				continue
 			}
 			if !had || old.Target != e.Target {
@@ -205,9 +208,9 @@ func (s *Service) FetchTrees(ctx context.Context, req FetchRequest) (*FetchResul
 	}
 
 	if req.HaveTree.IsZero() {
-		walk(tree)
+		walk(tree, true)
 	} else {
-		diff(req.HaveTree, tree)
+		diff(req.HaveTree, tree, true)
 	}
 	return res, nil
 }
