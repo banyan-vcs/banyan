@@ -47,15 +47,12 @@ func newLoginCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 		Use:   "login [server]",
 		Short: "SSH key → 12h session (web approval fallback; no permanent tokens)",
 		Args:  cobra.MaximumNArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: cmdRunArgs(func(args []string) int {
 			if len(args) == 1 {
 				server = args[0]
 			}
-			if code := runLogin(*wsRoot, server, user, status, jsonOut, stdout, stderr); code != 0 {
-				return &exitError{code}
-			}
-			return nil
-		},
+			return runLogin(*wsRoot, server, user, status, jsonOut, stdout, stderr)
+		}),
 	}
 	cmd.Flags().StringVarP(&user, "user", "u", "", "username (default: $USER)")
 	cmd.Flags().BoolVar(&status, "status", false, "report sessions across hosts (network-verified)")
@@ -484,16 +481,13 @@ func newLogoutCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 		Use:   "logout [server]",
 		Short: "drop the stored session credential",
 		Args:  cobra.MaximumNArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: cmdRunArgs(func(args []string) int {
 			server := ""
 			if len(args) == 1 {
 				server = args[0]
 			}
-			if code := runLogout(*wsRoot, server, stdout, stderr); code != 0 {
-				return &exitError{code}
-			}
-			return nil
-		},
+			return runLogout(*wsRoot, server, stdout, stderr)
+		}),
 	}
 }
 

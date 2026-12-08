@@ -92,16 +92,13 @@ func newCloneCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 		Use:   "clone <url>[/tree/<dir>] [dir]",
 		Short: "minimal clone — view tree + checkout blobs, never history",
 		Args:  cobra.RangeArgs(1, 2),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: cmdRunArgs(func(args []string) int {
 			dir := ""
 			if len(args) == 2 {
 				dir = args[1]
 			}
-			if code := runClone(*wsRoot, args[0], dir, sparseCSV, branch, stdout, stderr); code != 0 {
-				return &exitError{code}
-			}
-			return nil
-		},
+			return runClone(*wsRoot, args[0], dir, sparseCSV, branch, stdout, stderr)
+		}),
 	}
 	cmd.Flags().StringVar(&sparseCSV, "sparse", "", "comma-separated subtree filter (download only these paths)")
 	cmd.Flags().StringVarP(&branch, "branch", "b", "", "branch to fetch (default: the repo's default)")
@@ -451,12 +448,9 @@ func newFetchObjectsCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command
 		Use:   "fetch-objects <oid>...",
 		Short: "backfill objects into the cache",
 		Args:  cobra.MinimumNArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
-			if code := runFetchObjects(*wsRoot, args, stdout, stderr); code != 0 {
-				return &exitError{code}
-			}
-			return nil
-		},
+		RunE: cmdRunArgs(func(args []string) int {
+			return runFetchObjects(*wsRoot, args, stdout, stderr)
+		}),
 	}
 }
 

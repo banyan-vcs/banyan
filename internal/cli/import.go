@@ -27,12 +27,9 @@ func newImportCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 		Use:   "import <local-repo> <server-url>",
 		Short: "bulk-migrate a local git repo, segment by segment",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(_ *cobra.Command, args []string) error {
-			if code := runImport(*wsRoot, args[0], args[1], branch, segmentBytesRaw, dryRun, stdout, stderr); code != 0 {
-				return &exitError{code}
-			}
-			return nil
-		},
+		RunE: cmdRunArgs(func(args []string) int {
+			return runImport(*wsRoot, args[0], args[1], branch, segmentBytesRaw, dryRun, stdout, stderr)
+		}),
 	}
 	cmd.Flags().StringVar(&branch, "branch", "main", "the branch to import")
 	cmd.Flags().StringVar(&segmentBytesRaw, "segment-bytes", "3G", "per-push byte budget (K/M/G suffixes, binary)")

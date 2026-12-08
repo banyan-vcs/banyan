@@ -63,6 +63,16 @@ func cmdRun(fn func() int) func(*cobra.Command, []string) error {
 	}
 }
 
+// cmdRunArgs adapts a legacy body taking positional args to a cobra RunE.
+func cmdRunArgs(fn func([]string) int) func(*cobra.Command, []string) error {
+	return func(_ *cobra.Command, args []string) error {
+		if code := fn(args); code != 0 {
+			return &exitError{code}
+		}
+		return nil
+	}
+}
+
 // familyRun keeps the command families' bare/unknown-subcommand posture:
 // their own usage error on stderr and exit 2 (cobra's default for a parent
 // would print help and exit 0).

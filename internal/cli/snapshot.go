@@ -74,12 +74,9 @@ func newSnapshotCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 		Use:   "apply <name>",
 		Short: "restore a checkpoint byte for byte",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
-			if code := snapApply(*wsRoot, args[0], force, stdout, stderr); code != 0 {
-				return &exitError{code}
-			}
-			return nil
-		},
+		RunE: cmdRunArgs(func(args []string) int {
+			return snapApply(*wsRoot, args[0], force, stdout, stderr)
+		}),
 	}
 	apply.Flags().BoolVar(&force, "force", false, "apply onto a dirty tree")
 	parent.AddCommand(apply)
@@ -87,12 +84,9 @@ func newSnapshotCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 		Use:   "drop <name>",
 		Short: "remove a checkpoint",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
-			if code := snapDrop(*wsRoot, args[0], stdout, stderr); code != 0 {
-				return &exitError{code}
-			}
-			return nil
-		},
+		RunE: cmdRunArgs(func(args []string) int {
+			return snapDrop(*wsRoot, args[0], stdout, stderr)
+		}),
 	})
 	return parent
 }

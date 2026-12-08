@@ -130,12 +130,9 @@ func newStackCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 	push := &cobra.Command{
 		Use:   "push -m <message> [path...]",
 		Short: "capture dirty paths as a queued changeset",
-		RunE: func(_ *cobra.Command, args []string) error {
-			if code := stackPush(*wsRoot, message, args, stdout, stderr); code != 0 {
-				return &exitError{code}
-			}
-			return nil
-		},
+		RunE: cmdRunArgs(func(args []string) int {
+			return stackPush(*wsRoot, message, args, stdout, stderr)
+		}),
 	}
 	push.Flags().StringVarP(&message, "message", "m", "", "entry message (required)")
 	parent.AddCommand(push)
@@ -155,35 +152,29 @@ func newStackCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 		Use:   "drop <id>",
 		Short: "remove one queued entry",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: cmdRunArgs(func(args []string) int {
 			id, err := strconv.Atoi(args[0])
 			if err != nil {
-				return &exitError{usageErr(stderr, "stack drop: bad id %q", args[0])}
+				return usageErr(stderr, "stack drop: bad id %q", args[0])
 			}
-			if code := stackDrop(*wsRoot, id, stdout, stderr); code != 0 {
-				return &exitError{code}
-			}
-			return nil
-		},
+			return stackDrop(*wsRoot, id, stdout, stderr)
+		}),
 	})
 	parent.AddCommand(&cobra.Command{
 		Use:   "commit [<id>]",
 		Short: "land entries oldest-first via /api/v1/commit",
 		Args:  cobra.MaximumNArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: cmdRunArgs(func(args []string) int {
 			wantID := 0
 			if len(args) == 1 {
 				id, err := strconv.Atoi(args[0])
 				if err != nil {
-					return &exitError{usageErr(stderr, "stack commit: bad id %q", args[0])}
+					return usageErr(stderr, "stack commit: bad id %q", args[0])
 				}
 				wantID = id
 			}
-			if code := stackCommit(*wsRoot, wantID, stdout, stderr); code != 0 {
-				return &exitError{code}
-			}
-			return nil
-		},
+			return stackCommit(*wsRoot, wantID, stdout, stderr)
+		}),
 	})
 	return parent
 }

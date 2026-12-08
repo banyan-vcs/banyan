@@ -37,16 +37,13 @@ func newHostCmd(stdout, stderr io.Writer) *cobra.Command {
 		Use:   "use [server]",
 		Short: "switch the default server (numbered menu when omitted)",
 		Args:  cobra.MaximumNArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: cmdRunArgs(func(args []string) int {
 			server := ""
 			if len(args) == 1 {
 				server = args[0]
 			}
-			if code := hostUse(server, stdout, stderr); code != 0 {
-				return &exitError{code}
-			}
-			return nil
-		},
+			return hostUse(server, stdout, stderr)
+		}),
 	})
 	return parent
 }
