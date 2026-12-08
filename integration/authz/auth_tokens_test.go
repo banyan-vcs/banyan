@@ -27,6 +27,7 @@ import (
 	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/rpc"
 	"github.com/banyan-vcs/banyan/internal/storage"
+	"github.com/banyan-vcs/banyan/internal/tokenid"
 )
 
 // newTokenServer boots the full plane with the M5 composition: static
@@ -114,7 +115,7 @@ func TestTokenAuthE2E(t *testing.T) {
 	require.Error(t, err, "owner mismatch must reject:\n%s", out)
 
 	// Revocation kills the credential immediately.
-	require.NoError(t, ms.RevokeToken(t.Context(), meta.HashToken(readTok)))
+	require.NoError(t, ms.RevokeToken(t.Context(), tokenid.Hash(readTok)))
 	out, err = support.GitTry("", "-c", "credential.helper=", "clone", "-q", credURL(s, "alice", readTok, "/r/tk.git"), t.TempDir())
 	require.Error(t, err, "revoked token must reject:\n%s", out)
 

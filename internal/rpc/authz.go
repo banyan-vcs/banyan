@@ -14,6 +14,7 @@ import (
 
 	"github.com/banyan-vcs/banyan/internal/auth"
 	"github.com/banyan-vcs/banyan/internal/meta"
+	"github.com/banyan-vcs/banyan/internal/tokenid"
 )
 
 // requireAdmin answers whether the caller may manage repo ("" = global:
@@ -219,7 +220,7 @@ func (s *Server) handleTokens(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, errEnvelope{Error: errBody{Code: "INTERNAL", Message: err.Error()}})
 			return
 		}
-		info.Hash = meta.HashToken(plaintext)
+		info.Hash = tokenid.Hash(plaintext)
 		if err := info.Valid(); err != nil {
 			writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: err.Error()}})
 			return

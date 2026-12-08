@@ -21,6 +21,7 @@ import (
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/storage"
+	"github.com/banyan-vcs/banyan/internal/tokenid"
 )
 
 func newAuthStack(t *testing.T) (*Server, *meta.MemoryMetaStore, *httptest.Server) {
@@ -67,7 +68,7 @@ func TestCLISessionMint(t *testing.T) {
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
 	require.Equal(t, "alice", out.User)
 	require.Greater(t, out.Expires, time.Now().Add(11*time.Hour).Unix(), "a ~12h session, not a permanent PAT")
-	tok, err := ms.TokenByHash(context.Background(), meta.HashToken(out.Token))
+	tok, err := ms.TokenByHash(context.Background(), tokenid.Hash(out.Token))
 	require.NoError(t, err)
 	require.Equal(t, "cli-session", tok.Name)
 	require.Equal(t, meta.ScopeWrite, tok.Scope, "sessions never administer")
@@ -93,7 +94,7 @@ func TestCLISessionMint(t *testing.T) {
 	}
 	require.NoError(t, json.NewDecoder(respL.Body).Decode(&labeled))
 	respL.Body.Close()
-	tokL, err := ms.TokenByHash(context.Background(), meta.HashToken(labeled.Token))
+	tokL, err := ms.TokenByHash(context.Background(), tokenid.Hash(labeled.Token))
 	require.NoError(t, err)
 	require.Equal(t, "cli-session:laptop42DROP", tokL.Name)
 }

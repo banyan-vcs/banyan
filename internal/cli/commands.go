@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/banyan-vcs/banyan/internal/cliproto"
-	"github.com/banyan-vcs/banyan/internal/storage"
+	"github.com/banyan-vcs/banyan/internal/gitdelta"
 )
 
 // Exit codes (docs/client/cli.md §5): 0 ok / 1 conflict / 2 server or usage error / 3 network.
@@ -580,7 +580,7 @@ func resolveDeltas(ws *workspace, c *client, repo string, res *fetchTreesRespons
 		}
 		content := []byte(nil)
 		if base != nil {
-			if applied, aerr := storage.ApplyDelta(base, d.Delta); aerr == nil && len(applied) == d.Size {
+			if applied, aerr := gitdelta.Apply(base, d.Delta); aerr == nil && len(applied) == d.Size {
 				content = applied
 			}
 		}

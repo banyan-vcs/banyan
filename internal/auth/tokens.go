@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/banyan-vcs/banyan/internal/meta"
+	"github.com/banyan-vcs/banyan/internal/tokenid"
 )
 
 // AdminChecker is the optional management-plane extension of Service: the
@@ -75,7 +76,7 @@ func (p *TokenPolicy) identifyToken(user, plaintext string) (Identity, bool) {
 		// panic — a deployment error must not take the API face down.
 		return Identity{}, false
 	}
-	t, err := p.Tokens.TokenByHash(context.Background(), meta.HashToken(plaintext))
+	t, err := p.Tokens.TokenByHash(context.Background(), tokenid.Hash(plaintext))
 	if err != nil || t.Revoked {
 		return Identity{}, false
 	}

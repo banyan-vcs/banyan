@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/banyan-vcs/banyan/internal/auth"
+	"github.com/banyan-vcs/banyan/internal/tokenid"
 )
 
 // --- git traffic (docs/web/console.md §1-§2) ---
@@ -82,7 +83,7 @@ func (s *Server) gitIdentity(r *http.Request) User {
 	if !ok {
 		return User{}
 	}
-	u, err := s.DB.LookupToken(r.Context(), HashToken(tok))
+	u, err := s.DB.LookupToken(r.Context(), tokenid.Hash(tok))
 	if err != nil || (basicUser != "" && basicUser != u.Username) {
 		return User{}
 	}

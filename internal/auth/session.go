@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/banyan-vcs/banyan/internal/meta"
+	"github.com/banyan-vcs/banyan/internal/tokenid"
 )
 
 // SessionTTL is the default session credential lifetime. Long enough for a
@@ -35,7 +36,7 @@ func MintSession(ctx context.Context, tokens meta.TokenRegistry, user string, tt
 		name = "cli-session:" + l
 	}
 	info := meta.TokenInfo{
-		Hash:    meta.HashToken(plain),
+		Hash:    tokenid.Hash(plain),
 		User:    user,
 		Name:    name,
 		Scope:   meta.ScopeWrite,

@@ -34,19 +34,11 @@ type PackIndex struct {
 	OIDOrder []model.OID // sorted order (for iteration)
 }
 
-// RawOIDWidth returns the raw oid byte width for the hash algorithm.
-func RawOIDWidth(algo model.HashAlgo) int {
-	if algo == model.SHA256 {
-		return 32
-	}
-	return 20
-}
-
 // EncodeIdx generates an idx v2 byte stream. CRCs are the per-object crc32
 // values collected at decode time (the Parser's observer feed — the same
 // source git's index-pack uses); a nil map writes zeros.
 func EncodeIdx(algo model.HashAlgo, packOID model.OID, offsets map[model.OID]uint64, crcs map[model.OID]uint32) ([]byte, error) {
-	width := RawOIDWidth(algo)
+	width := algo.RawWidth()
 	oids := make([]string, 0, len(offsets))
 	for o := range offsets {
 		oids = append(oids, string(o))
@@ -104,7 +96,7 @@ func EncodeIdx(algo model.HashAlgo, packOID model.OID, offsets map[model.OID]uin
 // DecodeIdx parses an idx v2, resolving the large-offset table (MSB=1 in
 // the 4-byte offsets column indexes the trailing 8-byte entries).
 func DecodeIdx(b []byte, algo model.HashAlgo) (*PackIndex, error) {
-	width := RawOIDWidth(algo)
+	width := algo.RawWidth()
 	if len(b) < 8+256*4 || string(b[:4]) != idxMagic {
 		return nil, fmt.Errorf("decode idx: bad magic")
 	}

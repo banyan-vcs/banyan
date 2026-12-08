@@ -42,6 +42,14 @@ func (a HashAlgo) WireZero() string {
 	return strings.Repeat("0", 40)
 }
 
+// RawWidth is the object ID's width in bytes.
+func (a HashAlgo) RawWidth() int {
+	if a == SHA256 {
+		return 32
+	}
+	return 20
+}
+
 // OID is a lowercase hex object identifier (40 chars for SHA-1, 64 for SHA-256).
 type OID string
 

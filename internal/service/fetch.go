@@ -3,8 +3,8 @@ package service
 import (
 	"context"
 
+	"github.com/banyan-vcs/banyan/internal/gitdelta"
 	"github.com/banyan-vcs/banyan/internal/model"
-	"github.com/banyan-vcs/banyan/internal/storage"
 )
 
 // TreeService.Fetch: the thin client's one-shot materialization primitive
@@ -229,7 +229,7 @@ func (s *Service) tryDelta(ctx context.Context, req FetchRequest, res *FetchResu
 	if err != nil {
 		return false
 	}
-	d := storage.DiffDelta(old, fresh)
+	d := gitdelta.Diff(old, fresh)
 	if d == nil || len(d)*4 >= len(fresh)*3 {
 		return false
 	}

@@ -5,9 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banyan-vcs/banyan/internal/model"
-	"github.com/banyan-vcs/banyan/internal/storage"
 	"github.com/stretchr/testify/require"
+
+	"github.com/banyan-vcs/banyan/internal/gitdelta"
+	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 func sampleResult() *FetchResult {
@@ -65,14 +66,14 @@ func TestV2Compresses(t *testing.T) {
 }
 
 // Delta records round-trip: the frame carries base oid + result size +
-// the delta program, and storage.ApplyDelta(base, delta) reproduces the
+// the delta program, and gitdelta.Apply(base, delta) reproduces the
 // new blob exactly (the client-side contract of §9 C).
 func TestDeltaRecordRoundTrip(t *testing.T) {
 	base := []byte(strings.Repeat("line of base content for delta testing\n", 4096)) // ~148KiB
 	edited := append(append(append([]byte{}, base[:60000]...), []byte("SMALL EDIT\n")...), base[60000:]...)
 	newOID := string(model.ObjectOID(model.BlobType, edited, model.SHA1))
 	baseOID := string(model.ObjectOID(model.BlobType, base, model.SHA1))
-	delta := storage.DiffDelta(base, edited)
+	delta := gitdelta.Diff(base, edited)
 	require.NotNil(t, delta)
 	require.Less(t, len(delta), 1024, "a small edit in a big file deltas small")
 
@@ -88,7 +89,7 @@ func TestDeltaRecordRoundTrip(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, baseOID, d.Base)
 	require.Equal(t, len(edited), d.Size)
-	applied, err := storage.ApplyDelta(base, d.Delta)
+	applied, err := gitdelta.Apply(base, d.Delta)
 	require.NoError(t, err)
 	require.Equal(t, edited, applied, "delta reproduces the new blob byte-for-byte")
 }

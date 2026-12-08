@@ -1,9 +1,14 @@
-package storage
+// Package gitdelta holds the two halves of git's delta format
+// (pack-format.txt, "The delta data format"): Diff encodes a target
+// against a base, Apply runs the result. The pack writer and extractor
+// meet the thin CLI's downlink records here, so neither the storage
+// engine nor the client owns the format alone.
+package gitdelta
 
-import ()
+import "fmt"
 
 // Git delta ENCODER (pack-format.txt "The delta data format"; the decoder
-// is applyDelta in packobj.go). Mirrors diff-delta.c's structure: fixed
+// is Apply, below). Mirrors diff-delta.c's structure: fixed
 // 16-byte blocks of the base are hashed; the target walks forward, tries
 // block candidates, extends matches (forward to the block-match limit and
 // backward into the pending literal), and emits copy/insert opcodes.
@@ -59,10 +64,10 @@ func buildDeltaIndex(base []byte) deltaIndex {
 	return idx
 }
 
-// DiffDelta computes a git delta transforming base into target. It returns
+// Diff computes a git delta transforming base into target. It returns
 // nil when the inputs cannot benefit (empty base, or the encoded delta is
 // not smaller than the target) — the caller then stores the object whole.
-func DiffDelta(base, target []byte) []byte {
+func Diff(base, target []byte) []byte {
 	if len(base) == 0 || len(target) == 0 {
 		return nil
 	}
@@ -136,7 +141,7 @@ func appendDeltaVarint(out []byte, v uint64) []byte {
 
 // appendDeltaCopy emits one copy opcode: flag bits select WHICH byte
 // positions of the offset (bits 0-3) and size (bits 4-6) are present; each
-// present byte is shifted by its position on decode (see applyDelta).
+// present byte is shifted by its position on decode (see Apply).
 // Zero-valued positions are skipped; at least one offset byte is always
 // present.
 func appendDeltaCopy(out []byte, off, size int) []byte {
@@ -158,4 +163,123 @@ func appendDeltaCopy(out []byte, off, size int) []byte {
 	}
 	out = append(out, op)
 	return append(out, payload...)
+}
+
+// Apply runs a git delta buffer against its base (pack-format.txt "The
+// delta data format"): two size varints, then a program of copy-from-base
+// (opcode MSB set; present bits select offset/size bytes) and
+// insert-literal opcodes. The pack extractor and the thin CLI's
+// downlink delta records (docs/operations/performance.md §9 C) run the
+// same program.
+func Apply(base, delta []byte) ([]byte, error) {
+	pos := 0
+	need := func(n int) error {
+		if pos+n > len(delta) {
+			return fmt.Errorf("delta: truncated at %d", pos)
+		}
+		return nil
+	}
+	readVarint := func() (int64, error) {
+		var v int64
+		var shift uint
+		for {
+			if err := need(1); err != nil {
+				return 0, err
+			}
+			b := delta[pos]
+			pos++
+			v |= int64(b&0x7f) << shift
+			shift += 7
+			if b&0x80 == 0 {
+				return v, nil
+			}
+		}
+	}
+	srcSize, err := readVarint()
+	if err != nil {
+		return nil, err
+	}
+	if srcSize != int64(len(base)) {
+		return nil, fmt.Errorf("delta: base size %d != actual %d", srcSize, len(base))
+	}
+	dstSize, err := readVarint()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]byte, 0, dstSize)
+	for pos < len(delta) {
+		op := delta[pos]
+		pos++
+		if op&0x80 != 0 { // copy from base: offset bytes bits 0-3, size bytes bits 4-6
+			var cpOff, cpSize int64
+			if op&0x01 != 0 {
+				if err := need(1); err != nil {
+					return nil, err
+				}
+				cpOff = int64(delta[pos])
+				pos++
+			}
+			if op&0x02 != 0 {
+				if err := need(1); err != nil {
+					return nil, err
+				}
+				cpOff |= int64(delta[pos]) << 8
+				pos++
+			}
+			if op&0x04 != 0 {
+				if err := need(1); err != nil {
+					return nil, err
+				}
+				cpOff |= int64(delta[pos]) << 16
+				pos++
+			}
+			if op&0x08 != 0 {
+				if err := need(1); err != nil {
+					return nil, err
+				}
+				cpOff |= int64(delta[pos]) << 24
+				pos++
+			}
+			if op&0x10 != 0 {
+				if err := need(1); err != nil {
+					return nil, err
+				}
+				cpSize = int64(delta[pos])
+				pos++
+			}
+			if op&0x20 != 0 {
+				if err := need(1); err != nil {
+					return nil, err
+				}
+				cpSize |= int64(delta[pos]) << 8
+				pos++
+			}
+			if op&0x40 != 0 {
+				if err := need(1); err != nil {
+					return nil, err
+				}
+				cpSize |= int64(delta[pos]) << 16
+				pos++
+			}
+			if cpSize == 0 {
+				cpSize = 0x10000
+			}
+			if cpOff < 0 || cpSize < 0 || cpOff+cpSize > int64(len(base)) {
+				return nil, fmt.Errorf("delta: copy [%d,%d) out of base (%d)", cpOff, cpOff+cpSize, len(base))
+			}
+			out = append(out, base[cpOff:cpOff+cpSize]...)
+		} else if op != 0 { // insert literal
+			if err := need(int(op)); err != nil {
+				return nil, err
+			}
+			out = append(out, delta[pos:pos+int(op)]...)
+			pos += int(op)
+		} else {
+			return nil, fmt.Errorf("delta: reserved opcode 0")
+		}
+	}
+	if int64(len(out)) != dstSize {
+		return nil, fmt.Errorf("delta: result size %d != declared %d", len(out), dstSize)
+	}
+	return out, nil
 }

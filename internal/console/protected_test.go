@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/banyan-vcs/banyan/internal/auth"
+	"github.com/banyan-vcs/banyan/internal/tokenid"
 )
 
 const convertSecret = "k-convert"
@@ -231,7 +232,7 @@ func TestProjectPatchRefusesTheProtectedList(t *testing.T) {
 	ctx := context.Background()
 	root, err := w.db.CreateUser(ctx, "root", true)
 	require.NoError(t, err)
-	_, err = w.db.CreateToken(ctx, root.ID, "t", HashToken("pat-root"), 0)
+	_, err = w.db.CreateToken(ctx, root.ID, "t", tokenid.Hash("pat-root"), 0)
 	require.NoError(t, err)
 	mux := http.NewServeMux()
 	w.srv.Register(mux)

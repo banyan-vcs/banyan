@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/banyan-vcs/banyan/internal/console"
+	"github.com/banyan-vcs/banyan/internal/tokenid"
 )
 
 type consoleOptions struct {
@@ -127,7 +128,7 @@ func bootstrapAdmin(db *console.DB, username string) {
 		log.Fatalf("banyand console: bootstrap %q: %v", username, err)
 	}
 	secret := console.NewTokenSecret()
-	if _, err := db.CreateToken(context.Background(), u.ID, "bootstrap", console.HashToken(secret), 0); err != nil {
+	if _, err := db.CreateToken(context.Background(), u.ID, "bootstrap", tokenid.Hash(secret), 0); err != nil {
 		log.Fatalf("banyand console: bootstrap token: %v", err)
 	}
 	fmt.Printf("bootstrap admin %q created.\nPersonal access token (shown once):\n%s\n", username, secret)

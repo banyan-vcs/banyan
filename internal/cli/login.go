@@ -37,7 +37,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/banyan-vcs/banyan/internal/meta"
+	"github.com/banyan-vcs/banyan/internal/tokenid"
 )
 
 func newLoginCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
@@ -466,7 +466,7 @@ func openBrowser(url string) bool {
 // revokeSession self-revokes a stored session credential at the token
 // endpoint; false (best-effort) on any failure.
 func revokeSession(server string, cred *credential) bool {
-	req, err := http.NewRequest(http.MethodDelete, strings.TrimSuffix(server, "/")+"/api/v1/auth/tokens/"+meta.HashToken(cred.Token), nil)
+	req, err := http.NewRequest(http.MethodDelete, strings.TrimSuffix(server, "/")+"/api/v1/auth/tokens/"+tokenid.Hash(cred.Token), nil)
 	if err != nil {
 		return false
 	}

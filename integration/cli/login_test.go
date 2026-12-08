@@ -31,6 +31,7 @@ import (
 	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/rpc"
 	"github.com/banyan-vcs/banyan/internal/storage"
+	"github.com/banyan-vcs/banyan/internal/tokenid"
 )
 
 func TestCLILoginSSHSessions(t *testing.T) {
@@ -128,7 +129,7 @@ func TestCLILoginSSHSessions(t *testing.T) {
 
 	// ③ revoke the session server-side: the next pull 401s and re-mints
 	// SILENTLY over SSH — the operation completes.
-	require.NoError(t, ms.RevokeToken(context.Background(), meta.HashToken(stored.Token)))
+	require.NoError(t, ms.RevokeToken(context.Background(), tokenid.Hash(stored.Token)))
 	stdout, stderr, code = runCLI(t, "-C", ws, "pull")
 	require.Zero(t, code, "pull after revocation should silently re-mint: %s %s", stdout, stderr)
 	assert.Contains(t, stdout, "Already up to date")

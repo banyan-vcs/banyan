@@ -11,6 +11,7 @@ import (
 	"compress/zlib"
 	"crypto/sha1"
 
+	"github.com/banyan-vcs/banyan/internal/gitdelta"
 	"github.com/banyan-vcs/banyan/internal/model"
 )
 
@@ -168,7 +169,7 @@ func EncodePackThin(w io.Writer, algo model.HashAlgo,
 	binary.BigEndian.PutUint32(hdr[4:8], uint32(len(entries))) // object count
 	pw.write(hdr[:])
 
-	width := RawOIDWidth(algo)
+	width := algo.RawWidth()
 	var baseMu sync.Mutex
 	baseCache := map[model.OID][]byte{}
 	for _, e := range entries {
@@ -193,7 +194,7 @@ func EncodePackThin(w io.Writer, algo model.HashAlgo,
 				}
 			}
 			if len(baseData) > 0 {
-				if delta := DiffDelta(baseData, e.data); delta != nil && len(delta) < len(e.data)*3/4 {
+				if delta := gitdelta.Diff(baseData, e.data); delta != nil && len(delta) < len(e.data)*3/4 {
 					raw, err := hex.DecodeString(string(baseOID))
 					if err == nil && len(raw) == width {
 						pw.object(writeTypeRef, len(delta), raw, delta) // header size = stored delta bytes, not target size

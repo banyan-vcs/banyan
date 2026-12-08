@@ -710,7 +710,7 @@ banyan 的结构优势是**存储节点天然分布**：pack 不可变、内容�
 |---|---|---|---|
 | B | 扫描 stat 缓存 | manifest 记 {size,mtime}，命中免读免哈希（git index 语义；内容未变仅 stat 陈旧时回填学习） | status/commit/pull 前置扫描 O(总字节)→O(文件数)，纯本地零一致性风险 |
 | A1 | fetch-trees v2 帧 | 记录级 zlib（v1 帧/JSON 是裸字节）；oid 序排列字节稳定 | 文本负载下行 ~1/3-1/5（单测：重复负载 <v1 1/4；T33 断言 binz<bin<JSON） |
-| C | blob 差量下行 | pull 的 tree-diff 已知旧 blob → ≥64KiB 变更 blob 出 REF_DELTA 式 `d` 记录；客户端 ApplyDelta 后**再过内容哈希**，失配整只回取 | 大文件小改动：10MB 级 blob 的下行降为 KB 级差量 |
+| C | blob 差量下行 | pull 的 tree-diff 已知旧 blob → ≥64KiB 变更 blob 出 REF_DELTA 式 `d` 记录；客户端 gitdelta.Apply 后**再过内容哈希**，失配整只回取 | 大文件小改动：10MB 级 blob 的下行降为 KB 级差量 |
 | A2 | 上行二进制帧 | objects/content 按 Content-Type 收 zlib 帧（JSON 体保留）；>64MiB 自动分批 | commit 上传去 base64(+33%)去零压缩；大提交不再单发巨体 |
 | D | 传输层 | 流式请求无整体墙钟（拨号/TLS/响应头有界）；objects/batch 批量下行 256 oid/批 × 4 并发回填 pending | 慢链路大 clone 不再 60s 夭折；pending 大 blob 从 N 次串行 GET 变并发批量 |
 | E | 并行物化 | clone/pull 写盘有界 worker 池（≤8） | 大 clone 墙钟不再由单线程小写入支配 |

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/banyan-vcs/banyan/internal/gitdelta"
 	"github.com/banyan-vcs/banyan/internal/model"
 )
 
@@ -157,14 +158,14 @@ func readObjectAt(src packSource, idx *PackIndex, off int64, algo model.HashAlgo
 		if err != nil {
 			return "", nil, fmt.Errorf("extract: inflate delta: %w", err)
 		}
-		out, err := ApplyDelta(base, delta)
+		out, err := gitdelta.Apply(base, delta)
 		if err != nil {
 			return "", nil, err
 		}
 		return baseType, out, nil
 
 	case packObjRef:
-		width := RawOIDWidth(algo)
+		width := algo.RawWidth()
 		if pos+width > len(hdr) {
 			return "", nil, fmt.Errorf("extract: truncated ref-delta base")
 		}
@@ -182,7 +183,7 @@ func readObjectAt(src packSource, idx *PackIndex, off int64, algo model.HashAlgo
 		if err != nil {
 			return "", nil, fmt.Errorf("extract: inflate delta: %w", err)
 		}
-		out, err := ApplyDelta(base, delta)
+		out, err := gitdelta.Apply(base, delta)
 		if err != nil {
 			return "", nil, err
 		}
@@ -209,125 +210,6 @@ func inflateAt(src packSource, pos int64, size int64) ([]byte, error) {
 	out := make([]byte, size)
 	if _, err := io.ReadFull(zr, out); err != nil {
 		return nil, err
-	}
-	return out, nil
-}
-
-// ApplyDelta applies a git delta buffer to its base (pack-format.txt "The
-// delta data format"): two size varints, then a program of copy-from-base
-// (opcode MSB set; present bits select offset/size bytes) and
-// insert-literal opcodes. Exported for the thin CLI's downlink delta
-// records (docs/operations/performance.md §9 C) — the same program the
-// pack extractor runs.
-func ApplyDelta(base, delta []byte) ([]byte, error) {
-	pos := 0
-	need := func(n int) error {
-		if pos+n > len(delta) {
-			return fmt.Errorf("delta: truncated at %d", pos)
-		}
-		return nil
-	}
-	readVarint := func() (int64, error) {
-		var v int64
-		var shift uint
-		for {
-			if err := need(1); err != nil {
-				return 0, err
-			}
-			b := delta[pos]
-			pos++
-			v |= int64(b&0x7f) << shift
-			shift += 7
-			if b&0x80 == 0 {
-				return v, nil
-			}
-		}
-	}
-	srcSize, err := readVarint()
-	if err != nil {
-		return nil, err
-	}
-	if srcSize != int64(len(base)) {
-		return nil, fmt.Errorf("delta: base size %d != actual %d", srcSize, len(base))
-	}
-	dstSize, err := readVarint()
-	if err != nil {
-		return nil, err
-	}
-	out := make([]byte, 0, dstSize)
-	for pos < len(delta) {
-		op := delta[pos]
-		pos++
-		if op&0x80 != 0 { // copy from base: offset bytes bits 0-3, size bytes bits 4-6
-			var cpOff, cpSize int64
-			if op&0x01 != 0 {
-				if err := need(1); err != nil {
-					return nil, err
-				}
-				cpOff = int64(delta[pos])
-				pos++
-			}
-			if op&0x02 != 0 {
-				if err := need(1); err != nil {
-					return nil, err
-				}
-				cpOff |= int64(delta[pos]) << 8
-				pos++
-			}
-			if op&0x04 != 0 {
-				if err := need(1); err != nil {
-					return nil, err
-				}
-				cpOff |= int64(delta[pos]) << 16
-				pos++
-			}
-			if op&0x08 != 0 {
-				if err := need(1); err != nil {
-					return nil, err
-				}
-				cpOff |= int64(delta[pos]) << 24
-				pos++
-			}
-			if op&0x10 != 0 {
-				if err := need(1); err != nil {
-					return nil, err
-				}
-				cpSize = int64(delta[pos])
-				pos++
-			}
-			if op&0x20 != 0 {
-				if err := need(1); err != nil {
-					return nil, err
-				}
-				cpSize |= int64(delta[pos]) << 8
-				pos++
-			}
-			if op&0x40 != 0 {
-				if err := need(1); err != nil {
-					return nil, err
-				}
-				cpSize |= int64(delta[pos]) << 16
-				pos++
-			}
-			if cpSize == 0 {
-				cpSize = 0x10000
-			}
-			if cpOff < 0 || cpSize < 0 || cpOff+cpSize > int64(len(base)) {
-				return nil, fmt.Errorf("delta: copy [%d,%d) out of base (%d)", cpOff, cpOff+cpSize, len(base))
-			}
-			out = append(out, base[cpOff:cpOff+cpSize]...)
-		} else if op != 0 { // insert literal
-			if err := need(int(op)); err != nil {
-				return nil, err
-			}
-			out = append(out, delta[pos:pos+int(op)]...)
-			pos += int(op)
-		} else {
-			return nil, fmt.Errorf("delta: reserved opcode 0")
-		}
-	}
-	if int64(len(out)) != dstSize {
-		return nil, fmt.Errorf("delta: result size %d != declared %d", len(out), dstSize)
 	}
 	return out, nil
 }

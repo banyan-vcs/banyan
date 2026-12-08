@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/banyan-vcs/banyan/internal/gitdelta"
 	"github.com/banyan-vcs/banyan/internal/model"
-	"github.com/banyan-vcs/banyan/internal/storage"
 )
 
 // TestFetchTreesDelta — the pull lane's delta decision (docs/operations/
@@ -43,7 +43,7 @@ func TestFetchTreesDelta(t *testing.T) {
 	assert.Less(t, len(d.Delta), 2048, "a small edit in a 148KiB file deltas tiny")
 
 	// The client contract: base + delta reproduces the new blob exactly.
-	got, err := storage.ApplyDelta(base, d.Delta)
+	got, err := gitdelta.Apply(base, d.Delta)
 	require.NoError(t, err)
 	assert.Equal(t, edited, got)
 	assert.Equal(t, res2.Tree, r2.Tree, "the diff still lands the new view tree")

@@ -25,7 +25,6 @@ import (
 	"sort"
 
 	"github.com/banyan-vcs/banyan/internal/model"
-	"github.com/banyan-vcs/banyan/internal/storage"
 )
 
 const (
@@ -61,7 +60,7 @@ type FetchResult struct {
 type Delta struct {
 	Base  string // hex oid of the base blob
 	Size  int    // result size
-	Delta []byte // the delta program (storage.ApplyDelta applies it)
+	Delta []byte // the delta program (gitdelta.Apply applies it)
 }
 
 // AlgoName renders the wire name of a hash algorithm (frame headers).
@@ -70,12 +69,6 @@ func AlgoName(algo model.HashAlgo) string {
 		return "sha256"
 	}
 	return "sha1"
-}
-
-func algoName(algo model.HashAlgo) string { return AlgoName(algo) }
-
-func algoWidth(algo model.HashAlgo) int {
-	return storage.RawOIDWidth(algo)
 }
 
 // WriteV1 renders a FetchResult in the v1 framing (docs/operations/
@@ -101,7 +94,7 @@ func writeFrame(w io.Writer, res *FetchResult, algo model.HashAlgo, magic string
 		"tree":    res.Tree,
 		"full":    res.Full,
 		"pending": res.Pending,
-		"algo":    algoName(algo),
+		"algo":    AlgoName(algo),
 	}
 	if v2 {
 		hdr["z"] = 2
@@ -113,7 +106,7 @@ func writeFrame(w io.Writer, res *FetchResult, algo model.HashAlgo, magic string
 	if _, err := fmt.Fprintf(bw, "%s\n%s\n", magic, hdrRaw); err != nil {
 		return err
 	}
-	width := algoWidth(algo)
+	width := algo.RawWidth()
 	zw := zlib.NewWriter(io.Discard)
 	var zbuf bytes.Buffer
 	compress := func(content []byte) ([]byte, error) {
@@ -213,9 +206,9 @@ func parseRecords(br *bufio.Reader, v2 bool) (*FetchResult, error) {
 	if err := json.Unmarshal([]byte(hdrLine), &hdr); err != nil {
 		return nil, fmt.Errorf("fetch frame: header: %w", err)
 	}
-	oidWidth := algoWidth(model.SHA1)
+	oidWidth := model.SHA1.RawWidth()
 	if hdr.Algo == "sha256" {
-		oidWidth = algoWidth(model.SHA256)
+		oidWidth = model.SHA256.RawWidth()
 	}
 	out := &FetchResult{
 		Branch: hdr.Branch, Head: hdr.Head, Tree: hdr.Tree, Full: hdr.Full,

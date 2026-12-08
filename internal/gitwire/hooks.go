@@ -37,7 +37,6 @@ import (
 
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
-	"github.com/banyan-vcs/banyan/internal/storage"
 )
 
 // hookCallTimeout is the per-callback budget when a registration doesn't
@@ -98,7 +97,7 @@ func firstLine(s string) string {
 // delete) print as the canonical all-zero hex of the hash width.
 func hookOID(o model.OID, algo model.HashAlgo) string {
 	if o.IsZero() {
-		return strings.Repeat("0", 2*storage.RawOIDWidth(algo))
+		return algo.WireZero()
 	}
 	return string(o)
 }

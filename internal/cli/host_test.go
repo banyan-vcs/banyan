@@ -22,7 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/banyan-vcs/banyan/internal/meta"
+	"github.com/banyan-vcs/banyan/internal/tokenid"
 )
 
 func TestLogoutRevokesServerSide(t *testing.T) {
@@ -43,7 +43,7 @@ func TestLogoutRevokesServerSide(t *testing.T) {
 	var out, errb strings.Builder
 	require.Equal(t, 0, Run([]string{"-C", "/nonexistent", "logout", srv.URL}, &out, &errb))
 	assert.Contains(t, out.String(), "revoked the server-side session")
-	assert.Equal(t, "/api/v1/auth/tokens/"+meta.HashToken("banyan_live"), gotPath,
+	assert.Equal(t, "/api/v1/auth/tokens/"+tokenid.Hash("banyan_live"), gotPath,
 		"logout self-revokes via the token's sha256 (own tokens only)")
 	assert.Contains(t, gotAuth, "Basic ")
 	assert.Nil(t, credForHost(srv.URL), "the local credential is gone too")

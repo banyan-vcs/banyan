@@ -34,6 +34,7 @@ import (
 	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/rpc"
 	"github.com/banyan-vcs/banyan/internal/storage"
+	"github.com/banyan-vcs/banyan/internal/tokenid"
 )
 
 // consoleStack runs gateway + console in-process, wired exactly like the
@@ -93,7 +94,7 @@ func (s *consoleStack) addUser(t *testing.T, name string, admin bool) string {
 	u, err := s.db.CreateUser(ctx, name, admin)
 	require.NoError(t, err)
 	secret := console.NewTokenSecret()
-	tok, err := s.db.CreateToken(ctx, u.ID, name+"-token", console.HashToken(secret), 0)
+	tok, err := s.db.CreateToken(ctx, u.ID, name+"-token", tokenid.Hash(secret), 0)
 	require.NoError(t, err)
 	s.tokens[name] = secret
 	s.tokenIDs[name] = tok.ID

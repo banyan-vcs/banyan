@@ -11,12 +11,12 @@ package meta
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"gorm.io/gorm"
 	"sort"
+
+	"gorm.io/gorm"
 )
 
 // Token scopes are cumulative ranks: read < write < admin. A read token may
@@ -212,12 +212,6 @@ func (s *SQLMetaStore) DeleteExpiredTokens(ctx context.Context, now int64) (int6
 		return 0, res.Error
 	}
 	return res.RowsAffected, nil
-}
-
-// HashToken is the at-rest form of a token plaintext (sha256 hex).
-func HashToken(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return fmt.Sprintf("%x", sum)
 }
 
 // NewTokenPlaintext mints one `banyan_`-prefixed random token (crypto/rand,

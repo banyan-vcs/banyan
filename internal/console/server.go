@@ -2,9 +2,7 @@ package console
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +13,7 @@ import (
 	"time"
 
 	"github.com/banyan-vcs/banyan/internal/auth"
+	"github.com/banyan-vcs/banyan/internal/tokenid"
 )
 
 // Server is the product-side control plane (docs/web/console.md §6): the management API,
@@ -84,11 +83,6 @@ func basicAuth(r *http.Request) (user, pass string, ok bool) {
 	return user, pass, ok
 }
 
-func HashToken(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
-}
-
 // identify resolves the caller's PAT to a user. Missing or dead credentials
 // yield the zero User (anonymous).
 func (s *Server) identify(ctx context.Context, r *http.Request) (User, error) {
@@ -96,7 +90,7 @@ func (s *Server) identify(ctx context.Context, r *http.Request) (User, error) {
 	if !ok {
 		return User{}, nil
 	}
-	u, err := s.DB.LookupToken(ctx, HashToken(tok))
+	u, err := s.DB.LookupToken(ctx, tokenid.Hash(tok))
 	if err != nil {
 		return User{}, nil
 	}
@@ -249,7 +243,7 @@ func (s *Server) handleMyTokens(w http.ResponseWriter, r *http.Request, u User) 
 		if req.ExpiresIn > 0 {
 			expires = time.Now().Add(time.Duration(req.ExpiresIn) * time.Second).Unix()
 		}
-		tok, err := s.DB.CreateToken(ctx, u.ID, req.Name, HashToken(secret), expires)
+		tok, err := s.DB.CreateToken(ctx, u.ID, req.Name, tokenid.Hash(secret), expires)
 		if err != nil {
 			apiErr(w, http.StatusInternalServerError, "INTERNAL", err.Error())
 			return
@@ -348,7 +342,7 @@ func (s *Server) handleUserSub(w http.ResponseWriter, r *http.Request, caller Us
 	if req.ExpiresIn > 0 {
 		expires = time.Now().Add(time.Duration(req.ExpiresIn) * time.Second).Unix()
 	}
-	tok, err := s.DB.CreateToken(ctx, target.ID, req.Name, HashToken(secret), expires)
+	tok, err := s.DB.CreateToken(ctx, target.ID, req.Name, tokenid.Hash(secret), expires)
 	if err != nil {
 		apiErr(w, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return

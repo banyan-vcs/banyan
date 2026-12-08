@@ -145,7 +145,7 @@ CLI 是 banyan 自己的客户端，走**专用 API 车道**（`internal/cliprot
 
 - **fetch-trees v2 帧**（`"format":"binz"`）：记录级 zlib（文本负载 ~1/3-1/5
   原始字节）+ `d` 差量记录——pull 时 ≥64KiB 的变更 blob 对客户端持有的旧版出
-  REF_DELTA 式差量（客户端 `ApplyDelta` 后**再过一次内容哈希**，失配即整只回取）；
+  REF_DELTA 式差量（客户端 `gitdelta.Apply` 后**再过一次内容哈希**，失配即整只回取）；
 - **上行二进制帧**（`Content-Type: application/x-banyan-objects-1`）：commit
   上传去 base64 去 JSON，记录级 zlib，>64MiB 自动分批；
 - **objects/batch 下行**：pending 大 blob（>256KiB 内联线）按 256 oid/批 × 4

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/banyan-vcs/banyan/internal/model"
+	"github.com/banyan-vcs/banyan/internal/tokenid"
 )
 
 // The conformance suite runs identically against every MetaStore backend:
@@ -560,7 +561,7 @@ func runTokenRegistry(t *testing.T, tr TokenRegistry) {
 	if len(plain) <= len("banyan_") || plain[:7] != "banyan_" {
 		t.Fatalf("plaintext shape = %q", plain)
 	}
-	tok := TokenInfo{Hash: HashToken(plain), User: "alice", Name: "ci", Scope: ScopeWrite, Created: 12345}
+	tok := TokenInfo{Hash: tokenid.Hash(plain), User: "alice", Name: "ci", Scope: ScopeWrite, Created: 12345}
 	if err := tr.PutToken(ctx, tok); err != nil {
 		t.Fatalf("put token: %v", err)
 	}
@@ -572,14 +573,14 @@ func runTokenRegistry(t *testing.T, tr TokenRegistry) {
 	if tr.PutToken(ctx, bad) == nil {
 		t.Fatal("invalid scope must fail")
 	}
-	got, err := tr.TokenByHash(ctx, HashToken(plain))
+	got, err := tr.TokenByHash(ctx, tokenid.Hash(plain))
 	if err != nil || got.User != "alice" || got.Scope != ScopeWrite || got.Revoked {
 		t.Fatalf("by-hash = %+v, %v", got, err)
 	}
-	if _, err := tr.TokenByHash(ctx, HashToken("banyan_nope")); !errors.Is(err, ErrTokenUnknown) {
+	if _, err := tr.TokenByHash(ctx, tokenid.Hash("banyan_nope")); !errors.Is(err, ErrTokenUnknown) {
 		t.Fatalf("unknown token error = %v, want ErrTokenUnknown", err)
 	}
-	if err := tr.PutToken(ctx, TokenInfo{Hash: HashToken("banyan_second"), User: "bob", Scope: ScopeRead, Created: 12346}); err != nil {
+	if err := tr.PutToken(ctx, TokenInfo{Hash: tokenid.Hash("banyan_second"), User: "bob", Scope: ScopeRead, Created: 12346}); err != nil {
 		t.Fatalf("put second: %v", err)
 	}
 	all, err := tr.ListTokens(ctx, "")
@@ -590,31 +591,31 @@ func runTokenRegistry(t *testing.T, tr TokenRegistry) {
 	if err != nil || len(mine) != 1 || mine[0].User != "alice" {
 		t.Fatalf("list alice = %v, %v", mine, err)
 	}
-	if err := tr.RevokeToken(ctx, HashToken(plain)); err != nil {
+	if err := tr.RevokeToken(ctx, tokenid.Hash(plain)); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
-	if err := tr.RevokeToken(ctx, HashToken(plain)); err != nil {
+	if err := tr.RevokeToken(ctx, tokenid.Hash(plain)); err != nil {
 		t.Fatalf("revoke idempotent: %v", err)
 	}
-	if got, _ := tr.TokenByHash(ctx, HashToken(plain)); !got.Revoked {
+	if got, _ := tr.TokenByHash(ctx, tokenid.Hash(plain)); !got.Revoked {
 		t.Fatal("revoked flag must persist")
 	}
 
 	// Expired rows sweep away; permanent (Expires=0) and still-live rows stay.
-	if err := tr.PutToken(ctx, TokenInfo{Hash: HashToken("banyan_dead"), User: "alice", Scope: ScopeRead, Expires: 100, Created: 1}); err != nil {
+	if err := tr.PutToken(ctx, TokenInfo{Hash: tokenid.Hash("banyan_dead"), User: "alice", Scope: ScopeRead, Expires: 100, Created: 1}); err != nil {
 		t.Fatalf("put expired: %v", err)
 	}
 	n, err := tr.DeleteExpiredTokens(ctx, 200)
 	if err != nil || n != 1 {
 		t.Fatalf("sweep = %d, %v (want 1)", n, err)
 	}
-	if _, err := tr.TokenByHash(ctx, HashToken("banyan_dead")); !errors.Is(err, ErrTokenUnknown) {
+	if _, err := tr.TokenByHash(ctx, tokenid.Hash("banyan_dead")); !errors.Is(err, ErrTokenUnknown) {
 		t.Fatalf("expired token must be gone, got %v", err)
 	}
 	if n, err = tr.DeleteExpiredTokens(ctx, 200); err != nil || n != 0 {
 		t.Fatalf("re-sweep = %d, %v (want 0)", n, err)
 	}
-	if got, _ := tr.TokenByHash(ctx, HashToken("banyan_second")); got.User != "bob" {
+	if got, _ := tr.TokenByHash(ctx, tokenid.Hash("banyan_second")); got.User != "bob" {
 		t.Fatal("the still-live token must survive the sweep")
 	}
 

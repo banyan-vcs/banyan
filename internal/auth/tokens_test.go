@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/banyan-vcs/banyan/internal/meta"
+	"github.com/banyan-vcs/banyan/internal/tokenid"
 )
 
 func tokenRequest(t *testing.T, user, pass string) *http.Request {
@@ -35,7 +36,7 @@ func putToken(t *testing.T, tr meta.TokenRegistry, user, scope string, expires i
 		t.Fatal(err)
 	}
 	if err := tr.PutToken(t.Context(), meta.TokenInfo{
-		Hash: meta.HashToken(plain), User: user, Name: "t", Scope: scope, Expires: expires, Created: 1,
+		Hash: tokenid.Hash(plain), User: user, Name: "t", Scope: scope, Expires: expires, Created: 1,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +85,7 @@ func TestTokenPolicyIdentify(t *testing.T) {
 	}
 	// Revocation kills the token, not the user.
 	rev := putToken(t, m, "alice", meta.ScopeWrite, 0)
-	if err := m.RevokeToken(t.Context(), meta.HashToken(rev)); err != nil {
+	if err := m.RevokeToken(t.Context(), tokenid.Hash(rev)); err != nil {
 		t.Fatal(err)
 	}
 	if id := p.Identify(tokenRequest(t, "alice", rev)); !id.Anonymous() {
