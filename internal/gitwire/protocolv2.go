@@ -11,6 +11,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -448,6 +449,24 @@ type sidebandWriter struct {
 	w *bufWriter
 }
 
+// writeBandPacket writes one data pkt whose payload is band||chunk
+// without concatenating them: pack streams pass through here in large
+// chunks, and a fresh scratch copy per write doubles every pack byte
+// through memory. The bytes on the wire are exactly WritePacket's for the
+// concatenated payload (the length prefix counts the band byte).
+func writeBandPacket(w io.Writer, band byte, chunk []byte) error {
+	if _, err := fmt.Fprintf(w, "%04x", len(chunk)+5); err != nil {
+		return err
+	}
+	var bandByte [1]byte
+	bandByte[0] = band
+	if _, err := w.Write(bandByte[:]); err != nil {
+		return err
+	}
+	_, err := w.Write(chunk)
+	return err
+}
+
 func (s sidebandWriter) Write(p []byte) (int, error) {
 	written := 0
 	for len(p) > 0 {
@@ -455,7 +474,7 @@ func (s sidebandWriter) Write(p []byte) (int, error) {
 		if len(chunk) > maxPktLen-5 {
 			chunk = chunk[:maxPktLen-5]
 		}
-		if err := WritePacket(s.w, append([]byte{1}, chunk...)); err != nil {
+		if err := writeBandPacket(s.w, 1, chunk); err != nil {
 			return written, err
 		}
 		written += len(chunk)
