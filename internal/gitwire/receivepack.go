@@ -3,6 +3,7 @@ package gitwire
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -80,23 +81,53 @@ func (s *Server) noteRepoOwner(ctx context.Context, id auth.Identity, repo strin
 	}
 }
 
-// finishPush serves the receive-pack data phase shared by smart HTTP and the
-// SSH transport (docs/gateway/git-compat.md §5, write path docs/storage/storage.md §4): read the ref commands
-// and pack, then per-ref validation + head CAS with a report-status receipt.
-// A non-nil error is a pre-report protocol failure.
-func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Reader, out *bufWriter, vr VirtualRepo) error {
-	var updates []refUpdate
+// writeNG reports one declined ref in the report-status receipt.
+func writeNG(out *bufWriter, name, why string) {
+	_ = WritePacket(out, []byte("ng "+name+" "+why+"\n"))
+}
+
+// declineReceipt is the report-status shape of a push refused as a whole:
+// "unpack ok", then every ref declined by one reason (the pre-receive
+// contract — receive-pack.c answers "unpack ok" and per-ref ng lines).
+func declineReceipt(out *bufWriter, updates []refUpdate, reason string) {
+	_ = WritePacket(out, []byte("unpack ok\n"))
+	for _, u := range updates {
+		writeNG(out, u.Name, reason)
+	}
+	_ = WriteFlush(out)
+}
+
+// unpackFailReceipt is the receipt for a failure before any ref was
+// considered: the reason rides the unpack line itself, every ref echoes it.
+func unpackFailReceipt(out *bufWriter, updates []refUpdate, why string) {
+	_ = WritePacket(out, []byte("unpack "+why+"\n"))
+	for _, u := range updates {
+		writeNG(out, u.Name, why)
+	}
+	_ = WriteFlush(out)
+}
+
+// errClientHungUp is the no-op session: the client closed the channel
+// before commanding anything. The push ends there — no receipt, no policy
+// gate, no hook.
+var errClientHungUp = errors.New("client hung up before commanding anything")
+
+// readPushCommands reads the negotiate phase: ref command lines until the
+// flush, then the negotiated push options (one pkt-line each + flush, the
+// -o of git push, protocol-capabilities.txt "push-options") when the
+// client asked for them. A client that hangs up before commanding anything
+// is the no-op session receive-pack(1) exits cleanly on; it is reported as
+// errClientHungUp so the caller ends the push the same way.
+func readPushCommands(br *bufio.Reader) (updates []refUpdate, pushOptions []string, err error) {
 	sawFlush := false
 	clientWantsPushOptions := false
 	for !sawFlush {
 		line, flush, err := ReadPacketText(br)
 		if err != nil {
 			if err == io.EOF && len(updates) == 0 {
-				// Client hung up before commanding anything — receive-pack(1)
-				// exits cleanly on the no-op session; so do we.
-				return nil
+				return nil, nil, errClientHungUp
 			}
-			return fmt.Errorf("read ref commands: %w", err)
+			return nil, nil, fmt.Errorf("read ref commands: %w", err)
 		}
 		if flush {
 			sawFlush = true
@@ -109,7 +140,7 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 		}
 		fields := strings.Fields(cmd)
 		if len(fields) != 3 {
-			return fmt.Errorf("malformed ref update: %s", line)
+			return nil, nil, fmt.Errorf("malformed ref update: %s", line)
 		}
 		updates = append(updates, refUpdate{
 			Old:  model.OID(fields[0]).NormalizeZero(),
@@ -117,32 +148,44 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 			Name: fields[2],
 		})
 	}
-	// Negotiated push options: one pkt-line each, then a flush, before the
-	// packfile (protocol-capabilities.txt "push-options") — the -o of
-	// git push. They ride the post-receive payload for the platform to act
-	// on (GitLab: merge_request.create, ci.skip, …).
-	if clientWantsPushOptions {
-		for {
-			opt, flush, err := ReadPacketText(br)
-			if err != nil {
-				return fmt.Errorf("read push options: %w", err)
-			}
-			if flush {
-				break
-			}
-			if opt != "" {
-				vr.PushOptions = append(vr.PushOptions, opt)
-			}
+	if !clientWantsPushOptions {
+		return updates, nil, nil
+	}
+	for {
+		opt, flush, err := ReadPacketText(br)
+		if err != nil {
+			return nil, nil, fmt.Errorf("read push options: %w", err)
+		}
+		if flush {
+			break
+		}
+		if opt != "" {
+			pushOptions = append(pushOptions, opt)
 		}
 	}
+	return updates, pushOptions, nil
+}
 
-	fail := func(why string) {
-		_ = WritePacket(out, []byte("unpack "+why+"\n"))
-		for _, u := range updates {
-			_ = WritePacket(out, []byte("ng "+u.Name+" "+why+"\n"))
-		}
-		_ = WriteFlush(out)
+// finishPush serves the receive-pack data phase shared by smart HTTP and the
+// SSH transport (docs/gateway/git-compat.md §5, write path docs/storage/storage.md §4), in
+// receive-pack.c's order: negotiate (ref commands + push options) →
+// receive (pack spool + streaming ingest) → policy (platform gate +
+// pre-receive hooks) → apply (per-ref validation + head CAS) → report
+// (post-receive receipt). A non-nil error is a pre-report protocol failure.
+func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Reader, out *bufWriter, vr VirtualRepo) error {
+	updates, pushOpts, err := readPushCommands(br)
+	if err == errClientHungUp {
+		// Client hung up before commanding anything — receive-pack(1)
+		// exits cleanly on the no-op session; so do we.
+		return nil
 	}
+	if err != nil {
+		return err
+	}
+	// Push options ride the post-receive payload for the platform to act on
+	// (GitLab: merge_request.create, ci.skip, …).
+	vr.PushOptions = append(vr.PushOptions, pushOpts...)
+	fail := func(why string) { unpackFailReceipt(out, updates, why) }
 
 	// Pack section: after the flush until body end (empty for delete-only
 	// pushes). The body streams straight to a spool file — one small window
@@ -160,7 +203,7 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 		defer os.Remove(spoolPath)
 	}
 
-	// ① streaming ingest (error if no pack yet non-delete updates exist):
+	// Streaming ingest (error if no pack yet non-delete updates exist):
 	// one metadata-only scan of the spooled file, streaming placement to
 	// storage, lazy index back-fill on first read.
 	if spoolPath != "" {
@@ -170,58 +213,57 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 		}
 	}
 
-	// ①½ receive hooks (docs/gateway/git-compat.md §7): metadata-plane registry, HTTP
-	// callbacks. pre-receive sees every update before any ref moves
-	// (declined = the whole push dies); update runs per ref below;
-	// post-receive gets the applied set. Matching + payload live in
-	// hooks.go.
-	var hookBytes int64
+	hookBytes, declined := s.pushPolicyGate(ctx, id, vr, updates, spoolSize, out)
+	if declined {
+		return nil
+	}
+
+	// Per-ref validation + head CAS. Branch rules are judged per ref; the
+	// gate's inputs are read once here.
+	gate := s.loadPushRules(ctx, id, vr)
+	applied := s.applyPushUpdates(ctx, id, vr, updates, hookBytes, gate, out)
+
+	s.reportPush(ctx, id, vr, hookBytes, applied)
+	_ = WriteFlush(out)
+	return nil
+}
+
+// pushPolicyGate runs the whole-push gates before any ref moves (the
+// hooks doc, git-compat.md §7): the GitLab platform check first — the
+// /allowed call a stock gitaly makes inside its pre-receive hook, whose
+// ref-level policy (protected branches) workhorse's front door cannot see
+// — then the registered pre-receive hooks (declined = the whole push
+// dies). A decline answers declineReceipt and ends the push; it reaches
+// neither the local update hooks nor the /pre_receive counter pair (the
+// paired DECR lives in the post-receive below). Returns the repo byte
+// count the hook payloads carry.
+func (s *Server) pushPolicyGate(ctx context.Context, id auth.Identity, vr VirtualRepo, updates []refUpdate, spoolSize int64, out *bufWriter) (hookBytes int64, declined bool) {
 	if b, berr := s.Objects.RepoBytes(ctx, vr.Repo); berr == nil {
 		hookBytes = b
 	}
-	// ⓪ GitLab policy gate (docs/integration/gitlab-integration.md §2): the /allowed call a stock gitaly
-	// makes inside its pre-receive hook — ref-level policy (protected
-	// branches) lives in Rails, and workhorse's front-door check cannot
-	// see refs. First in the chain, upstream-ordered: a declined push
-	// reaches neither the local hooks nor the /pre_receive counter pair.
 	if aerr := s.gitlabAllowed(ctx, vr, updates, spoolSize); aerr != nil {
-		reason := strings.ReplaceAll(aerr.Error(), "\n", " ")
-		_ = WritePacket(out, []byte("unpack ok\n"))
-		for _, u := range updates {
-			_ = WritePacket(out, []byte("ng "+u.Name+" "+reason+"\n"))
-		}
-		_ = WriteFlush(out)
-		return nil
+		declineReceipt(out, updates, strings.ReplaceAll(aerr.Error(), "\n", " "))
+		return hookBytes, true
 	}
-	hookUpdates := s.hookUpdates
-	if herr := s.fireHooks(ctx, vr, id.User, hookBytes, "pre-receive", hookUpdates(updates), false); herr != nil {
-		// Wire shape mirrors receive-pack.c: "unpack ok", then every ref
-		// declined with the hook's first output line. No counter
-		// increment: /pre_receive only fires once every gate has passed
-		// (the paired DECR lives in the post-receive below, which a
-		// declined push never reaches).
-		reason := strings.ReplaceAll(herr.Error(), "\n", " ")
-		_ = WritePacket(out, []byte("unpack ok\n"))
-		for _, u := range updates {
-			_ = WritePacket(out, []byte("ng "+u.Name+" "+reason+"\n"))
-		}
-		_ = WriteFlush(out)
-		return nil
+	if herr := s.fireHooks(ctx, vr, id.User, hookBytes, "pre-receive", s.hookUpdates(updates), false); herr != nil {
+		declineReceipt(out, updates, strings.ReplaceAll(herr.Error(), "\n", " "))
+		return hookBytes, true
 	}
 	s.gitlabPreReceive(ctx, vr) // pre_receive: counter up before any ref moves
+	return hookBytes, false
+}
 
-	// ②③ per-ref validation + head CAS. report-status mandates the order:
-	// the first pkt is "unpack ok", followed by per-ref statuses (mirrors receive-pack.c).
-	// Branch rules are judged per ref below; the inputs are read once here.
-	gate := s.loadPushRules(ctx, id, vr)
+// applyPushUpdates is the per-ref apply phase: report-status mandates the
+// first pkt "unpack ok", followed by per-ref statuses (mirrors
+// receive-pack.c). Returns the applied set.
+func (s *Server) applyPushUpdates(ctx context.Context, id auth.Identity, vr VirtualRepo, updates []refUpdate, hookBytes int64, gate *pushRules, out *bufWriter) (applied []refUpdate) {
 	_ = WritePacket(out, []byte("unpack ok\n"))
-	var applied []refUpdate
 	for _, u := range updates {
 		// Ref namespaces: refs/heads/* are branch timelines (weave on read);
 		// any other refs/<ns>/<name> (tags, notes, custom) is an auxiliary
 		// ref — root repo only, stored verbatim, plain CAS (docs/gateway/git-compat.md §6).
 		if !strings.HasPrefix(u.Name, "refs/") || !strings.Contains(strings.TrimPrefix(u.Name, "refs/"), "/") {
-			_ = WritePacket(out, []byte("ng "+u.Name+" unsupported ref namespace\n"))
+			writeNG(out, u.Name, "unsupported ref namespace")
 			continue
 		}
 		if !strings.HasPrefix(u.Name, "refs/heads/") {
@@ -236,11 +278,11 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 				continue
 			}
 			if s.Auth != nil && !s.Auth.CanPush(id, vr.Repo, string(vr.Sub), "") {
-				_ = WritePacket(out, []byte("ng "+u.Name+" permission denied\n"))
+				writeNG(out, u.Name, "permission denied")
 				continue
 			}
 			if herr := s.fireHooks(ctx, vr, id.User, hookBytes, "update", s.hookUpdates([]refUpdate{u}), false); herr != nil {
-				_ = WritePacket(out, []byte("ng "+u.Name+" "+strings.ReplaceAll(herr.Error(), "\n", " ")+"\n"))
+				writeNG(out, u.Name, strings.ReplaceAll(herr.Error(), "\n", " "))
 				continue
 			}
 			if s.handleAuxRefUpdate(ctx, out, vr, u.Old, u.New, u.Name) {
@@ -250,7 +292,7 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 		}
 		name := strings.TrimPrefix(u.Name, "refs/heads/")
 		if s.Auth != nil && !s.Auth.CanPush(id, vr.Repo, string(vr.Sub), name) {
-			_ = WritePacket(out, []byte("ng "+u.Name+" permission denied\n"))
+			writeNG(out, u.Name, "permission denied")
 			continue
 		}
 		// A rewind of a root branch is pure ancestry — the advertised tip is
@@ -265,21 +307,21 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 			rewind = s.Views.Rewinds(ctx, vr.Repo, name, u.New)
 		}
 		if why := gate.refusal(vr.Sub, name, meta.Write{Rewind: rewind, Delete: u.New.IsZero()}); why != "" {
-			_ = WritePacket(out, []byte("ng "+u.Name+" "+why+"\n"))
+			writeNG(out, u.Name, why)
 			continue
 		}
 		if name == "" {
-			_ = WritePacket(out, []byte("ng "+u.Name+" empty branch name\n"))
+			writeNG(out, u.Name, "empty branch name")
 			continue
 		}
 		if herr := s.fireHooks(ctx, vr, id.User, hookBytes, "update", s.hookUpdates([]refUpdate{u}), false); herr != nil {
-			_ = WritePacket(out, []byte("ng "+u.Name+" "+strings.ReplaceAll(herr.Error(), "\n", " ")+"\n"))
+			writeNG(out, u.Name, strings.ReplaceAll(herr.Error(), "\n", " "))
 			continue
 		}
 		if u.New.IsZero() {
 			// ref deletion: root repo only (subtree views are derived, no separate timeline).
 			if !vr.Sub.IsRoot() {
-				_ = WritePacket(out, []byte("ng "+u.Name+" deletion in subtree view not supported\n"))
+				writeNG(out, u.Name, "deletion in subtree view not supported")
 				continue
 			}
 			tl := model.Timeline{Repo: vr.Repo, Anchor: vr.Sub, Name: name}
@@ -288,7 +330,7 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 				expected = st.Head // the advertised (derived) tip maps to stored state
 			}
 			if err := s.Meta.CASHead(ctx, tl, expected, u.New); err != nil {
-				_ = WritePacket(out, []byte("ng "+u.Name+" "+err.Error()+"\n"))
+				writeNG(out, u.Name, err.Error())
 				continue
 			}
 			_ = WritePacket(out, []byte("ok "+u.Name+"\n"))
@@ -298,7 +340,7 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 		// The new head must exist (this pack just ingested it, or it is an
 		// already-ingested object — the re-push case, global-index lookup).
 		if _, _, rerr := s.Objects.Raw(ctx, vr.Repo, u.New); rerr != nil {
-			_ = WritePacket(out, []byte("ng "+u.Name+" head object missing\n"))
+			writeNG(out, u.Name, "head object missing")
 			continue
 		}
 
@@ -312,7 +354,7 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 			if s.Convergence {
 				res := s.runSubtreeJob(ctx, vr, name, u.Old, u.New, gate)
 				if res.err != nil {
-					_ = WritePacket(out, []byte("ng "+u.Name+" "+res.err.Error()+"\n"))
+					writeNG(out, u.Name, res.err.Error())
 					continue
 				}
 				_ = WritePacket(out, []byte("ok "+u.Name+"\n"))
@@ -321,7 +363,7 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 				continue
 			}
 			if aerr := s.adoptSubtreePush(ctx, vr, name, u.Old, u.New, gate); aerr != nil {
-				_ = WritePacket(out, []byte("ng "+u.Name+" "+aerr.Error()+"\n"))
+				writeNG(out, u.Name, aerr.Error())
 				continue
 			}
 			_ = WritePacket(out, []byte("ok "+u.Name+"\n"))
@@ -343,13 +385,13 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 			// landed in between (fetch first, git-equivalent semantics).
 			if curWoven, werr := s.Views.RootTip(ctx, vr.Repo, name); werr == nil &&
 				!u.Old.IsZero() && !curWoven.IsZero() && u.Old != curWoven {
-				_ = WritePacket(out, []byte("ng "+u.Name+" "+meta.ErrNonFastForward.Error()+"\n"))
+				writeNG(out, u.Name, meta.ErrNonFastForward.Error())
 				continue
 			}
 			expected = st.Head
 		}
 		if err := s.Meta.CASHead(ctx, tl, expected, u.New); err != nil {
-			_ = WritePacket(out, []byte("ng "+u.Name+" "+err.Error()+"\n"))
+			writeNG(out, u.Name, err.Error())
 			continue
 		}
 		if rewind {
@@ -360,20 +402,21 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 		s.warmView(vr.Repo, model.RootAnchor, name)
 		log.Printf("receive-pack %s: /%s → %s", vr.Repo, name, u.New)
 	}
+	return applied
+}
 
-	// post-receive: the applied set only, best-effort after every CAS won
-	// (git semantics — the push is already applied; failures are logged).
+// reportPush is the report phase: post-receive fires on the applied set
+// only, best-effort after every CAS won (git semantics — the push is
+// already applied; failures are logged). GitLab platform processing
+// (events/pipelines/merge request/cache expiry) rides the same
+// post-receive point — sent even when every ref was declined, so Rails'
+// reference counter pairs (empty changes are a no-op there).
+func (s *Server) reportPush(ctx context.Context, id auth.Identity, vr VirtualRepo, hookBytes int64, applied []refUpdate) {
 	if len(applied) > 0 {
 		pushAccepted.Add(1)
-		_ = s.fireHooks(ctx, vr, id.User, hookBytes, "post-receive", hookUpdates(applied), true)
+		_ = s.fireHooks(ctx, vr, id.User, hookBytes, "post-receive", s.hookUpdates(applied), true)
 	}
-	// GitLab platform processing (events/pipelines/merge request/cache expiry) rides
-	// the same post-receive point — sent even when every ref was declined,
-	// so Rails' reference counter pairs (empty changes are a no-op there).
 	s.gitlabPostReceive(vr, applied)
-
-	_ = WriteFlush(out)
-	return nil
 }
 
 // spoolPack streams the receive-pack body into a temp file, verifying the
