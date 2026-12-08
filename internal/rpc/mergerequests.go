@@ -155,249 +155,276 @@ func (s *Server) handleMergeRequests(w http.ResponseWriter, r *http.Request, par
 	rest := parts[2:] // iid / action segments; empty = the collection
 	switch {
 	case len(rest) == 0 && r.Method == http.MethodGet: // list
-		mergeRequests, err := s.Svc.ListMergeRequests(r.Context(), repo, r.URL.Query().Get("state"))
-		if err != nil {
-			writeServiceErr(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"repo": repo, "merge_requests": mergeRequests})
-
+		s.mrList(w, r, repo)
 	case len(rest) == 0 && r.Method == http.MethodPost: // open
-		user, ok := s.actingUser(w, r)
-		if !ok {
-			return
-		}
-		if !s.requirePush(w, r, repo, "", "") {
-			return
-		}
-		var req struct {
-			Source      string `json:"source"`
-			Target      string `json:"target"`
-			Title       string `json:"title"`
-			Description string `json:"description"`
-		}
-		if !decodeBody(w, r, &req) {
-			return
-		}
-		mergeRequest, err := s.Svc.OpenMergeRequest(r.Context(), repo, req.Source, req.Target, req.Title, req.Description, user)
-		if err != nil {
-			writeServiceErr(w, err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, mergeRequest)
-
+		s.mrOpen(w, r, repo)
 	case len(rest) == 1 && r.Method == http.MethodGet: // detail
-		iid, ok := parseIid(w, rest[0])
-		if !ok {
-			return
-		}
-		view, err := s.Svc.MergeRequestDetail(r.Context(), repo, iid)
-		if err != nil {
-			writeServiceErr(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, view)
-
+		s.mrDetail(w, r, repo, rest[0])
 	case len(rest) == 2 && rest[1] == "approve" && (r.Method == http.MethodPost || r.Method == http.MethodDelete):
-		user, ok := s.actingUser(w, r)
-		if !ok {
-			return
-		}
-		if !s.requirePush(w, r, repo, "", "") {
-			return
-		}
-		iid, ok := parseIid(w, rest[0])
-		if !ok {
-			return
-		}
-		if r.Method == http.MethodPost {
-			if err := s.Svc.ApproveMergeRequest(r.Context(), repo, iid, user, time.Now().Unix()); err != nil {
-				writeServiceErr(w, err)
-				return
-			}
-		} else if err := s.Svc.UnapproveMergeRequest(r.Context(), repo, iid, user); err != nil {
-			writeServiceErr(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-
+		s.mrApprove(w, r, repo, rest[0])
 	case len(rest) == 2 && rest[1] == "comments" && (r.Method == http.MethodGet || r.Method == http.MethodPost):
-		// The discussion ledger (docs/design/merge-requests.md §review):
-		// GET answers the timeline's data set (ledger + timestamped
-		// approvals) behind the detail route's read posture; POST appends a
-		// comment or reply at push rank — the same floor the merge request's own
-		// creation demands.
-		iid, ok := parseIid(w, rest[0])
-		if !ok {
-			return
-		}
-		if r.Method == http.MethodGet {
-			comments, approvals, err := s.Svc.MergeRequestDiscussion(r.Context(), repo, iid)
-			if err != nil {
-				writeServiceErr(w, err)
-				return
-			}
-			comments = nonNil(comments)
-			writeJSON(w, http.StatusOK, map[string]any{"comments": comments, "approval_events": approvals})
-			return
-		}
-		user, ok := s.actingUser(w, r)
-		if !ok {
-			return
-		}
-		if !s.requirePush(w, r, repo, "", "") {
-			return
-		}
-		var req struct {
-			Body     string `json:"body"`
-			Path     string `json:"path"`
-			Side     string `json:"side"`
-			Line     int    `json:"line"`
-			ParentID int64  `json:"parent_id"`
-		}
-		if !decodeBody(w, r, &req) {
-			return
-		}
-		c, err := s.Svc.AddMergeRequestComment(r.Context(), repo, iid, user, req.Body, req.Path, req.Side, req.Line, req.ParentID)
-		if err != nil {
-			writeServiceErr(w, err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, c)
-
+		s.mrComments(w, r, repo, rest[0])
 	case len(rest) == 4 && rest[1] == "comments" && rest[3] == "resolve" && r.Method == http.MethodPost:
-		// Resolve/unresolve a thread head (replies refuse in the service).
-		user, ok := s.actingUser(w, r)
-		if !ok {
-			return
-		}
-		if !s.requirePush(w, r, repo, "", "") {
-			return
-		}
-		iid, ok := parseIid(w, rest[0])
-		if !ok {
-			return
-		}
-		id, err := strconv.ParseInt(rest[2], 10, 64)
-		if err != nil || id <= 0 {
-			writeErr(w, http.StatusBadRequest, "INVALID_ARG", "comment id must be a positive integer")
-			return
-		}
-		var req struct {
-			Resolved bool `json:"resolved"`
-		}
-		if !decodeBody(w, r, &req) {
-			return
-		}
-		if err := s.Svc.ResolveMergeRequestComment(r.Context(), repo, iid, id, user, req.Resolved); err != nil {
-			writeServiceErr(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-
+		s.mrCommentResolve(w, r, repo, rest[0], rest[2])
 	case len(rest) == 2 && rest[1] == "review" && r.Method == http.MethodPost:
-		// The conclusion bar's submission: verdict approve|request-changes|
-		// comment plus an optional body. Push rank here too — a verdict is
-		// a stronger statement than a remark.
-		user, ok := s.actingUser(w, r)
-		if !ok {
-			return
-		}
-		if !s.requirePush(w, r, repo, "", "") {
-			return
-		}
-		iid, ok := parseIid(w, rest[0])
-		if !ok {
-			return
-		}
-		var req struct {
-			Verdict string `json:"verdict"`
-			Body    string `json:"body"`
-		}
-		if !decodeBody(w, r, &req) {
-			return
-		}
-		c, err := s.Svc.SubmitMergeRequestReview(r.Context(), repo, iid, user, req.Verdict, req.Body)
-		if err != nil {
-			writeServiceErr(w, err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, c)
-
+		s.mrReview(w, r, repo, rest[0])
 	case len(rest) == 2 && rest[1] == "merge" && r.Method == http.MethodPost:
-		user, ok := s.actingUser(w, r)
-		if !ok {
-			return
-		}
-		iid, ok := parseIid(w, rest[0])
-		if !ok {
-			return
-		}
-		// The merge gate: a branch rule makes the merge request the target's
-		// declared way in — any developer merges, and the rule's approvals
-		// are the gate the service counts. A target without a rule takes the
-		// policy's own answer for that branch name (the target-aware
-		// CanPush: a plain name is any developer's, a personal branch its
-		// owner's).
-		target, err := s.Svc.MergeRequestTarget(r.Context(), repo, iid)
-		if err != nil {
-			writeServiceErr(w, err)
-			return
-		}
-		gate := target
-		if rs, ok := s.Meta.(meta.BranchRuleStore); ok {
-			_, has, rerr := rs.BranchRuleOf(r.Context(), repo, model.RootAnchor, target)
-			if rerr != nil {
-				// A rule store that cannot be read is an error, never a
-				// pass (ruleRefusal's rule): read as "no rule" here, the
-				// merge would clear the rank gate as an ordinary branch.
-				writeServiceErr(w, rerr)
-				return
-			}
-			if has {
-				gate = "" // any developer; the approval count is the gate
-			}
-		}
-		if !s.requirePush(w, r, repo, "", gate) {
-			return
-		}
-		var req struct {
-			Message string `json:"message"`
-		}
-		if r.Body != nil {
-			_ = json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req) // optional body
-		}
-		mergeRequest, err := s.Svc.MergeMergeRequest(r.Context(), repo, iid, user, req.Message, time.Now().Unix())
-		if err != nil {
-			writeServiceErr(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, mergeRequest)
-
+		s.mrMerge(w, r, repo, rest[0])
 	case len(rest) == 2 && (rest[1] == "close" || rest[1] == "reopen") && r.Method == http.MethodPost:
-		if !s.requirePush(w, r, repo, "", "") {
-			return
-		}
-		iid, ok := parseIid(w, rest[0])
-		if !ok {
-			return
-		}
-		var mergeRequest meta.MergeRequestInfo
-		var err error
-		if rest[1] == "close" {
-			mergeRequest, err = s.Svc.CloseMergeRequest(r.Context(), repo, iid, time.Now().Unix())
-		} else {
-			mergeRequest, err = s.Svc.ReopenMergeRequest(r.Context(), repo, iid, time.Now().Unix())
-		}
-		if err != nil {
-			writeServiceErr(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, mergeRequest)
-
+		s.mrCloseOrReopen(w, r, repo, rest[0], rest[1])
 	default:
 		writeErr(w, http.StatusNotFound, "NOT_FOUND", "want /repos/<repo>/merge-requests[/<iid>[/approve|merge|close|reopen|comments[/<id>/resolve]|review]]")
 	}
+}
+
+func (s *Server) mrList(w http.ResponseWriter, r *http.Request, repo string) {
+	mergeRequests, err := s.Svc.ListMergeRequests(r.Context(), repo, r.URL.Query().Get("state"))
+	if err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"repo": repo, "merge_requests": mergeRequests})
+}
+
+func (s *Server) mrOpen(w http.ResponseWriter, r *http.Request, repo string) {
+	user, ok := s.actingUser(w, r)
+	if !ok {
+		return
+	}
+	if !s.requirePush(w, r, repo, "", "") {
+		return
+	}
+	var req struct {
+		Source      string `json:"source"`
+		Target      string `json:"target"`
+		Title       string `json:"title"`
+		Description string `json:"description"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	mergeRequest, err := s.Svc.OpenMergeRequest(r.Context(), repo, req.Source, req.Target, req.Title, req.Description, user)
+	if err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, mergeRequest)
+}
+
+func (s *Server) mrDetail(w http.ResponseWriter, r *http.Request, repo, rawIid string) {
+	iid, ok := parseIid(w, rawIid)
+	if !ok {
+		return
+	}
+	view, err := s.Svc.MergeRequestDetail(r.Context(), repo, iid)
+	if err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) mrApprove(w http.ResponseWriter, r *http.Request, repo, rawIid string) {
+	user, ok := s.actingUser(w, r)
+	if !ok {
+		return
+	}
+	if !s.requirePush(w, r, repo, "", "") {
+		return
+	}
+	iid, ok := parseIid(w, rawIid)
+	if !ok {
+		return
+	}
+	if r.Method == http.MethodPost {
+		if err := s.Svc.ApproveMergeRequest(r.Context(), repo, iid, user, time.Now().Unix()); err != nil {
+			writeServiceErr(w, err)
+			return
+		}
+	} else if err := s.Svc.UnapproveMergeRequest(r.Context(), repo, iid, user); err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) mrComments(w http.ResponseWriter, r *http.Request, repo, rawIid string) {
+	// The discussion ledger (docs/design/merge-requests.md §review):
+	// GET answers the timeline's data set (ledger + timestamped
+	// approvals) behind the detail route's read posture; POST appends a
+	// comment or reply at push rank — the same floor the merge request's own
+	// creation demands.
+	iid, ok := parseIid(w, rawIid)
+	if !ok {
+		return
+	}
+	if r.Method == http.MethodGet {
+		comments, approvals, err := s.Svc.MergeRequestDiscussion(r.Context(), repo, iid)
+		if err != nil {
+			writeServiceErr(w, err)
+			return
+		}
+		comments = nonNil(comments)
+		writeJSON(w, http.StatusOK, map[string]any{"comments": comments, "approval_events": approvals})
+		return
+	}
+	user, ok := s.actingUser(w, r)
+	if !ok {
+		return
+	}
+	if !s.requirePush(w, r, repo, "", "") {
+		return
+	}
+	var req struct {
+		Body     string `json:"body"`
+		Path     string `json:"path"`
+		Side     string `json:"side"`
+		Line     int    `json:"line"`
+		ParentID int64  `json:"parent_id"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	c, err := s.Svc.AddMergeRequestComment(r.Context(), repo, iid, user, req.Body, req.Path, req.Side, req.Line, req.ParentID)
+	if err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, c)
+}
+
+func (s *Server) mrCommentResolve(w http.ResponseWriter, r *http.Request, repo, rawIid, rawID string) {
+	// Resolve/unresolve a thread head (replies refuse in the service).
+	user, ok := s.actingUser(w, r)
+	if !ok {
+		return
+	}
+	if !s.requirePush(w, r, repo, "", "") {
+		return
+	}
+	iid, ok := parseIid(w, rawIid)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(rawID, 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "comment id must be a positive integer")
+		return
+	}
+	var req struct {
+		Resolved bool `json:"resolved"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if err := s.Svc.ResolveMergeRequestComment(r.Context(), repo, iid, id, user, req.Resolved); err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) mrReview(w http.ResponseWriter, r *http.Request, repo, rawIid string) {
+	// The conclusion bar's submission: verdict approve|request-changes|
+	// comment plus an optional body. Push rank here too — a verdict is
+	// a stronger statement than a remark.
+	user, ok := s.actingUser(w, r)
+	if !ok {
+		return
+	}
+	if !s.requirePush(w, r, repo, "", "") {
+		return
+	}
+	iid, ok := parseIid(w, rawIid)
+	if !ok {
+		return
+	}
+	var req struct {
+		Verdict string `json:"verdict"`
+		Body    string `json:"body"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	c, err := s.Svc.SubmitMergeRequestReview(r.Context(), repo, iid, user, req.Verdict, req.Body)
+	if err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, c)
+}
+
+func (s *Server) mrMerge(w http.ResponseWriter, r *http.Request, repo, rawIid string) {
+	user, ok := s.actingUser(w, r)
+	if !ok {
+		return
+	}
+	iid, ok := parseIid(w, rawIid)
+	if !ok {
+		return
+	}
+	// The merge gate: a branch rule makes the merge request the target's
+	// declared way in — any developer merges, and the rule's approvals
+	// are the gate the service counts. A target without a rule takes the
+	// policy's own answer for that branch name (the target-aware
+	// CanPush: a plain name is any developer's, a personal branch its
+	// owner's).
+	target, err := s.Svc.MergeRequestTarget(r.Context(), repo, iid)
+	if err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	gate := target
+	if rs, ok := s.Meta.(meta.BranchRuleStore); ok {
+		_, has, rerr := rs.BranchRuleOf(r.Context(), repo, model.RootAnchor, target)
+		if rerr != nil {
+			// A rule store that cannot be read is an error, never a
+			// pass (ruleRefusal's rule): read as "no rule" here, the
+			// merge would clear the rank gate as an ordinary branch.
+			writeServiceErr(w, rerr)
+			return
+		}
+		if has {
+			gate = "" // any developer; the approval count is the gate
+		}
+	}
+	if !s.requirePush(w, r, repo, "", gate) {
+		return
+	}
+	var req struct {
+		Message string `json:"message"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req) // optional body
+	}
+	mergeRequest, err := s.Svc.MergeMergeRequest(r.Context(), repo, iid, user, req.Message, time.Now().Unix())
+	if err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, mergeRequest)
+}
+
+func (s *Server) mrCloseOrReopen(w http.ResponseWriter, r *http.Request, repo, rawIid, action string) {
+	if !s.requirePush(w, r, repo, "", "") {
+		return
+	}
+	iid, ok := parseIid(w, rawIid)
+	if !ok {
+		return
+	}
+	var mergeRequest meta.MergeRequestInfo
+	var err error
+	if action == "close" {
+		mergeRequest, err = s.Svc.CloseMergeRequest(r.Context(), repo, iid, time.Now().Unix())
+	} else {
+		mergeRequest, err = s.Svc.ReopenMergeRequest(r.Context(), repo, iid, time.Now().Unix())
+	}
+	if err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, mergeRequest)
 }
 
 // handleBranchRules serves the protection rules
@@ -441,109 +468,122 @@ func (s *Server) handleBranchRules(w http.ResponseWriter, r *http.Request, parts
 	}
 	switch {
 	case len(parts) == 2 && r.Method == http.MethodGet:
-		rules, err := rs.BranchRules(r.Context(), repo)
-		if err != nil {
-			writeServiceErr(w, err)
-			return
-		}
-		if !anchor.IsRoot() {
-			own := make([]meta.BranchRule, 0, len(rules))
-			for _, rule := range rules {
-				if rule.Anchor == anchor {
-					own = append(own, rule)
-				}
-			}
-			rules = own
-		}
-		rules = nonNil(rules)
-		writeJSON(w, http.StatusOK, map[string]any{"repo": repo, "rules": rules})
-
+		s.branchRulesList(w, r, rs, repo, anchor)
 	case branch != "" && r.Method == http.MethodPut:
-		if !s.requireRepoOwner(w, r, repo, "branch rules") {
-			return
-		}
-		var req ruleBody
-		if !decodeBody(w, r, &req) {
-			return
-		}
-		// The whole rule: what the call leaves out takes the rule's default
-		// — the owner pushes, nobody deletes, no rewind, one approval
-		// (docs/design/branch-protection.md §2). The two-level label still
-		// stands in for direct_push; a direct_push beside it has to agree
-		// with it, which the store checks.
-		rule := meta.BranchRule{Repo: repo, Branch: branch, Anchor: anchor, Approvals: defaultRuleApprovals}
-		if req.Level != nil && *req.Level != "" {
-			rule.Level = *req.Level
-		}
-		if req.DirectPush != nil {
-			rule.DirectPush = *req.DirectPush
-		}
-		if req.Delete != nil {
-			rule.Delete = *req.Delete
-		}
-		rule.ForcePush = req.ForcePush != nil && *req.ForcePush
-		if req.Approvals != nil {
-			rule.Approvals = *req.Approvals
-		}
-		s.writeRule(w, r, rs, rule)
-
+		s.branchRulePut(w, r, rs, repo, anchor, branch)
 	case branch != "" && r.Method == http.MethodPatch:
-		if !s.requireRepoOwner(w, r, repo, "branch rules") {
-			return
-		}
-		var req ruleBody
-		if !decodeBody(w, r, &req) {
-			return
-		}
-		if req.Level != nil {
-			writeErr(w, http.StatusBadRequest, "INVALID_ARG", "level is read off direct_push: name direct_push, delete, force_push or approvals")
-			return
-		}
-		if req.DirectPush == nil && req.Delete == nil && req.ForcePush == nil && req.Approvals == nil {
-			writeErr(w, http.StatusBadRequest, "INVALID_ARG", "name a setting to change: direct_push, delete, force_push or approvals")
-			return
-		}
-		// Only a rule that exists: one that does not answers 404, and PUT
-		// makes it.
-		rule, has, err := rs.BranchRuleOf(r.Context(), repo, anchor, branch)
-		if err != nil {
-			writeServiceErr(w, err)
-			return
-		}
-		if !has {
-			where := " at " + string(anchor)
-			if anchor.IsRoot() {
-				where = ""
-			}
-			writeErr(w, http.StatusNotFound, "NOT_FOUND", "no rule on "+branch+where)
-			return
-		}
-		if req.DirectPush != nil {
-			rule.DirectPush = *req.DirectPush
-		}
-		if req.Delete != nil {
-			rule.Delete = *req.Delete
-		}
-		if req.ForcePush != nil {
-			rule.ForcePush = *req.ForcePush
-		}
-		if req.Approvals != nil {
-			rule.Approvals = *req.Approvals
-		}
-		s.writeRule(w, r, rs, rule)
-
+		s.branchRulePatch(w, r, rs, repo, anchor, branch)
 	case branch != "" && r.Method == http.MethodDelete:
-		if !s.requireRepoOwner(w, r, repo, "branch rules") {
-			return
-		}
-		if err := rs.DeleteBranchRule(r.Context(), repo, anchor, branch); err != nil {
-			writeServiceErr(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		s.branchRuleDelete(w, r, rs, repo, anchor, branch)
 	default:
 		writeErr(w, http.StatusNotFound, "NOT_FOUND", "want /repos/<repo>/branch-rules[/<branch>]")
 	}
+}
+
+func (s *Server) branchRulesList(w http.ResponseWriter, r *http.Request, rs meta.BranchRuleStore, repo string, anchor model.AnchorPath) {
+	rules, err := rs.BranchRules(r.Context(), repo)
+	if err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	if !anchor.IsRoot() {
+		own := make([]meta.BranchRule, 0, len(rules))
+		for _, rule := range rules {
+			if rule.Anchor == anchor {
+				own = append(own, rule)
+			}
+		}
+		rules = own
+	}
+	rules = nonNil(rules)
+	writeJSON(w, http.StatusOK, map[string]any{"repo": repo, "rules": rules})
+}
+
+func (s *Server) branchRulePut(w http.ResponseWriter, r *http.Request, rs meta.BranchRuleStore, repo string, anchor model.AnchorPath, branch string) {
+	if !s.requireRepoOwner(w, r, repo, "branch rules") {
+		return
+	}
+	var req ruleBody
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	// The whole rule: what the call leaves out takes the rule's default
+	// — the owner pushes, nobody deletes, no rewind, one approval
+	// (docs/design/branch-protection.md §2). The two-level label still
+	// stands in for direct_push; a direct_push beside it has to agree
+	// with it, which the store checks.
+	rule := meta.BranchRule{Repo: repo, Branch: branch, Anchor: anchor, Approvals: defaultRuleApprovals}
+	if req.Level != nil && *req.Level != "" {
+		rule.Level = *req.Level
+	}
+	if req.DirectPush != nil {
+		rule.DirectPush = *req.DirectPush
+	}
+	if req.Delete != nil {
+		rule.Delete = *req.Delete
+	}
+	rule.ForcePush = req.ForcePush != nil && *req.ForcePush
+	if req.Approvals != nil {
+		rule.Approvals = *req.Approvals
+	}
+	s.writeRule(w, r, rs, rule)
+}
+
+func (s *Server) branchRulePatch(w http.ResponseWriter, r *http.Request, rs meta.BranchRuleStore, repo string, anchor model.AnchorPath, branch string) {
+	if !s.requireRepoOwner(w, r, repo, "branch rules") {
+		return
+	}
+	var req ruleBody
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if req.Level != nil {
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "level is read off direct_push: name direct_push, delete, force_push or approvals")
+		return
+	}
+	if req.DirectPush == nil && req.Delete == nil && req.ForcePush == nil && req.Approvals == nil {
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "name a setting to change: direct_push, delete, force_push or approvals")
+		return
+	}
+	// Only a rule that exists: one that does not answers 404, and PUT
+	// makes it.
+	rule, has, err := rs.BranchRuleOf(r.Context(), repo, anchor, branch)
+	if err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	if !has {
+		where := " at " + string(anchor)
+		if anchor.IsRoot() {
+			where = ""
+		}
+		writeErr(w, http.StatusNotFound, "NOT_FOUND", "no rule on "+branch+where)
+		return
+	}
+	if req.DirectPush != nil {
+		rule.DirectPush = *req.DirectPush
+	}
+	if req.Delete != nil {
+		rule.Delete = *req.Delete
+	}
+	if req.ForcePush != nil {
+		rule.ForcePush = *req.ForcePush
+	}
+	if req.Approvals != nil {
+		rule.Approvals = *req.Approvals
+	}
+	s.writeRule(w, r, rs, rule)
+}
+
+func (s *Server) branchRuleDelete(w http.ResponseWriter, r *http.Request, rs meta.BranchRuleStore, repo string, anchor model.AnchorPath, branch string) {
+	if !s.requireRepoOwner(w, r, repo, "branch rules") {
+		return
+	}
+	if err := rs.DeleteBranchRule(r.Context(), repo, anchor, branch); err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // ruleBody is what a rule write names. Every field is optional on the wire:
