@@ -65,6 +65,13 @@ func (r *Repacker) mergeMax() int64 {
 	return repackMergeMaxBytes
 }
 
+func (r *Repacker) geometricFactor() int {
+	if r.GeometricFactor >= 2 {
+		return r.GeometricFactor
+	}
+	return 2
+}
+
 // geometricGroups splits packs (object counts, ascending) into merge groups
 // following git's geometric packing: the sequence holds when each pack is
 // at least factor × its PREDECESSOR (adjacent ratio, not cumulative — a
@@ -97,7 +104,7 @@ type RepackResult struct {
 // RunOnce executes one repack round for one repo. Below the fragment
 // threshold it is a no-op ("" plan, nil error).
 func (r *Repacker) RunOnce(ctx context.Context, repo string) (string, error) {
-	res, err := r.Objects.Repack(ctx, repo, r.FragmentThreshold, r.mergeMax())
+	res, err := r.Objects.repack(ctx, repo, r.FragmentThreshold, r.geometricFactor(), r.mergeMax())
 	if err != nil {
 		return "", err
 	}
@@ -114,9 +121,16 @@ func (r *Repacker) RunOnce(ctx context.Context, repo string) (string, error) {
 // pack per group; singleton groups (large packs included) are untouched.
 // mergeMax caps each group's input bytes (0 = default).
 func (s *ObjectService) Repack(ctx context.Context, repo string, threshold int, mergeMax int64) (RepackResult, error) {
+	return s.repack(ctx, repo, threshold, 2, mergeMax)
+}
+
+func (s *ObjectService) repack(ctx context.Context, repo string, threshold, factor int, mergeMax int64) (RepackResult, error) {
 	packs, err := s.Meta.ListPacks(ctx, repo)
 	if err != nil {
 		return RepackResult{}, err
+	}
+	if factor < 2 {
+		factor = 2
 	}
 	if mergeMax <= 0 {
 		mergeMax = repackMergeMaxBytes
@@ -158,9 +172,8 @@ func (s *ObjectService) Repack(ctx context.Context, repo string, threshold int, 
 	for i := range sized {
 		counts[i] = sized[i].counts
 	}
-	max := mergeMax
 	var mergeSets [][]meta.PackInfo
-	for _, g := range geometricGroups(counts, 2) {
+	for _, g := range geometricGroups(counts, factor) {
 		if g[1]-g[0] < 2 {
 			continue
 		}
@@ -177,7 +190,7 @@ func (s *ObjectService) Repack(ctx context.Context, repo string, threshold int, 
 			mergeSets = append(mergeSets, set)
 		}
 		for i := g[0]; i < g[1]; i++ {
-			if len(cur) > 0 && acc+sized[i].size > max {
+			if len(cur) > 0 && acc+sized[i].size > mergeMax {
 				emit()
 				cur, acc = nil, 0
 			}
@@ -186,11 +199,14 @@ func (s *ObjectService) Repack(ctx context.Context, repo string, threshold int, 
 		}
 		emit()
 	}
+	return s.mergePackSets(ctx, repo, len(packs), mergeSets)
+}
+
+func (s *ObjectService) mergePackSets(ctx context.Context, repo string, packsBefore int, mergeSets [][]meta.PackInfo) (RepackResult, error) {
+	res := RepackResult{PacksBefore: packsBefore, PacksAfter: packsBefore}
 	if len(mergeSets) == 0 {
-		res.PacksAfter = len(packs)
 		return res, nil
 	}
-
 	for _, set := range mergeSets {
 		setRes, merr := s.mergePacks(ctx, repo, set)
 		if merr != nil {
@@ -201,7 +217,6 @@ func (s *ObjectService) Repack(ctx context.Context, repo string, threshold int, 
 		res.BytesAfter += setRes.BytesAfter
 		res.Delta = res.Delta || setRes.Delta
 	}
-	res.PacksAfter = res.PacksBefore
 	for _, set := range mergeSets {
 		res.PacksAfter -= len(set) - 1
 	}
@@ -283,49 +298,12 @@ func (s *ObjectService) mergePacksReencode(ctx context.Context, repo string, set
 		os.Remove(tmpName)
 		return RepackResult{}, err
 	}
-	st, serr := os.Stat(tmpName)
-	if serr != nil {
-		os.Remove(tmpName)
-		return RepackResult{}, serr
+	_, size, rerr := s.registerAndSwap(ctx, repo, tmpName, set, skipped)
+	if rerr != nil {
+		return RepackResult{}, rerr
 	}
-	newOID, err := s.IngestPackFile(ctx, repo, tmpName, st.Size())
-	os.Remove(tmpName)
-	if err != nil {
-		return RepackResult{}, err
-	}
-	s.rememberPackSize(repo, newOID, st.Size())
 	res.Delta = true
-	res.BytesAfter = st.Size()
-
-	key, kerr := s.storeKey(ctx, repo)
-	if kerr != nil {
-		return RepackResult{}, kerr
-	}
-	for _, p := range set {
-		if p.PackOID == newOID {
-			continue // CAS idempotency: the merged pack may equal a fragment
-		}
-		if skipped[p.PackOID] {
-			continue // unreadable fragment: its objects are not covered — never drop
-		}
-		if derr := s.Meta.DropPack(ctx, repo, p.PackOID); derr != nil {
-			log.Printf("repack %s: drop meta %s: %v", repo, p.PackOID, derr)
-			continue
-		}
-		s.Backend.DeletePack(ctx, key, p.PackOID, p.Nodes) // key, not name (hashed addressing)
-		s.forgetDecoded(repo, p.PackOID)
-		s.forgetPackSize(repo, p.PackOID)
-		s.readMu.Lock()
-		delete(s.readAmp, repo+"/"+string(p.PackOID))
-		s.readMu.Unlock()
-		s.mu.Lock()
-		delete(s.packOrder[repo], p.PackOID)
-		s.mu.Unlock()
-	}
-	// Every merged-away pack invalidates cached placements: locations only
-	// ever change at repack (docs/operations/performance.md P0-1). Other gateways' caches self-heal
-	// through Raw's stale-placement retry.
-	s.locInvalidate(repo)
+	res.BytesAfter = size
 	return res, nil
 }
 
@@ -412,25 +390,7 @@ func (s *ObjectService) Consolidate(ctx context.Context, repo string) (RepackRes
 		acc += sp.size
 	}
 	emit()
-	if len(mergeSets) == 0 {
-		res.PacksAfter = len(packs)
-		return res, nil
-	}
-	for _, set := range mergeSets {
-		setRes, merr := s.mergePacks(ctx, repo, set)
-		if merr != nil {
-			return res, merr
-		}
-		res.Objects += setRes.Objects
-		res.BytesBefore += setRes.BytesBefore
-		res.BytesAfter += setRes.BytesAfter
-		res.Delta = res.Delta || setRes.Delta
-	}
-	res.PacksAfter = res.PacksBefore
-	for _, set := range mergeSets {
-		res.PacksAfter -= len(set) - 1
-	}
-	return res, nil
+	return s.mergePackSets(ctx, repo, len(packs), mergeSets)
 }
 
 // tryAppendMerge copies the dominant pack's entry region under a fresh

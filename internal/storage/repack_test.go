@@ -98,3 +98,45 @@ func TestRepackUnreadableFragmentSurvives(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, locs[alpha].PackOID, "alpha keeps a locating row")
 }
+
+// TestRepackerHonorsGeometricFactor verifies Repacker.GeometricFactor drives
+// the geometric split instead of being hardcoded to 2.
+func TestRepackerHonorsGeometricFactor(t *testing.T) {
+	ctx := context.Background()
+	ms := meta.NewMemoryMetaStore()
+	local := NewLocalShardStore(t.TempDir())
+	objects := NewObjectServiceWithBackend(ms, &LocalBackend{Local: local, NodeID: "n1"}, model.SHA1)
+	require.NoError(t, ms.CreateRepo(ctx, "gf", model.SHA1))
+
+	ingest := func(contents ...string) {
+		bodies := map[model.OID][]byte{}
+		for _, c := range contents {
+			bodies[model.ObjectOID(model.BlobType, []byte(c), model.SHA1)] = []byte(c)
+		}
+		var buf bytes.Buffer
+		require.NoError(t, EncodePack(&buf, bodies, nil, nil, nil))
+		_, err := objects.IngestPack(ctx, "gf", buf.Bytes())
+		require.NoError(t, err)
+	}
+	// Object counts [1, 2]: geometric at factor 2 (2 >= 2*1), violates factor 3 (2 < 3*1).
+	ingest("one")
+	ingest("two-a", "two-b")
+
+	r2 := NewRepacker(objects, 2)
+	r2.GeometricFactor = 2
+	plan, err := r2.RunOnce(ctx, "gf")
+	require.NoError(t, err)
+	assert.Contains(t, plan, "no-op")
+	packs, err := ms.ListPacks(ctx, "gf")
+	require.NoError(t, err)
+	assert.Len(t, packs, 2, "factor 2 must leave [1, 2] untouched")
+
+	r3 := NewRepacker(objects, 2)
+	r3.GeometricFactor = 3
+	plan, err = r3.RunOnce(ctx, "gf")
+	require.NoError(t, err)
+	assert.Contains(t, plan, "merged 2 → 1")
+	packs, err = ms.ListPacks(ctx, "gf")
+	require.NoError(t, err)
+	assert.Len(t, packs, 1, "factor 3 must merge [1, 2] into one pack")
+}
