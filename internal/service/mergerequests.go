@@ -132,6 +132,7 @@ type MergeOutcome struct {
 	Commit    model.OID // the two-parent merge commit (zero in a preview)
 	Base      model.OID // the merge base used (zero = unrelated histories)
 	Conflicts []string  // repo-relative paths, non-empty = not mergeable
+	ours      model.OID // target head merged against (first parent and CAS base)
 }
 
 // mergeRequestMerge runs the shared 3-way body: resolve tips, compute the base,
@@ -182,7 +183,7 @@ func (s *Service) mergeRequestMerge(ctx context.Context, repo, sourceBranch, tar
 	if err != nil {
 		return nil, fmt.Errorf("merge: %v", err)
 	}
-	out := &MergeOutcome{Base: base, Conflicts: conflicts}
+	out := &MergeOutcome{Base: base, Conflicts: conflicts, ours: ours}
 	if len(conflicts) > 0 || !land {
 		return out, nil
 	}
@@ -217,9 +218,11 @@ func (s *Service) PreviewMerge(ctx context.Context, repo, sourceBranch, targetBr
 }
 
 // MergeBranches lands the merge: source into target as a two-parent commit
-// on the target's raw timeline. The CAS base is the raw head read here —
-// a target that moves concurrently fails with meta.ErrNonFastForward and
-// the caller refetches and retries.
+// on the target's raw timeline. The CAS base is the target head the merge
+// was COMPUTED against (out.ours): a target that moved concurrently fails
+// with meta.ErrNonFastForward and the caller refetches and retries —
+// re-reading here would bless a merge commit whose first parent is no
+// longer the branch head, silently dropping the concurrent push.
 func (s *Service) MergeBranches(ctx context.Context, repo, sourceBranch, targetBranch, authorUser, mergerUser, message string) (*MergeOutcome, error) {
 	if message == "" {
 		message = fmt.Sprintf("Merge branch '%s' into %s", sourceBranch, targetBranch)
@@ -234,15 +237,11 @@ func (s *Service) MergeBranches(ctx context.Context, repo, sourceBranch, targetB
 		return out, &ErrMergeRequestNotMergeable{Reason: "conflicts", Conflicts: out.Conflicts}
 	}
 
-	// The landing CAS: expected = the target's raw head re-read now (the
-	// tips were resolved inside mergeRequestMerge; a concurrent writer moves it and
-	// this fails closed).
-	ours, err := s.branchHead(ctx, repo, targetBranch)
-	if err != nil {
-		return out, err
-	}
+	// The landing CAS: expected = the head the merge was built on. A
+	// concurrent writer fails closed (ErrNonFastForward) instead of being
+	// orphaned by a commit that does not carry it.
 	tl := model.Timeline{Repo: repo, Anchor: model.RootAnchor, Name: targetBranch}
-	if err := s.Meta.CASHead(ctx, tl, ours, out.Commit); err != nil {
+	if err := s.Meta.CASHead(ctx, tl, out.ours, out.Commit); err != nil {
 		return out, err
 	}
 	// A merge commit carries the old head as its first parent — a forward

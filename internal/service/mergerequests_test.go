@@ -663,3 +663,52 @@ func TestMergeRequestConcurrentMergeVsClose(t *testing.T) {
 		}
 	}
 }
+
+// midMergeRacer advances watch from base to intrude when PutPack fires
+// during FlushSynthBatch — after MergeBranches resolved ours and built the
+// merge commit, but before its landing CAS.
+type midMergeRacer struct {
+	meta.MetaStore
+	watch   model.Timeline
+	from    model.OID
+	intrude model.OID
+	fired   bool
+}
+
+func (m *midMergeRacer) PutPack(ctx context.Context, repo string, packOID model.OID, objects []model.OID, nodes []string) error {
+	if err := m.MetaStore.PutPack(ctx, repo, packOID, objects, nodes); err != nil {
+		return err
+	}
+	if !m.fired {
+		m.fired = true
+		if err := m.MetaStore.CASHead(ctx, m.watch, m.from, m.intrude); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// TestMergeBranchesTargetMovedDuringMerge verifies MergeBranches CASes against
+// the target head it actually merged onto rather than re-reading the branch
+// right before CASHead (which silently overwrote concurrent pushes).
+func TestMergeBranchesTargetMovedDuringMerge(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	base := mergeRequestBranch(t, s, "r", "main", "", map[string]string{"f": "1\n"}, "seed")
+	mergeRequestBranch(t, s, "r", "feat", base, map[string]string{"g": "2\n"}, "feat")
+	racer := mergeRequestBranch(t, s, "r", "racer", base, map[string]string{"h": "3\n"}, "concurrent push")
+
+	real := s.Meta
+	wrapped := &midMergeRacer{
+		MetaStore: real,
+		watch:     model.Timeline{Repo: "r", Anchor: model.RootAnchor, Name: "main"},
+		from:      base,
+		intrude:   racer,
+	}
+	s.Meta = wrapped
+	s.Objects.Meta = wrapped
+
+	_, err := s.MergeBranches(ctx, "r", "feat", "main", "alice", "bob", "")
+	require.ErrorIs(t, err, meta.ErrNonFastForward, "push landing mid-merge must fail the CAS instead of being overwritten")
+	require.Equal(t, racer, s.branchHeadOrDie(t, "r", "main"), "concurrent push must remain on target branch")
+}
