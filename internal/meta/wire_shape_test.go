@@ -151,7 +151,7 @@ func probeEnvelopes(t *testing.T, ms meta.MetaStore) {
 		"delete-branch-rule no store": "501 NO_STORE",
 		"repo-blob set":               "200 ok",
 		"repo-blob get":               "200 data",
-		"repo-blob get missing":       "404 plain \"not found\"",
+		"repo-blob get missing":       "404 BLOB_NOT_FOUND",
 		"pool/link":                   "200 ok",
 		"pool/unlink":                 "200 ok",
 		"pool/of":                     "200 linked,pool",

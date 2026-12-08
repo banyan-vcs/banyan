@@ -411,8 +411,10 @@ func runMetaConformance(t *testing.T, m MetaStore) {
 	if b, ok, err := m.GetRepoBlob(ctx, "r1", "custom-hooks.tar"); err != nil || !ok || string(b) != "tarball-v2" {
 		t.Fatalf("blob = %q %v %v, want tarball-v2 true", b, ok, err)
 	}
-	if _, ok, _ := m.GetRepoBlob(ctx, "r1", "missing"); ok {
-		t.Fatal("missing blob must answer not-found")
+	// A missing key is an answer, not a failure: the caller treats the
+	// pair (false, nil) as "this repo has none" and reads on.
+	if _, ok, err := m.GetRepoBlob(ctx, "r1", "missing"); ok || err != nil {
+		t.Fatalf("missing blob = found %v, err %v; want false, nil", ok, err)
 	}
 
 	// --- pool registry: link, upsert, list, unlink, delete-repo side effects ---

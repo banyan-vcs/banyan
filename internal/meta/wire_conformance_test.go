@@ -44,3 +44,36 @@ func refsMux(store meta.MetaStore) *http.ServeMux {
 	refs.NewServer(store, refs.Options{}).Register(mux)
 	return mux
 }
+
+// A repository without a blob is an answer, not a failure: the callers
+// (custom hooks) read a miss as "none" and go on. The refs service words a
+// miss as an error envelope; the one of an earlier release worded it as a
+// plain 404. A gateway reads either as a miss, and any other failure stays
+// a failure.
+func TestRepoBlobMissIsAnAnswer(t *testing.T) {
+	for name, h := range map[string]http.HandlerFunc{
+		"earlier release": func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "not found", http.StatusNotFound)
+		},
+		"envelope": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"BLOB_NOT_FOUND","message":"not found"}}`))
+		},
+	} {
+		srv := httptest.NewServer(h)
+		m := &meta.RemoteMeta{Refs: meta.NewRefsClient(srv.URL)}
+		if data, found, err := m.GetRepoBlob(t.Context(), "r", "k"); err != nil || found || data != nil {
+			t.Errorf("%s: miss = %q, %v, %v; want nil, false, nil", name, data, found, err)
+		}
+		srv.Close()
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	m := &meta.RemoteMeta{Refs: meta.NewRefsClient(srv.URL)}
+	if _, _, err := m.GetRepoBlob(t.Context(), "r", "k"); err == nil {
+		t.Error("a failed read must stay a failure")
+	}
+}

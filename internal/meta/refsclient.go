@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -66,11 +67,38 @@ func mapCode(code, message string) error {
 		return fmt.Errorf("%w: %s", ErrPackNotFound, message)
 	case "OBJECT_NOT_FOUND":
 		return fmt.Errorf("%w: %s", model.ErrObjectNotFound, message)
+	case "BLOB_NOT_FOUND":
+		return fmt.Errorf("%w: %s", ErrBlobNotFound, message)
 	case "BRANCH_RULE_INVALID":
 		return fmt.Errorf("%w: %s", ErrBranchRuleInvalid, message)
 	default:
 		return fmt.Errorf("refs rpc %s: %s", code, message)
 	}
+}
+
+// ErrBlobNotFound is how a miss crosses the wire. The stores answer a
+// repository without the blob as (nil, false, nil); an RPC has no way to
+// carry that pair, so the refs service words a miss as this error and the
+// client reads it back as the pair. The message is "not found" because a
+// gateway of an earlier release, which has no code for it, still matches on
+// those words.
+var ErrBlobNotFound = errors.New("not found")
+
+// statusError is an answer that carried no error envelope: a refs service
+// of an earlier release, or a proxy in between. Only the status crossed.
+type statusError struct {
+	path   string
+	status int
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("refs rpc %s: status %d", e.path, e.status)
+}
+
+// answered reports whether err is an envelope-less answer with that status.
+func answered(err error, status int) bool {
+	var se *statusError
+	return errors.As(err, &se) && se.status == status
 }
 
 func (c *RefsClient) call(ctx context.Context, path string, in, out any) error {
@@ -97,7 +125,7 @@ func (c *RefsClient) call(ctx context.Context, path string, in, out any) error {
 		if err := json.NewDecoder(resp.Body).Decode(&we); err == nil && we.Error.Code != "" {
 			return mapCode(we.Error.Code, we.Error.Message)
 		}
-		return fmt.Errorf("refs rpc %s: status %d", path, resp.StatusCode)
+		return &statusError{path: path, status: resp.StatusCode}
 	}
 	if out != nil {
 		return json.NewDecoder(resp.Body).Decode(out)
@@ -318,11 +346,14 @@ func (m *RemoteMeta) GetRepoBlob(ctx context.Context, repo, key string) ([]byte,
 	var out struct {
 		Data []byte `json:"data"`
 	}
-	if err := m.Refs.call(ctx, "/internal/meta/repo-blob/get",
-		map[string]string{"repo": repo, "key": key}, &out); err != nil {
-		if strings.Contains(err.Error(), "not found") {
-			return nil, false, nil
-		}
+	err := m.Refs.call(ctx, "/internal/meta/repo-blob/get",
+		map[string]string{"repo": repo, "key": key}, &out)
+	// A miss is an answer. A refs service of an earlier release worded it as
+	// a plain 404.
+	if errors.Is(err, ErrBlobNotFound) || answered(err, http.StatusNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
 		return nil, false, err
 	}
 	return out.Data, true, nil

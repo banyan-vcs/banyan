@@ -247,6 +247,8 @@ func writeErr(w http.ResponseWriter, err error) {
 		code, status = "PACK_NOT_FOUND", http.StatusNotFound
 	case errors.Is(err, model.ErrObjectNotFound):
 		code, status = "OBJECT_NOT_FOUND", http.StatusNotFound
+	case errors.Is(err, meta.ErrBlobNotFound):
+		code, status = "BLOB_NOT_FOUND", http.StatusNotFound
 	case errors.Is(err, meta.ErrBranchRuleInvalid):
 		code, status = "BRANCH_RULE_INVALID", http.StatusBadRequest
 	}
@@ -749,7 +751,10 @@ func (s *Server) hGetRepoBlob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !found {
-		http.Error(w, "not found", http.StatusNotFound)
+		// A miss crosses as an envelope with a code, like every other
+		// answer the client has to tell apart; the client reads it back
+		// as (nil, false, nil).
+		writeErr(w, meta.ErrBlobNotFound)
 		return
 	}
 	writeJSON(w, map[string]any{"data": data})
