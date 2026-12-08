@@ -67,7 +67,7 @@ func TestGitalyRebaseAndPatchSurface(t *testing.T) {
 		// replay-f1 → main's tip, authors preserved.
 		rec, err := srv.CommitRecord(ctx, repoName, rebased)
 		require.NoError(t, err)
-		advertised, _, _ := New(srv).branchState(ctx, repoName, "main")
+		advertised, _, _ := newService(srv).branchState(ctx, repoName, "main")
 		require.Len(t, rec.Parents, 1)
 		parentRec, err := srv.CommitRecord(ctx, repoName, rec.Parents[0])
 		require.NoError(t, err)
@@ -94,7 +94,7 @@ func TestGitalyRebaseAndPatchSurface(t *testing.T) {
 		assert.Equal(t, "edit f2.txt\n", pc.Message, "replayed commit keeps its message")
 
 		// The target ref advertises the rebased tip.
-		head, ok, _ := New(srv).timelineHead(ctx, repoName,
+		head, ok, _ := newService(srv).timelineHead(ctx, repoName,
 			FullRefTimeline(repoName, "refs/merge-requests/11/head"))
 		require.True(t, ok)
 		assert.Equal(t, rebased, head)
@@ -124,14 +124,14 @@ func TestGitalyRebaseAndPatchSurface(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, second.GetRebaseApplied())
 
-		advertised, _, _ := New(srv).branchState(ctx, repoName, "feature")
+		advertised, _, _ := newService(srv).branchState(ctx, repoName, "feature")
 		assert.Equal(t, rebaseSha, advertised.String(), "branch now sits at the rebased tip")
 	})
 
 	t.Run("rebase confirmable abort", func(t *testing.T) {
 		// Rebase feature onto main again — now a no-op replay (already
 		// rebased) — and abort; the branch must not move.
-		before, _, _ := New(srv).branchState(ctx, repoName, "feature")
+		before, _, _ := newService(srv).branchState(ctx, repoName, "feature")
 		stream, err := op.UserRebaseConfirmable(ctx)
 		require.NoError(t, err)
 		require.NoError(t, stream.Send(&gitalypb.UserRebaseConfirmableRequest{
@@ -151,7 +151,7 @@ func TestGitalyRebaseAndPatchSurface(t *testing.T) {
 		_, err = stream.Recv()
 		require.Error(t, err)
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
-		after, _, _ := New(srv).branchState(ctx, repoName, "feature")
+		after, _, _ := newService(srv).branchState(ctx, repoName, "feature")
 		assert.Equal(t, before, after, "abort leaves the branch untouched")
 	})
 

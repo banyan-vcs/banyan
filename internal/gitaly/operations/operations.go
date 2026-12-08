@@ -390,5 +390,5 @@ func (os *operationService) UserFFBranch(ctx context.Context, req *gitalypb.User
 // TimelineHeadOf exposes timelineHead for cross-family callers
 // (repository fetch-remote guards on the expected old OID).
 func TimelineHeadOf(ctx context.Context, b *kit.Base, repo string, tl model.Timeline) (model.OID, bool, error) {
-	return New(b).timelineHead(ctx, repo, tl)
+	return newService(b).timelineHead(ctx, repo, tl)
 }

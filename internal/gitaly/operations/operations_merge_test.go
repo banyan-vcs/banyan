@@ -174,7 +174,7 @@ func TestGitalyMergeSurface(t *testing.T) {
 		require.NoError(t, err)
 		require.NotEmpty(t, out.GetCommitId())
 
-		head, ok, _ := New(srv).timelineHead(ctx, repoName,
+		head, ok, _ := newService(srv).timelineHead(ctx, repoName,
 			FullRefTimeline(repoName, "refs/merge-requests/7/head"))
 		require.True(t, ok)
 		assert.Equal(t, out.GetCommitId(), head.String())

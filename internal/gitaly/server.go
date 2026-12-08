@@ -63,10 +63,6 @@ const GitVersionReported = kit.GitVersionReported
 // keeps NewServer's signature stable for callers).
 type Options = kit.Options
 
-// maxWireMsg matches upstream's large-message posture: a fetch response or
-// push body rides in few/one protobuf messages, not 4MiB defaults.
-const maxWireMsg = 1 << 30
-
 // Server is the gitaly-protocol frontend over banyan storage: the shell
 // (auth, mux, lifecycle) around the per-service families, all sharing the
 // embedded kit.Base plane.
@@ -114,8 +110,8 @@ func NewServer(meta meta.MetaStore, objects *storage.ObjectService, algo model.H
 		grpc.Creds(transport.MuxCredentials{}),
 		grpc.ChainUnaryInterceptor(s.authUnary),
 		grpc.ChainStreamInterceptor(s.authStream),
-		grpc.MaxRecvMsgSize(maxWireMsg),
-		grpc.MaxSendMsgSize(maxWireMsg),
+		grpc.MaxRecvMsgSize(kit.MaxWireMsg),
+		grpc.MaxSendMsgSize(kit.MaxWireMsg),
 	)
 	repository.Register(s.grpcSrv, b)
 	ref.Register(s.grpcSrv, b)
