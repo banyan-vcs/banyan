@@ -33,6 +33,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/banyan-vcs/banyan/internal/gitaly"
 	"github.com/banyan-vcs/banyan/internal/gitwire"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
@@ -44,6 +45,16 @@ import (
 
 type Server struct {
 	*httptest.Server
+}
+
+// NewAPI is the JSON front-end the way banyand composes it. The diff and
+// blame engines are injected there (internal/rpc does not import
+// internal/gitaly), so every harness that serves /api/v1/diff or
+// /api/v1/blame injects them too.
+func NewAPI(ms meta.MetaStore, objects *storage.ObjectService) *rpc.Server {
+	api := rpc.NewServer(ms, objects, model.SHA1)
+	api.DiffBlame = gitaly.Engines(ms, objects, model.SHA1, api.Svc)
+	return api
 }
 
 func NewServer(t *testing.T) *Server {
@@ -68,7 +79,7 @@ func NewServerTuned(t *testing.T, tune func(gw *gitwire.Server, objects *storage
 		tune(gw, objects)
 	}
 	gw.Register(mux)
-	rpc.NewServer(ms, objects, model.SHA1).Register(mux)
+	NewAPI(ms, objects).Register(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return &Server{Server: srv}
@@ -86,7 +97,7 @@ func NewServerPlane(t *testing.T) (*Server, meta.MetaStore, *storage.ObjectServi
 	gw := gitwire.NewServer(ms, objects, model.SHA1)
 	gw.AdvertiseProjections = true // full-feature harness: the projection refs are part of the contract under test
 	gw.Register(mux)
-	rpc.NewServer(ms, objects, model.SHA1).Register(mux)
+	NewAPI(ms, objects).Register(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return &Server{Server: srv}, ms, objects
@@ -356,7 +367,7 @@ func NewStack(t *testing.T, shardRoot, dbPath string, sqlite bool) (*Server, *st
 	gw := gitwire.NewServer(ms, objects, model.SHA1)
 	gw.AdvertiseProjections = true // full-feature harness: the projection refs are part of the contract under test
 	gw.Register(mux)
-	rpc.NewServer(ms, objects, model.SHA1).Register(mux)
+	NewAPI(ms, objects).Register(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return &Server{Server: srv}, objects

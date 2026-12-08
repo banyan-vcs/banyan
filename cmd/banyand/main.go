@@ -254,6 +254,7 @@ func runAllInOne(ctx context.Context, cfg *config.Config) {
 	mux := http.NewServeMux()
 	gw := gitwire.NewServer(ms, objects, model.SHA1)
 	api := rpc.NewServer(ms, objects, model.SHA1)
+	api.DiffBlame = gitaly.Engines(ms, objects, model.SHA1, api.Svc)
 	api.SSHAddr, api.WebURL = cfg.SSH.Advertise, cfg.WebURL
 	objects.Addressing = meta.NewAddressing(cfg.Storage.Mode, ms)
 	gw.Convergence = cfg.Workflow.Convergence == "auto"
@@ -505,6 +506,7 @@ func runGateway(ctx context.Context, cfg *config.Config) {
 	mux := http.NewServeMux()
 	gw := gitwire.NewServer(ms, objects, model.SHA1)
 	api := rpc.NewServer(ms, objects, model.SHA1)
+	api.DiffBlame = gitaly.Engines(ms, objects, model.SHA1, api.Svc)
 	api.SSHAddr, api.WebURL = cfg.SSH.Advertise, cfg.WebURL
 	objects.Addressing = meta.NewAddressing(cfg.Storage.Mode, ms)
 	gw.Convergence = cfg.Workflow.Convergence == "auto"

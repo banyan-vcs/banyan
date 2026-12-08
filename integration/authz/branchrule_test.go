@@ -24,7 +24,6 @@ import (
 	"github.com/banyan-vcs/banyan/internal/gitwire"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
-	"github.com/banyan-vcs/banyan/internal/rpc"
 	"github.com/banyan-vcs/banyan/internal/storage"
 )
 
@@ -55,7 +54,7 @@ func newRuleServerMode(t *testing.T, converge bool) (*support.Server, *meta.Memo
 	gw.Convergence = converge
 	gw.Auth = policy
 	gw.Register(mux)
-	api := rpc.NewServer(ms, objects, model.SHA1)
+	api := support.NewAPI(ms, objects)
 	api.Auth = policy
 	api.Register(mux)
 	srv := httptest.NewServer(mux)

@@ -28,7 +28,6 @@ import (
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/refs"
-	"github.com/banyan-vcs/banyan/internal/rpc"
 	"github.com/banyan-vcs/banyan/internal/storage"
 	"github.com/banyan-vcs/banyan/internal/storenode"
 )
@@ -93,7 +92,7 @@ func startHAClusterMode(t *testing.T, nodes int, mode string) *haCluster {
 	objects.Addressing = meta.NewAddressing(c.mode, rmeta)
 	gmux := http.NewServeMux()
 	gitwire.NewServer(rmeta, objects, model.SHA1).Register(gmux)
-	rpc.NewServer(rmeta, objects, model.SHA1).Register(gmux)
+	support.NewAPI(rmeta, objects).Register(gmux)
 	c.GW = httptest.NewServer(gmux)
 	return c
 }
@@ -194,7 +193,7 @@ func (c *haCluster) restartGateway(cacheDir string) {
 	objects.Addressing = meta.NewAddressing(c.mode, rmeta)
 	gmux := http.NewServeMux()
 	gitwire.NewServer(rmeta, objects, model.SHA1).Register(gmux)
-	rpc.NewServer(rmeta, objects, model.SHA1).Register(gmux)
+	support.NewAPI(rmeta, objects).Register(gmux)
 	c.GW = httptest.NewServer(gmux)
 }
 

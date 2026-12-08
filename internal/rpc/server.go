@@ -11,7 +11,6 @@ import (
 	"log"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -19,7 +18,6 @@ import (
 
 	"github.com/banyan-vcs/banyan/internal/auth"
 	"github.com/banyan-vcs/banyan/internal/cliproto"
-	"github.com/banyan-vcs/banyan/internal/gitaly"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/service"
@@ -48,9 +46,9 @@ type Server struct {
 	SSHAddr string
 	WebURL  string
 
-	// The diff/blame engine facade (lazy; diffblame.go).
-	engMu sync.Mutex
-	eng   *gitaly.Server
+	// DiffBlame renders /api/v1/diff and /api/v1/blame. Injected at composition
+	// time so internal/rpc does not import internal/gitaly.
+	DiffBlame DiffBlameEngine
 }
 
 func NewServer(meta meta.MetaStore, objects *storage.ObjectService, algo model.HashAlgo) *Server {

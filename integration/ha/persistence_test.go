@@ -16,7 +16,6 @@ import (
 	"github.com/banyan-vcs/banyan/internal/gitwire"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
-	"github.com/banyan-vcs/banyan/internal/rpc"
 	"github.com/banyan-vcs/banyan/internal/storage"
 )
 
@@ -39,7 +38,7 @@ func TestSQLiteMetaRestartPersistence(t *testing.T) {
 		objects := storage.NewObjectService(meta, local, nodes, model.SHA1)
 		mux := http.NewServeMux()
 		gitwire.NewServer(meta, objects, model.SHA1).Register(mux)
-		rpc.NewServer(meta, objects, model.SHA1).Register(mux)
+		support.NewAPI(meta, objects).Register(mux)
 		srv := httptest.NewServer(mux)
 		t.Cleanup(srv.Close)
 		return &support.Server{Server: srv}

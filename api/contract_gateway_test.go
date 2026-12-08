@@ -25,6 +25,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/banyan-vcs/banyan/internal/auth"
+	"github.com/banyan-vcs/banyan/internal/gitaly"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/rpc"
@@ -32,6 +33,15 @@ import (
 )
 
 const rpcDir = "../internal/rpc"
+
+// newAPI is the JSON front-end the way banyand composes it — the diff and
+// blame engines injected (internal/rpc does not import internal/gitaly).
+// Auth is the caller's business.
+func newAPI(ms meta.MetaStore, objects *storage.ObjectService) *rpc.Server {
+	s := rpc.NewServer(ms, objects, model.SHA1)
+	s.DiffBlame = gitaly.Engines(ms, objects, model.SHA1, s.Svc)
+	return s
+}
 
 // newGateway boots the gateway in process on the production metadata plane
 // (SQLite), so every optional store exists, with the production auth stack:
@@ -42,7 +52,7 @@ func newGateway(t *testing.T) (*http.ServeMux, *meta.SQLMetaStore) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ms.Close() })
 	objects := storage.NewObjectService(ms, storage.NewLocalShardStore(t.TempDir()), []storage.Node{{ID: "t1", Local: true}}, model.SHA1)
-	s := rpc.NewServer(ms, objects, model.SHA1)
+	s := newAPI(ms, objects)
 	static := &auth.StaticPolicy{Users: map[string]string{"alice": "pw", "bob": "pw", "boss": "pw"}, Admins: []string{"boss"}}
 	static.UserSource = ms
 	s.Auth = &auth.TokenPolicy{Inner: static, Tokens: ms}
@@ -110,7 +120,7 @@ func TestContractGatewayNeverAnswersInternal(t *testing.T) {
 	ms := meta.NewMemoryMetaStore()
 	objects := storage.NewObjectService(ms, storage.NewLocalShardStore(t.TempDir()), []storage.Node{{ID: "t1", Local: true}}, model.SHA1)
 	off := http.NewServeMux()
-	rpc.NewServer(ms, objects, model.SHA1).Register(off) // no Auth: authorization is off
+	newAPI(ms, objects).Register(off) // no Auth: authorization is off
 
 	schemas := schemasOf(loadContract(t))
 	for _, op := range operations(loadContract(t)) {

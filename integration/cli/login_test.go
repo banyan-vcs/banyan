@@ -29,7 +29,6 @@ import (
 	"github.com/banyan-vcs/banyan/internal/gitwire"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
-	"github.com/banyan-vcs/banyan/internal/rpc"
 	"github.com/banyan-vcs/banyan/internal/storage"
 	"github.com/banyan-vcs/banyan/internal/tokenid"
 )
@@ -71,7 +70,7 @@ func TestCLILoginSSHSessions(t *testing.T) {
 	t.Cleanup(func() { _ = sshLn.Close() })
 	go func() { _ = gw.ServeSSH(sshLn) }()
 
-	api := rpc.NewServer(ms, objects, model.SHA1)
+	api := support.NewAPI(ms, objects)
 	api.Auth = policy
 	api.SSHAddr = sshLn.Addr().String()
 	mux := http.NewServeMux()

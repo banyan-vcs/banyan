@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/banyan-vcs/banyan/internal/gitaly"
 	"github.com/banyan-vcs/banyan/internal/gitwire"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
@@ -101,7 +102,11 @@ func StartBanyan(shardRoot string) (*BanyanServer, error) {
 	bgw.FetchMemBudget = fetchMem
 	objects.FetchMemBudget = fetchMem
 	bgw.Register(mux)
-	rpc.NewServer(ms, objects, model.SHA1).Register(mux)
+	// Composed the way banyand composes it: diff and blame are injected
+	// here, at the composition point.
+	api := rpc.NewServer(ms, objects, model.SHA1)
+	api.DiffBlame = gitaly.Engines(ms, objects, model.SHA1, api.Svc)
+	api.Register(mux)
 	ctr := &counter{}
 	srv := httptest.NewServer(countingHandler(mux, ctr))
 	return &BanyanServer{URL: srv.URL, ctr: ctr, srv: srv, meta: ms}, nil

@@ -29,7 +29,6 @@ import (
 	"github.com/banyan-vcs/banyan/internal/gitwire"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
-	"github.com/banyan-vcs/banyan/internal/rpc"
 	"github.com/banyan-vcs/banyan/internal/storage"
 )
 
@@ -47,7 +46,7 @@ func TestCLICredentials(t *testing.T) {
 	objects := storage.NewObjectService(ms, storage.NewLocalShardStore(support.TempDirQuiet(t)), []storage.Node{{ID: "t1", Local: true}}, model.SHA1)
 	gw := gitwire.NewServer(ms, objects, model.SHA1)
 	gw.Auth = policy
-	srv := rpc.NewServer(ms, objects, model.SHA1)
+	srv := support.NewAPI(ms, objects)
 	srv.Auth = policy
 	mux := http.NewServeMux()
 	gw.Register(mux)

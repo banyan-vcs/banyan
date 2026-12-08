@@ -22,7 +22,6 @@ import (
 	"github.com/banyan-vcs/banyan/internal/gitwire"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
-	"github.com/banyan-vcs/banyan/internal/rpc"
 	"github.com/banyan-vcs/banyan/internal/storage"
 )
 
@@ -37,7 +36,7 @@ func newConvergeServer(t *testing.T) *support.Server {
 	gw := gitwire.NewServer(ms, objects, model.SHA1)
 	gw.Convergence = true
 	gw.Register(mux)
-	rpc.NewServer(ms, objects, model.SHA1).Register(mux)
+	support.NewAPI(ms, objects).Register(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return &support.Server{Server: srv}

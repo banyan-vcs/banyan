@@ -20,7 +20,6 @@ import (
 	"github.com/banyan-vcs/banyan/internal/gitwire"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
-	"github.com/banyan-vcs/banyan/internal/rpc"
 	"github.com/banyan-vcs/banyan/internal/storage"
 )
 
@@ -53,7 +52,7 @@ func newAuthServerMeta(t *testing.T) (*support.Server, *auth.StaticPolicy, *meta
 	gw := gitwire.NewServer(ms, objects, model.SHA1)
 	gw.Auth = policy
 	gw.Register(mux)
-	api := rpc.NewServer(ms, objects, model.SHA1)
+	api := support.NewAPI(ms, objects)
 	api.Auth = policy // same wiring as the banyand demo (docs/gateway/authorization.md §5)
 	api.Register(mux)
 	srv := httptest.NewServer(mux)

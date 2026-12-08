@@ -1,25 +1,18 @@
 // Path diff and blame on the JSON surface (docs/gateway/service-api.md §3, docs/project/roadmap.md M2/M3):
-// /api/v1/diff and /api/v1/blame delegate to the same engines the gitaly
-// frontend serves (internal/gitaly.Engines) — the text answers are
-// byte-pinned against git itself (T81), so API consumers see exactly what
-// `git diff` / `git blame --line-porcelain` produce.
+// /api/v1/diff and /api/v1/blame delegate to an injected DiffBlameEngine
+// (wired to internal/gitaly.Engines at composition time in cmd/banyand) so
+// internal/rpc stays decoupled from internal/gitaly.
 package rpc
 
 import (
+	"context"
 	"net/http"
-
-	"github.com/banyan-vcs/banyan/internal/gitaly"
 )
 
-// engines lazily builds the listener-less engine facade (one per Server —
-// test suites host many).
-func (s *Server) engines() *gitaly.Server {
-	s.engMu.Lock()
-	defer s.engMu.Unlock()
-	if s.eng == nil {
-		s.eng = gitaly.Engines(s.Meta, s.Objects, s.Algo, s.Svc)
-	}
-	return s.eng
+// DiffBlameEngine renders git-format unified diffs and blame porcelain text.
+type DiffBlameEngine interface {
+	DiffText(ctx context.Context, repo, from, to, path string) (string, error)
+	BlameText(ctx context.Context, repo, rev, path string) (string, error)
 }
 
 // handleDiff: GET /api/v1/diff?repo=&from=&to=&path=
@@ -31,7 +24,11 @@ func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "repo, from and to required"}})
 		return
 	}
-	text, err := s.engines().DiffText(r.Context(), repo, from, to, q.Get("path"))
+	if s.DiffBlame == nil {
+		writeJSON(w, http.StatusNotImplemented, errEnvelope{Error: errBody{Code: "NOT_IMPLEMENTED", Message: "diff/blame engine not configured"}})
+		return
+	}
+	text, err := s.DiffBlame.DiffText(r.Context(), repo, from, to, q.Get("path"))
 	if err != nil {
 		writeServiceErr(w, err)
 		return
@@ -49,7 +46,11 @@ func (s *Server) handleBlame(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "repo, rev and path required"}})
 		return
 	}
-	text, err := s.engines().BlameText(r.Context(), repo, rev, path)
+	if s.DiffBlame == nil {
+		writeJSON(w, http.StatusNotImplemented, errEnvelope{Error: errBody{Code: "NOT_IMPLEMENTED", Message: "diff/blame engine not configured"}})
+		return
+	}
+	text, err := s.DiffBlame.BlameText(r.Context(), repo, rev, path)
 	if err != nil {
 		writeServiceErr(w, err)
 		return

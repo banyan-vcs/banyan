@@ -25,7 +25,6 @@ import (
 	"github.com/banyan-vcs/banyan/internal/gitwire"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
-	"github.com/banyan-vcs/banyan/internal/rpc"
 	"github.com/banyan-vcs/banyan/internal/storage"
 	"github.com/banyan-vcs/banyan/internal/tokenid"
 )
@@ -47,7 +46,7 @@ func newTokenServer(t *testing.T) (*support.Server, *meta.MemoryMetaStore) {
 	gw := gitwire.NewServer(ms, objects, model.SHA1)
 	gw.Auth = svc
 	gw.Register(mux)
-	api := rpc.NewServer(ms, objects, model.SHA1)
+	api := support.NewAPI(ms, objects)
 	api.Auth = svc
 	api.Register(mux)
 	srv := httptest.NewServer(mux)

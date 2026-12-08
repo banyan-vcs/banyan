@@ -32,7 +32,6 @@ import (
 	"github.com/banyan-vcs/banyan/internal/gitwire"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
-	"github.com/banyan-vcs/banyan/internal/rpc"
 	"github.com/banyan-vcs/banyan/internal/storage"
 	"github.com/banyan-vcs/banyan/internal/tokenid"
 )
@@ -60,7 +59,7 @@ func newConsoleStack(t *testing.T) *consoleStack {
 
 	gwMux := http.NewServeMux()
 	gw := gitwire.NewServer(ms, objects, model.SHA1)
-	api := rpc.NewServer(ms, objects, model.SHA1)
+	api := support.NewAPI(ms, objects)
 	gw.Register(gwMux)
 	api.Register(gwMux)
 	gateway := httptest.NewServer(gwMux)
