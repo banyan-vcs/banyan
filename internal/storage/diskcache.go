@@ -76,18 +76,62 @@ func NewDiskPackCache(root string, maxBytes int64) (*DiskPackCache, error) {
 	return c, nil
 }
 
-// safeKey guards the path construction: repo names reach the cache from
-// request-derived strings, so anything path-shaped is refused (not cached).
+// safeKey guards the path construction: named repo keys are single segments
+// and hashed storage keys live under @hashed/<xx>/<yy>/<digest>; traversal,
+// drive letters, backslashes, and arbitrary nested paths are refused.
 func safeKey(repo string, packOID model.OID) (string, bool) {
-	if repo == "" || packOID.IsZero() || strings.ContainsAny(repo, "/\\") || repo == "." || repo == ".." || strings.ContainsAny(string(packOID), "/\\") {
+	if !validCacheRepo(repo) || !validCacheSegment(string(packOID)) {
 		return "", false
 	}
 	return repo + "/" + string(packOID), true
 }
 
+func validCacheRepo(repo string) bool {
+	if strings.HasPrefix(repo, "@hashed/") {
+		segs := strings.Split(repo, "/")
+		if len(segs) < 2 {
+			return false
+		}
+		for _, seg := range segs[1:] {
+			if !validCacheSegment(seg) {
+				return false
+			}
+		}
+		return true
+	}
+	return validCacheSegment(repo)
+}
+
+func validCacheSegment(seg string) bool {
+	return seg != "" && seg != "." && seg != ".." && !strings.ContainsAny(seg, `/\:`)
+}
+
 func (c *DiskPackCache) path(key string) string {
-	repo, pack, _ := strings.Cut(key, "/")
+	slash := strings.LastIndex(key, "/")
+	repo, pack := key[:slash], key[slash+1:]
 	return filepath.Join(c.Root, filepath.FromSlash(repo), pack+".pack")
+}
+
+func (c *DiskPackCache) dropIfSameLocked(key string, el *list.Element) {
+	if cur, ok := c.index[key]; ok && cur == el {
+		c.lru.Remove(el)
+		delete(c.index, key)
+		c.bytes -= el.Value.(diskEntry).size
+	}
+}
+
+func (c *DiskPackCache) recordLocked(key string, size int64) {
+	if el, dup := c.index[key]; dup {
+		old := el.Value.(diskEntry)
+		c.bytes += size - old.size
+		el.Value = diskEntry{key: key, size: size}
+		c.lru.MoveToFront(el)
+		c.evictLocked()
+		return
+	}
+	c.index[key] = c.lru.PushFront(diskEntry{key: key, size: size})
+	c.bytes += size
+	c.evictLocked()
 }
 
 // Get returns the cached pack bytes, touching LRU order.
@@ -104,20 +148,22 @@ func (c *DiskPackCache) Get(repo string, packOID model.OID) ([]byte, bool) {
 	}
 	raw, err := os.ReadFile(c.path(key))
 	if err != nil {
-		// Vanished underneath us (operator cleanup, eviction race): drop it.
+		// Vanished underneath us (operator cleanup, eviction race): drop it
+		// only if this element is still the live entry for key.
 		c.mu.Lock()
-		c.lru.Remove(el)
-		delete(c.index, key)
+		c.dropIfSameLocked(key, el)
 		c.mu.Unlock()
 		return nil, false
 	}
 	c.mu.Lock()
-	c.lru.MoveToFront(el)
+	if cur, ok := c.index[key]; ok && cur == el {
+		c.lru.MoveToFront(el)
+	}
 	c.mu.Unlock()
 	return raw, true
 }
 
-// Put stores a pack atomically (tmp + rename) and evicts past the cap.
+// Put stores a pack atomically (unique tmp + rename) and evicts past the cap.
 // Best-effort: a failure to cache never fails the read path.
 func (c *DiskPackCache) Put(repo string, packOID model.OID, raw []byte) error {
 	key, ok := safeKey(repo, packOID)
@@ -125,26 +171,12 @@ func (c *DiskPackCache) Put(repo string, packOID model.OID, raw []byte) error {
 		return nil
 	}
 	path := c.path(key)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
+	if err := landAtomic(path, raw); err != nil {
 		return err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if el, dup := c.index[key]; dup {
-		c.lru.MoveToFront(el)
-		return nil
-	}
-	c.index[key] = c.lru.PushFront(diskEntry{key: key, size: int64(len(raw))})
-	c.bytes += int64(len(raw))
-	c.evictLocked()
+	c.recordLocked(key, int64(len(raw)))
 	return nil
 }
 
@@ -200,15 +232,15 @@ func (c *DiskPackCache) Open(repo string, packOID model.OID) (*os.File, int64, b
 	}
 	c.mu.Lock()
 	el, hit := c.index[key]
-	if hit {
-		c.lru.MoveToFront(el)
-	}
 	c.mu.Unlock()
 	if !hit {
 		return nil, 0, false
 	}
 	f, err := os.Open(c.path(key))
 	if err != nil {
+		c.mu.Lock()
+		c.dropIfSameLocked(key, el)
+		c.mu.Unlock()
 		return nil, 0, false
 	}
 	st, err := f.Stat()
@@ -216,6 +248,11 @@ func (c *DiskPackCache) Open(repo string, packOID model.OID) (*os.File, int64, b
 		f.Close()
 		return nil, 0, false
 	}
+	c.mu.Lock()
+	if cur, ok := c.index[key]; ok && cur == el {
+		c.lru.MoveToFront(el)
+	}
+	c.mu.Unlock()
 	return f, st.Size(), true
 }
 
@@ -246,7 +283,7 @@ type CachePut struct {
 	done bool
 }
 
-// BeginPut opens a temp cache file for a streaming write.
+// BeginPut opens a unique temp cache file for a streaming write.
 func (c *DiskPackCache) BeginPut(repo string, packOID model.OID) (*CachePut, error) {
 	key, ok := safeKey(repo, packOID)
 	if !ok {
@@ -256,12 +293,11 @@ func (c *DiskPackCache) BeginPut(repo string, packOID model.OID) (*CachePut, err
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
-	tmp := path + ".streaming"
-	f, err := os.Create(tmp)
+	f, err := os.CreateTemp(filepath.Dir(path), ".streaming-*")
 	if err != nil {
 		return nil, err
 	}
-	return &CachePut{c: c, key: key, path: tmp, f: f}, nil
+	return &CachePut{c: c, key: key, path: f.Name(), f: f}, nil
 }
 
 func (p *CachePut) Write(b []byte) (int, error) {
@@ -286,13 +322,7 @@ func (p *CachePut) Complete() error {
 	c := p.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if el, dup := c.index[p.key]; dup {
-		c.lru.MoveToFront(el)
-		return nil
-	}
-	c.index[p.key] = c.lru.PushFront(diskEntry{key: p.key, size: p.n})
-	c.bytes += p.n
-	c.evictLocked()
+	c.recordLocked(p.key, p.n)
 	return nil
 }
 
