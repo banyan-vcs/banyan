@@ -143,14 +143,9 @@ func (c *client) do(method, path string, body io.Reader, contentType string) (*h
 	return c.doWith(method, path, body, contentType, nil)
 }
 
-// doWith is do with extra request headers.
-func (c *client) doWith(method, path string, body io.Reader, contentType string, hdr http.Header) (*http.Response, error) {
-	// Snapshot the body: the 401 reauth retry must re-send it whole
-	// (callers pass in-memory readers — uploads are pre-chunked).
-	var bodyBytes []byte
-	if body != nil {
-		bodyBytes, _ = io.ReadAll(body)
-	}
+// sendOn executes one HTTP request on hc with a single silent 401 reauth
+// retry. Callers pass bodyBytes so the retry can replay the body whole.
+func (c *client) sendOn(hc *http.Client, method, path string, bodyBytes []byte, contentType string, hdr http.Header) (*http.Response, error) {
 	send := func() (*http.Response, error) {
 		var r io.Reader
 		if bodyBytes != nil {
@@ -167,7 +162,7 @@ func (c *client) doWith(method, path string, body io.Reader, contentType string,
 			req.Header[k] = vs
 		}
 		c.authorize(req)
-		resp, err := c.http.Do(req)
+		resp, err := hc.Do(req)
 		if err != nil {
 			return nil, &netError{err}
 		}
@@ -179,6 +174,17 @@ func (c *client) doWith(method, path string, body io.Reader, contentType string,
 		return send() // fresh session, one silent retry
 	}
 	return resp, err
+}
+
+// doWith is do with extra request headers.
+func (c *client) doWith(method, path string, body io.Reader, contentType string, hdr http.Header) (*http.Response, error) {
+	// Snapshot the body: the 401 reauth retry must re-send it whole
+	// (callers pass in-memory readers — uploads are pre-chunked).
+	var bodyBytes []byte
+	if body != nil {
+		bodyBytes, _ = io.ReadAll(body)
+	}
+	return c.sendOn(c.http, method, path, bodyBytes, contentType, hdr)
 }
 
 // hint401 decorates a final 401 with the re-login line when the stored
@@ -228,33 +234,16 @@ func (c *client) postRawOn(hc *http.Client, path string, in any) (*http.Response
 		}
 		bodyBytes = raw
 	}
-	send := func() (*http.Response, error) {
-		var body io.Reader
-		if bodyBytes != nil {
-			body = bytes.NewReader(bodyBytes) // fresh reader per attempt: the 401 retry re-sends
-		}
-		req, err := http.NewRequest(http.MethodPost, c.base+path, body)
-		if err != nil {
-			return nil, &netError{err}
-		}
-		req.Header.Set("Content-Type", "application/json")
-		c.authorize(req)
-		resp, err := hc.Do(req)
-		if err != nil {
-			return nil, &netError{err}
-		}
-		if resp.StatusCode != http.StatusOK {
-			apiErr := envelopeErr(resp) // reads the body BEFORE the close
-			resp.Body.Close()
-			return nil, apiErr
-		}
-		return resp, nil
+	resp, err := c.sendOn(hc, http.MethodPost, path, bodyBytes, "application/json", nil)
+	if err != nil {
+		return nil, err
 	}
-	resp, err := send()
-	if api, ok := err.(*apiError); ok && api.Status == http.StatusUnauthorized && c.reauth() {
-		return send() // fresh session, one silent retry
+	if resp.StatusCode != http.StatusOK {
+		apiErr := envelopeErr(resp) // reads the body BEFORE the close
+		resp.Body.Close()
+		return nil, c.hint401(apiErr)
 	}
-	return resp, c.hint401(err)
+	return resp, nil
 }
 
 // response is one answered exchange: the status line, the headers and the
@@ -337,24 +326,7 @@ func (c *client) getBytes(path string) ([]byte, error) {
 // rawGet issues a GET on the no-wall-clock client — object bytes may be
 // arbitrarily large on arbitrarily slow links.
 func (c *client) rawGet(path string) (*http.Response, error) {
-	send := func() (*http.Response, error) {
-		req, err := http.NewRequest(http.MethodGet, c.base+path, nil)
-		if err != nil {
-			return nil, &netError{err}
-		}
-		c.authorize(req)
-		resp, err := c.raw.Do(req)
-		if err != nil {
-			return nil, &netError{err}
-		}
-		return resp, nil
-	}
-	resp, err := send()
-	if err == nil && resp.StatusCode == http.StatusUnauthorized && c.reauth() {
-		resp.Body.Close()
-		return send()
-	}
-	return resp, err
+	return c.sendOn(c.raw, http.MethodGet, path, nil, "", nil)
 }
 
 // getObjectsBatch fetches a chunk of objects over ONE connection as the
