@@ -84,7 +84,7 @@ func (cf *conflictsService) ListConflictFiles(req *gitalypb.ListConflictFilesReq
 			OurMode:      int32(0o100644),
 		}
 		if e, err := cf.EntryAtPath(ctx, name, ours, path); err == nil && e != nil {
-			header.OurMode = int32(kit.ParseMode(e.Mode))
+			header.OurMode = kit.ModeValue(e.Mode)
 		}
 		if err := stream.Send(&gitalypb.ListConflictFilesResponse{Files: []*gitalypb.ConflictFile{
 			{ConflictFilePayload: &gitalypb.ConflictFile_Header{Header: header}},

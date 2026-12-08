@@ -208,7 +208,7 @@ func entryTarMode(e archiveEntry) int64 {
 	if e.isDir {
 		return 0o775 // (mode | 0777) & ~002
 	}
-	m, _ := parseModeOctal(e.mode)
+	m := ModeValue(e.mode)
 	switch {
 	case e.mode == "120000":
 		return 0o777 // symlink: mode |= 0777
@@ -330,8 +330,7 @@ func WriteZipArchive(w io.Writer, entries []archiveEntry, prefix string, when ti
 				continue
 			}
 			fh := &zip.FileHeader{Name: name, Modified: when, Method: zip.Deflate}
-			m, _ := parseModeOctal(e.mode)
-			if m&0o111 != 0 {
+			if ModeValue(e.mode)&0o111 != 0 {
 				fh.SetMode(0o755)
 			} else {
 				fh.SetMode(0o644)

@@ -19,30 +19,13 @@ func SplitPath(p string) []string {
 	return out
 }
 
-// modeValue converts the octal tree mode ("100644") to its numeric form.
+// ModeValue converts the octal tree mode ("100644") to its numeric form.
 func ModeValue(mode string) int32 {
 	v, err := strconv.ParseInt(mode, 8, 32)
 	if err != nil {
 		return 0
 	}
 	return int32(v)
-}
-
-func parseModeOctal(mode string) (int64, bool) {
-	var v int64
-	for _, c := range mode {
-		if c < '0' || c > '7' {
-			return 0, false
-		}
-		v = v*8 + int64(c-'0')
-	}
-	return v, true
-}
-
-// parseMode turns a tree-entry mode ("100644") into its integer form.
-func ParseMode(mode string) int64 {
-	v, _ := strconv.ParseInt(mode, 8, 64)
-	return v
 }
 
 // SortedOIDs renders a deterministic order over an OID set.

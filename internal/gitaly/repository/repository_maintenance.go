@@ -307,8 +307,8 @@ func (rs *repositoryService) GetRawChanges(req *gitalypb.GetRawChangesRequest, s
 		rc := &gitalypb.GetRawChangesResponse_RawChange{
 			OldPathBytes: []byte(c.Path), NewPathBytes: []byte(c.Path),
 		}
-		rc.OldMode = int32(kit.ParseMode(c.OldMode))
-		rc.NewMode = int32(kit.ParseMode(c.NewMode))
+		rc.OldMode = kit.ModeValue(c.OldMode)
+		rc.NewMode = kit.ModeValue(c.NewMode)
 		switch c.Status() {
 		case 'A':
 			rc.Operation = gitalypb.GetRawChangesResponse_RawChange_ADDED
