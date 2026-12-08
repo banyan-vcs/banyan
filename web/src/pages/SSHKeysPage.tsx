@@ -10,12 +10,13 @@ import { useState, type ReactNode } from "react";
 import { addSSHKey, deleteSSHKey, getSSHKeys } from "../api/sshkeys";
 import { useT } from "../i18n";
 import { ErrorBox, Spinner, whenStr } from "../components/ui";
+import { useMutationError } from "../useMutationError";
 
 export function SSHKeysPage(): ReactNode {
   const t = useT();
   const qc = useQueryClient();
   const [line, setLine] = useState("");
-  const [error, setError] = useState("");
+  const [error, onError, clearError] = useMutationError();
 
   const keys = useQuery({
     queryKey: ["ssh-keys"],
@@ -27,27 +28,27 @@ export function SSHKeysPage(): ReactNode {
     mutationFn: () => addSSHKey(line.trim()),
     onSuccess: () => {
       setLine("");
-      setError("");
+      clearError();
       qc.invalidateQueries({ queryKey: ["ssh-keys"] });
     },
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
   const remove = useMutation({
     mutationFn: (fingerprint: string) => deleteSSHKey(fingerprint),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["ssh-keys"] }),
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
 
   return (
     <>
       <h1>{t("SSH Keys")}</h1>
       <p className="muted">{t("keys here authenticate the git-over-SSH transport — clone as ssh://git@<host>/<repo>.git; a key only ever names its owner.")}</p>
-      {error && <div className="error-box">{error}</div>}
+      {error && <ErrorBox error={error} raw />}
       <form
         className="key-form"
         onSubmit={(e) => {
           e.preventDefault();
-          setError("");
+          clearError();
           add.mutate();
         }}
       >

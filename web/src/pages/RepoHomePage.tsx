@@ -19,6 +19,7 @@ import { Empty, ErrorBox, Pill, Spinner, shortOid, whenStr } from "../components
 import { BranchesIcon, HistoryIcon } from "../components/icons";
 import { ReadmeSection } from "../components/Readme";
 import { repoHref, useRepoBase, useRepoGroups, useRepoId } from "../repo";
+import { useMutationError } from "../useMutationError";
 
 export function RepoHomePage(): ReactNode {
   const t = useT();
@@ -30,7 +31,7 @@ export function RepoHomePage(): ReactNode {
   const nav = useNavigate();
   const qc = useQueryClient();
   const [subName, setSubName] = useState("");
-  const [subError, setSubError] = useState("");
+  const [subError, onSubError, clearSubError] = useMutationError();
   const refs = useQuery({ queryKey: ["refs", repo], queryFn: () => listRefs(repo), retry: false });
   const branches = branchesOf(refs.data || { refs: [], capabilities: "", defaultBranch: "" });
   const defaultBranch = refs.data?.defaultBranch || branches[0]?.name || "";
@@ -59,11 +60,11 @@ export function RepoHomePage(): ReactNode {
       api("/api/v1/repos", { method: "POST", body: JSON.stringify({ name, parent: repo }) }),
     onSuccess: (_d, name) => {
       setSubName("");
-      setSubError("");
+      clearSubError();
       qc.invalidateQueries({ queryKey: ["repos"] });
       nav(repoHref(name));
     },
-    onError: (e) => setSubError(e instanceof Error ? e.message : String(e)),
+    onError: onSubError,
   });
 
   const cloneBase = params.get("clone") || "";

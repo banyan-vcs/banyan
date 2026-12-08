@@ -8,6 +8,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { BASE_URL } from "../api/client";
 import { useT } from "../i18n";
 import { useMode } from "../mode";
+import { ErrorBox } from "../components/ui";
+import { useMutationError } from "../useMutationError";
 
 export function LoginPage(): ReactNode {
   const t = useT();
@@ -16,7 +18,7 @@ export function LoginPage(): ReactNode {
   const [params] = useSearchParams();
   const [user, setUser] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState(params.get("error") || "");
+  const [error, onError, clearError] = useMutationError(params.get("error"));
   const mode = useMode();
   const localForm = mode.profile !== "gitlab";
   useEffect(() => {
@@ -44,7 +46,7 @@ export function LoginPage(): ReactNode {
       qc.invalidateQueries({ queryKey: ["session"] });
       nav(params.get("back") || "/", { replace: true });
     },
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
 
   return (
@@ -53,12 +55,12 @@ export function LoginPage(): ReactNode {
       <img className="login-logo" src={`${BASE_URL}avatar.png`} alt="" width="36" height="36" />
       <h1>{t("Banyan Console")}</h1>
       <p className="muted">{t("every page shows the repositories and branches this account can see — the same view git gets.")}</p>
-      {error && <div className="error-box">{error}</div>}
+      {error && <ErrorBox error={error} raw />}
       {localForm && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            setError("");
+            clearError();
             login.mutate();
           }}
         >

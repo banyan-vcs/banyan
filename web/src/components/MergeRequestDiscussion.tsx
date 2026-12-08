@@ -14,7 +14,7 @@ import type { MergeRequestComment, MergeRequestDiscussion } from "../api/mergere
 import { resolveMergeRequestComment, submitMergeRequestReview } from "../api/mergerequests";
 import { Avatar } from "./Avatar";
 import { useT } from "../i18n";
-import { whenStr } from "./ui";
+import { ErrorBox, whenStr } from "./ui";
 
 // TimelineRow is one renderable row: an event (created / approved /
 // reviewed / merged) or a thread (head + replies).
@@ -287,7 +287,7 @@ export function MergeRequestReviewBar({
           }}
           rows={2}
         />
-        {err && <div className="error-box">{err}</div>}
+        {err && <ErrorBox error={err} raw />}
         <p className="act-row">
           <button className="btn primary" disabled={submit.isPending} onClick={() => submit.mutate()}>
             {t("submit review")}

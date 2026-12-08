@@ -23,6 +23,7 @@ import { useT } from "../i18n";
 import { ErrorBox, Spinner } from "../components/ui";
 import { api } from "../api/client";
 import { useRepoId } from "../repo";
+import { useMutationError } from "../useMutationError";
 
 const RANKS = ["none", "owner", "developer"];
 const ruleKey = (r: BranchRule): string => r.anchor + "#" + r.branch;
@@ -118,7 +119,7 @@ export function BranchProtectionPage(): ReactNode {
   const t = useT();
   const repo = useRepoId();
   const qc = useQueryClient();
-  const [error, setError] = useState("");
+  const [error, onError, clearError] = useMutationError();
   const [ruleBranch, setRuleBranch] = useState("");
 
   const force = useQuery({
@@ -142,11 +143,10 @@ export function BranchProtectionPage(): ReactNode {
     mutationFn: (enabled: boolean) =>
       api(`/api/v1/repos/${encodeURIComponent(repo)}/force-push`, { method: "PUT", body: JSON.stringify({ enabled }) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["force-push", repo] }),
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
-  const onError = (e: unknown): void => setError(e instanceof Error ? e.message : String(e));
   const invalidate = (): void => {
-    setError("");
+    clearError();
     qc.invalidateQueries({ queryKey: ["branch-rules", repo] });
   };
   const add = useMutation({ mutationFn: (branch: string) => putBranchRule(repo, branch), onSuccess: invalidate, onError });
@@ -174,7 +174,7 @@ export function BranchProtectionPage(): ReactNode {
       <h1>
         {t("Branch Protection")} · <code>{repo}</code>
       </h1>
-      {error && <div className="error-box">{error}</div>}
+      {error && <ErrorBox error={error} raw />}
 
       <section>
         <h2>{t("Force-Push Switch")}</h2>

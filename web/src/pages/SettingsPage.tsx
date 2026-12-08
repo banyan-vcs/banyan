@@ -14,6 +14,7 @@ import { can, useMode } from "../mode";
 import { useT } from "../i18n";
 import { ErrorBox, Spinner, sizeStr } from "../components/ui";
 import { useRepoId } from "../repo";
+import { useMutationError } from "../useMutationError";
 
 export function SettingsPage(): ReactNode {
   const t = useT();
@@ -22,7 +23,7 @@ export function SettingsPage(): ReactNode {
   const qc = useQueryClient();
   const mode = useMode();
   const [to, setTo] = useState("");
-  const [error, setError] = useState("");
+  const [error, onError, clearError, setError] = useMutationError();
   const [note, setNote] = useState("");
   const [desc, setDesc] = useState<string | null>(null);
 
@@ -36,11 +37,11 @@ export function SettingsPage(): ReactNode {
     mutationFn: (description: string) =>
       api(`/api/v1/repos/${encodeURIComponent(repo)}/description`, { method: "PUT", body: JSON.stringify({ description }) }),
     onSuccess: () => {
-      setError("");
+      clearError();
       qc.invalidateQueries({ queryKey: ["repo-desc", repo] });
       qc.invalidateQueries({ queryKey: ["repos"] });
     },
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
 
   const size = useQuery({
@@ -72,11 +73,11 @@ export function SettingsPage(): ReactNode {
     mutationFn: (group: string) =>
       api(`/api/v1/repos/${encodeURIComponent(repo)}/group`, { method: "PUT", body: JSON.stringify({ group }) }),
     onSuccess: () => {
-      setError("");
+      clearError();
       qc.invalidateQueries({ queryKey: ["repo-group", repo] });
       qc.invalidateQueries({ queryKey: ["repos"] });
     },
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
   const rename = useMutation({
     mutationFn: () => api(`/api/v1/repos/${encodeURIComponent(repo)}/rename`, { method: "POST", body: JSON.stringify({ to }) }),
@@ -84,7 +85,7 @@ export function SettingsPage(): ReactNode {
       qc.invalidateQueries({ queryKey: ["repos"] });
       nav(`/r/${to}/settings`);
     },
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
   const repack = useMutation({
     mutationFn: () =>
@@ -106,7 +107,7 @@ export function SettingsPage(): ReactNode {
       );
       qc.invalidateQueries({ queryKey: ["size", repo] });
     },
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
 
   const adminBlocked = (q: { isError: boolean; error: unknown }): boolean => {
@@ -118,7 +119,7 @@ export function SettingsPage(): ReactNode {
       <h1>
         {t("General")} · <code>{repo}</code>
       </h1>
-      {error && <div className="error-box">{error}</div>}
+      {error && <ErrorBox error={error} raw />}
       {note && <div className="ok-box">{note}</div>}
 
       <section>

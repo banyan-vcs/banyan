@@ -10,6 +10,7 @@ import { listMergeRequests, openMergeRequest } from "../api/mergerequests";
 import { ErrorBox, Pill, Spinner, shortOid, whenStr } from "../components/ui";
 import { useRepoBase, useRepoId } from "../repo";
 import { useT } from "../i18n";
+import { useMutationError } from "../useMutationError";
 
 const STATES = ["open", "merged", "closed"] as const;
 
@@ -23,7 +24,7 @@ export function MergeRequestsPage(): ReactNode {
   const [source, setSource] = useState("");
   const [target, setTarget] = useState("");
   const [title, setTitle] = useState("");
-  const [error, setError] = useState("");
+  const [error, onError, clearError, setError] = useMutationError();
 
   const mergeRequests = useQuery({ queryKey: ["merge-requests", repo, state], queryFn: () => listMergeRequests(repo, state), retry: false });
   const refs = useQuery({ queryKey: ["refs", repo], queryFn: () => listRefs(repo), retry: false });
@@ -33,12 +34,12 @@ export function MergeRequestsPage(): ReactNode {
     mutationFn: () => openMergeRequest(repo, { source, target, title }),
     onSuccess: (mergeRequest) => {
       setTitle("");
-      setError("");
+      clearError();
       qc.invalidateQueries({ queryKey: ["merge-requests", repo] });
       window.location.hash = ""; // stay; the list refreshes and the new row links on
       void mergeRequest;
     },
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
 
   return (

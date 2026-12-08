@@ -11,6 +11,7 @@ import type { TokenInfo } from "../api/types";
 import { useT } from "../i18n";
 import { useSession } from "../session";
 import { ErrorBox, Spinner, whenStr } from "./ui";
+import { useMutationError } from "../useMutationError";
 
 interface MintResponse {
   token: string;
@@ -26,7 +27,7 @@ export function TokensSection(): ReactNode {
   const [name, setName] = useState("");
   const [scope, setScope] = useState("write");
   const [days, setDays] = useState("30");
-  const [error, setError] = useState("");
+  const [error, onError, clearError] = useMutationError();
   const [minted, setMinted] = useState<MintResponse | null>(null);
 
   const mine = useQuery({
@@ -49,15 +50,15 @@ export function TokensSection(): ReactNode {
     onSuccess: (res) => {
       setMinted(res);
       setName("");
-      setError("");
+      clearError();
       qc.invalidateQueries({ queryKey: ["tokens"] });
     },
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
   const revoke = useMutation({
     mutationFn: (hash: string) => api(`/api/v1/auth/tokens/${hash}`, { method: "DELETE" }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["tokens"] }),
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
 
   const table = (toks: TokenInfo[], heading: string, showUser: boolean): ReactNode => (
@@ -111,12 +112,12 @@ export function TokensSection(): ReactNode {
   return (
     <section>
       <p className="muted">{t("scopes are ceilings, never bypasses: a write-scoped token can read, an admin-scoped token can mint — none of them escapes the policies above.")}</p>
-      {error && <div className="error-box">{error}</div>}
+      {error && <ErrorBox error={error} raw />}
       <form
         className="mint-form"
         onSubmit={(e) => {
           e.preventDefault();
-          setError("");
+          clearError();
           mint.mutate();
         }}
       >

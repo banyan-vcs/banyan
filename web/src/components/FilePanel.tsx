@@ -13,7 +13,8 @@ import { commitFileEdit, EDIT_CAP } from "../api/commitEdit";
 import { branchNameOk, branchRules, commitViaMergeRequest, mayCommitDirectly, repoOwner, suggestBranch } from "../api/branchrules";
 import { useT } from "../i18n";
 import { BlobView, looksBinary } from "./Blob";
-import { Spinner } from "./ui";
+import { ErrorBox, Spinner } from "./ui";
+import { useMutationError } from "../useMutationError";
 
 const CodeEditor = lazy(() => import("./CodeEditor").then((m) => ({ default: m.CodeEditor })));
 
@@ -44,7 +45,7 @@ export function FilePanel({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
+  const [error, onError, clearError] = useMutationError();
   // Where the commit goes: null until the viewer picks — until then the
   // rule decides (a branch they may not commit to starts on the request
   // route).
@@ -78,10 +79,10 @@ export function FilePanel({
     onSuccess: (iid) => {
       setEditing(false);
       setPicked(null);
-      setError("");
+      clearError();
       onSaved(iid);
     },
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
 
   return (
@@ -101,14 +102,14 @@ export function FilePanel({
               setDraft(text);
               setEditing(true);
               setMessage("");
-              setError("");
+              clearError();
             }}
           >
             {t("edit")}
           </button>
         )}
       </div>
-      {error && <div className="error-box">{error}</div>}
+      {error && <ErrorBox error={error} raw />}
       {editing ? (
         <>
           <Suspense fallback={<Spinner label={t("loading editor…")} />}>

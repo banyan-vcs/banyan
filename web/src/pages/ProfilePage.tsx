@@ -14,7 +14,9 @@ import { useLocale, useT, type Locale, type LocaleChoice } from "../i18n";
 import { effectiveDark, setTheme, storedTheme, type ThemeChoice } from "../theme";
 import { useSession } from "../session";
 import { Avatar } from "../components/Avatar";
+import { ErrorBox } from "../components/ui";
 import { PRESET_AVATARS } from "../components/presetAvatars";
+import { useMutationError } from "../useMutationError";
 
 const CHOICES: { value: ThemeChoice; label: string; hint: string }[] = [
   { value: "auto", label: "auto", hint: "day or night, whatever the OS says" },
@@ -118,15 +120,15 @@ export function AvatarSection(): ReactNode {
     staleTime: 5 * 60 * 1000,
     retry: false,
   });
-  const [error, setError] = useState("");
+  const [error, onError, clearError, setError] = useMutationError();
   const put = useMutation({
     mutationFn: (avatarUrl: string) => putMyAvatar(avatarUrl),
     onSuccess: (_r, avatarUrl) => {
-      setError("");
+      clearError();
       qc.setQueryData(["avatar", session?.user || ""], { user: session?.user || "", avatarUrl });
       qc.invalidateQueries({ queryKey: ["avatar", session?.user || ""] });
     },
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
   // resizeToAvatar rounds an image file down to a 64×64 JPEG data URL —
   // small enough that the base64 string fits the cap with room to spare.
@@ -209,7 +211,7 @@ export function AvatarSection(): ReactNode {
           );
         })}
       </div>
-      {error && <div className="error-box">{error}</div>}
+      {error && <ErrorBox error={error} raw />}
     </section>
   );
 }
@@ -225,7 +227,7 @@ function PasswordSection(): ReactNode {
   const { info: session } = useSession();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
-  const [error, setError] = useState("");
+  const [error, onError, clearError] = useMutationError();
   const [done, setDone] = useState(false);
   const change = useMutation({
     mutationFn: () =>
@@ -235,23 +237,23 @@ function PasswordSection(): ReactNode {
       }),
     onSuccess: () => {
       setDone(true);
-      setError("");
+      clearError();
       setCurrent("");
       setNext("");
     },
     onError: (e) => {
       setDone(false);
-      setError(e instanceof Error ? e.message : String(e));
+      onError(e);
     },
   });
   return (
     <section>
       <h2>{t("Password")}</h2>
       {session?.mustChange && (
-        <div className="error-box">{t("your password was reset by an administrator — choose a new one to continue.")}</div>
+        <ErrorBox error={t("your password was reset by an administrator — choose a new one to continue.")} raw />
       )}
       <p className="muted">{t("changing the password ends this session — log in again with the new one.")}</p>
-      {error && <div className="error-box">{error}</div>}
+      {error && <ErrorBox error={error} raw />}
       {done && <div className="ok-box">{t("password changed — log in again.")}</div>}
       <form
         className="mint-form"

@@ -229,18 +229,18 @@ export function MergeRequestPage(): ReactNode {
             {open ? (
               view0?.mergeable ? (
                 blocked ? (
-                  <div className="error-box">
-                    {t("request-changes outstanding from {0} — their re-review is the key, a push never dismisses it.", blocking.join(", "))}
-                  </div>
+                  <ErrorBox
+                    error={t("request-changes outstanding from {0} — their re-review is the key, a push never dismisses it.", blocking.join(", "))}
+                    raw
+                  />
                 ) : (
                   <p className="ok-text">{t("mergeable — no conflicts against {0}.", view0.target)}</p>
                 )
               ) : (
-                <div className="error-box">
-                  {t("conflicts: ")}
-                  {(view0?.conflicts || []).join(", ") || t("the branches conflict")}
-                  {t(" — resolve on the source side, the check is live.")}
-                </div>
+                <ErrorBox
+                  error={`${t("conflicts: ")}${(view0?.conflicts || []).join(", ") || t("the branches conflict")}${t(" — resolve on the source side, the check is live.")}`}
+                  raw
+                />
               )
             ) : (
               <p className="muted">{t(view0?.state || "closed")}.</p>

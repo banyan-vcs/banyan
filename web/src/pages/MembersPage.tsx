@@ -13,12 +13,13 @@ import { getRepoMembers, setRepoMember } from "../api/members";
 import { useT } from "../i18n";
 import { ErrorBox, Pill, Spinner } from "../components/ui";
 import { useRepoId } from "../repo";
+import { useMutationError } from "../useMutationError";
 
 export function MembersPage(): ReactNode {
   const t = useT();
   const repo = useRepoId();
   const qc = useQueryClient();
-  const [error, setError] = useState("");
+  const [error, onError, clearError] = useMutationError();
   const [memberUser, setMemberUser] = useState("");
   const [memberRank, setMemberRank] = useState("viewer");
 
@@ -31,10 +32,10 @@ export function MembersPage(): ReactNode {
     mutationFn: (m: { user: string; rank: string }) => setRepoMember(repo, m.user, m.rank),
     onSuccess: () => {
       setMemberUser("");
-      setError("");
+      clearError();
       qc.invalidateQueries({ queryKey: ["repo-members", repo] });
     },
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
 
   return (
@@ -47,7 +48,7 @@ export function MembersPage(): ReactNode {
           "direct members plus the grants inherited from the group (marked) — the effective rank is the higher of the two; a direct grant must rank strictly above the inherited one."
         )}
       </p>
-      {error && <div className="error-box">{error}</div>}
+      {error && <ErrorBox error={error} raw />}
       {membersQ.isPending && <Spinner />}
       {membersQ.isError && <ErrorBox error={membersQ.error} />}
       {membersQ.isSuccess && membersQ.data.members.length === 0 && (

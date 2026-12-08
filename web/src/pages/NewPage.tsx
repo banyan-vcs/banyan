@@ -15,6 +15,7 @@ import { can, useMode } from "../mode";
 import { useSession } from "../session";
 import { useT } from "../i18n";
 import { Empty, ErrorBox, Pill, Spinner } from "../components/ui";
+import { useMutationError } from "../useMutationError";
 
 /** BlankRepoForm — the create form (name, description, optional parent
  * nest, and the group — required in the two-level world: every new
@@ -28,7 +29,7 @@ function BlankRepoForm({ groups }: { groups: GroupInfo[] }): ReactNode {
   const [description, setDescription] = useState("");
   const [parent, setParent] = useState("");
   const [group, setGroup] = useState("");
-  const [error, setError] = useState("");
+  const [error, onError, clearError] = useMutationError();
   const repos = useQuery({
     queryKey: ["repos"],
     queryFn: () => api<{ repos: RepoInfo[] }>("/api/v1/repos"),
@@ -42,11 +43,11 @@ function BlankRepoForm({ groups }: { groups: GroupInfo[] }): ReactNode {
     },
     onSuccess: () => {
       setName("");
-      setError("");
+      clearError();
       qc.invalidateQueries({ queryKey: ["repos"] });
       nav(repoHref(name, group || undefined));
     },
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
   return (
     <form
@@ -107,7 +108,7 @@ function ImportForm(): ReactNode {
   const [name, setName] = useState("");
   const [mode, setMode] = useState(info?.provider ? "session" : "token");
   const [token, setToken] = useState("");
-  const [error, setError] = useState("");
+  const [error, onError, clearError] = useMutationError();
 
   const create = useMutation({
     mutationFn: () =>
@@ -120,13 +121,13 @@ function ImportForm(): ReactNode {
         }),
       }),
     onSuccess: () => {
-      setError("");
+      clearError();
       setUrl("");
       setToken("");
       setName("");
       qc.invalidateQueries({ queryKey: ["imports"] });
     },
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
   const onUrlChange = (v: string): void => {
     setUrl(v);
@@ -217,18 +218,18 @@ function GroupForm(): ReactNode {
   const qc = useQueryClient();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [error, setError] = useState("");
+  const [error, onError, clearError] = useMutationError();
   const create = useMutation({
     mutationFn: () => api("/api/v1/groups", { method: "POST", body: JSON.stringify({ name: name.trim(), description }) }),
     onSuccess: () => {
       setName("");
       setDescription("");
-      setError("");
+      clearError();
       qc.invalidateQueries({ queryKey: ["groups"] });
       qc.invalidateQueries({ queryKey: ["repos"] });
       nav("/");
     },
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
   return (
     <form

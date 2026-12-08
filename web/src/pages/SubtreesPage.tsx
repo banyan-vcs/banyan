@@ -11,6 +11,7 @@ import { useRepoBase, useRepoId } from "../repo";
 import type { LogResponse, SubtreeListing, SubtreeRule, SubtreeSummary } from "../api/types";
 import { useT } from "../i18n";
 import { Empty, ErrorBox, Pill, Spinner, shortOid, whenStr } from "../components/ui";
+import { useMutationError } from "../useMutationError";
 
 export function SubtreesPage(): ReactNode {
   const t = useT();
@@ -21,7 +22,7 @@ export function SubtreesPage(): ReactNode {
   const [params, setParams] = useSearchParams();
   const selected = params.get("path") || "";
   const [ruleUsers, setRuleUsers] = useState("");
-  const [error, setError] = useState("");
+  const [error, onError, clearError] = useMutationError();
 
   const listing = useQuery({
     queryKey: ["subtrees", repo],
@@ -57,16 +58,16 @@ export function SubtreesPage(): ReactNode {
     mutationFn: (r: { path: string; users: string[] }) =>
       api(`/api/v1/repos/${encodeURIComponent(repo)}/subtree-access`, { method: "PUT", body: JSON.stringify(r) }),
     onSuccess: () => {
-      setError("");
+      clearError();
       qc.invalidateQueries({ queryKey: ["subtree-rules", repo] });
     },
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
   const delRule = useMutation({
     mutationFn: (path: string) =>
       api(`/api/v1/repos/${encodeURIComponent(repo)}/subtree-access?path=${encodeURIComponent(path)}`, { method: "DELETE" }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["subtree-rules", repo] }),
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
 
   const select = (path: string): void => {
@@ -87,7 +88,7 @@ export function SubtreesPage(): ReactNode {
           <code>projected</code>
         )}
       </p>
-      {error && <div className="error-box">{error}</div>}
+      {error && <ErrorBox error={error} raw />}
       {listing.isPending && <Spinner />}
       {listing.isError && <ErrorBox error={listing.error} />}
       {listing.isSuccess && listing.data.subtrees.length === 0 && <Empty>{t("no directory timelines yet — push into a subdirectory.")}</Empty>}

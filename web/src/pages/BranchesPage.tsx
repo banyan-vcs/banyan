@@ -8,6 +8,7 @@ import { branchesOf, listRefs } from "../api/gitrefs";
 import { ErrorBox, Pill, Spinner, shortOid } from "../components/ui";
 import { useRepoBase, useRepoId } from "../repo";
 import { useT } from "../i18n";
+import { useMutationError } from "../useMutationError";
 
 export function BranchesPage(): ReactNode {
   const t = useT();
@@ -16,7 +17,7 @@ export function BranchesPage(): ReactNode {
   const qc = useQueryClient();
   const [name, setName] = useState("");
   const [from, setFrom] = useState("");
-  const [error, setError] = useState("");
+  const [error, onError, clearError, setError] = useMutationError();
   const refs = useQuery({ queryKey: ["refs", repo], queryFn: () => listRefs(repo), retry: false });
   const branches = branchesOf(refs.data || { refs: [], capabilities: "", defaultBranch: "" });
 
@@ -35,10 +36,10 @@ export function BranchesPage(): ReactNode {
     },
     onSuccess: () => {
       setName("");
-      setError("");
+      clearError();
       invalidate();
     },
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
   const del = useMutation({
     mutationFn: (branch: string) => {
@@ -50,7 +51,7 @@ export function BranchesPage(): ReactNode {
       });
     },
     onSuccess: invalidate,
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
 
   return (
@@ -58,12 +59,12 @@ export function BranchesPage(): ReactNode {
       <h1>
         {t("Branches")} · <code>{repo}</code>
       </h1>
-      {error && <div className="error-box">{error}</div>}
+      {error && <ErrorBox error={error} raw />}
       <form
         className="create-branch"
         onSubmit={(e) => {
           e.preventDefault();
-          setError("");
+          clearError();
           if (name.includes("/")) { setError(t("branch names are single-segment in banyan (the timeline model) — no slashes")); return; }
           if (name.trim()) create.mutate();
         }}

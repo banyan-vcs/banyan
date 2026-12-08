@@ -7,10 +7,10 @@ export function Spinner({ label }: { label?: string }): ReactNode {
   return <p className="muted pad">{label ?? t("loading…")}</p>;
 }
 
-export function ErrorBox({ error }: { error: unknown }): ReactNode {
+export function ErrorBox({ error, raw }: { error: unknown; raw?: boolean }): ReactNode {
   const t = useT();
   const msg = error instanceof Error ? error.message : String(error);
-  return <div className="error-box">{t("something went wrong: {0}", msg)}</div>;
+  return <div className="error-box">{raw ? msg : t("something went wrong: {0}", msg)}</div>;
 }
 
 export function Empty({ children }: { children: ReactNode }): ReactNode {

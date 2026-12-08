@@ -17,6 +17,7 @@ import type { RepoInfo } from "../api/types";
 import { can, useMode } from "../mode";
 import { useT } from "../i18n";
 import { Empty, ErrorBox, Pill, Spinner, whenStr } from "../components/ui";
+import { useMutationError } from "../useMutationError";
 
 const RANKS = ["viewer", "developer", "owner"];
 
@@ -31,7 +32,7 @@ export function GroupDetailPage(): ReactNode {
   const qc = useQueryClient();
   const [user, setUser] = useState("");
   const [rank, setRank] = useState("viewer");
-  const [error, setError] = useState("");
+  const [error, onError, clearError] = useMutationError();
 
   const groups = useQuery({
     queryKey: ["groups"],
@@ -54,10 +55,10 @@ export function GroupDetailPage(): ReactNode {
     mutationFn: (m: { user: string; rank: string }) => setGroupMember(name, m.user, m.rank),
     onSuccess: () => {
       setUser("");
-      setError("");
+      clearError();
       qc.invalidateQueries({ queryKey: ["group-members", name] });
     },
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError,
   });
 
   if (groups.isPending) return <Spinner />;
@@ -84,7 +85,7 @@ export function GroupDetailPage(): ReactNode {
             "the group's member table — every labeled repository inherits these grants (the effective rank is the higher of the two)."
           )}
         </p>
-        {error && <div className="error-box">{error}</div>}
+        {error && <ErrorBox error={error} raw />}
         {members.isPending && <Spinner />}
         {members.isError && <ErrorBox error={members.error} />}
         {members.isSuccess && members.data.members.length === 0 && (
