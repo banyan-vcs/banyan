@@ -3,6 +3,7 @@ package operations
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 
 	"google.golang.org/grpc/codes"
@@ -48,8 +49,11 @@ func (os *operationService) UserApplyPatch(stream gitalypb.OperationService_User
 	mbox = append(mbox, first.GetPatches()...)
 	for {
 		req, err := stream.Recv()
-		if err != nil {
+		if err == io.EOF {
 			break
+		}
+		if err != nil {
+			return err
 		}
 		mbox = append(mbox, req.GetPatches()...)
 	}
