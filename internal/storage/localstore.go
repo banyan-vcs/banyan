@@ -1,0 +1,459 @@
+package storage
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/banyan-vcs/banyan/internal/model"
+)
+
+// LocalShardStore is the M1 local-disk shard store:
+// <root>/<repo>/packs/<first two oid hex>/pack-<oid>.pack + .idx (git idx v2).
+// The <repo> path segment is the STORAGE KEY (docs/storage/storage.md §6): the repo name
+// itself under named addressing, an opaque @hashed/… path under hashed.
+type LocalShardStore struct {
+	Root string
+
+	// idxMemo caches decoded pack indexes for the single-object read path
+	// (docs/operations/performance.md P1-1): a pack is content-addressed
+	// and immutable, so its idx never changes — but decoding it afresh on
+	// every GetObject made each object read cost O(idx bytes) (the
+	// real-sample bench: a 4K-commit repo's view materialization re-decoded
+	// a 780KB idx tens of thousands of times and a cold clone never
+	// finished). Entries are shared strictly read-only after decode; packs
+	// deleted by GC leave a harmless memory-only entry until eviction.
+	idxMu  sync.Mutex
+	idxLRU *byteLRU[idxKey, *PackIndex]
+}
+
+// idxKey identifies one decoded index: the pack it belongs to (immutable
+// content) plus the oid width the decode assumed.
+type idxKey struct {
+	repo string
+	pack model.OID
+	algo model.HashAlgo
+}
+
+// idxCacheMaxBytes bounds the decoded-idx memory. The most recent entry is
+// always kept even past the bound — the biggest idx is exactly the one the
+// per-object path keeps hitting (git.git-scale: one idx ≈ tens of MiB for
+// 400K+ objects).
+const idxCacheMaxBytes = 128 << 20
+
+// idxEstimate approximates a decoded index's footprint: per object an oid
+// string, one map entry in two maps, and the order slot.
+func idxEstimate(pi *PackIndex) int64 {
+	return int64(len(pi.OIDOrder))*128 + 4096
+}
+
+// idxCached returns the decoded pack index for (repo, pack), reading and
+// decoding the file at most once per cache lifetime. Concurrent first
+// readers race harmlessly — content-addressed input decodes to identical
+// output, and the loser's decode is discarded.
+func (l *LocalShardStore) idxCached(repo string, packOID model.OID, algo model.HashAlgo) (*PackIndex, error) {
+	k := idxKey{repo: repo, pack: packOID, algo: algo}
+	l.idxMu.Lock()
+	if l.idxLRU != nil {
+		if pi, ok := l.idxLRU.Get(k); ok {
+			l.idxMu.Unlock()
+			return pi, nil
+		}
+	}
+	l.idxMu.Unlock()
+
+	idxRaw, err := os.ReadFile(l.idxPath(repo, packOID))
+	if err != nil {
+		return nil, fmt.Errorf("%w: idx of %s: %v", model.ErrObjectNotFound, packOID, err)
+	}
+	pi, err := DecodeIdx(idxRaw, algo)
+	if err != nil {
+		return nil, err
+	}
+	sz := idxEstimate(pi)
+
+	l.idxMu.Lock()
+	defer l.idxMu.Unlock()
+	if l.idxLRU == nil {
+		l.idxLRU = newByteLRU[idxKey, *PackIndex](true)
+	}
+	if prev, ok := l.idxLRU.Get(k); ok { // lost the race: keep the winner's
+		return prev, nil
+	}
+	l.idxLRU.Put(k, pi, sz, idxCacheMaxBytes, nil)
+	return pi, nil
+}
+
+func NewLocalShardStore(root string) *LocalShardStore { return &LocalShardStore{Root: root} }
+
+func (l *LocalShardStore) packPath(repo string, packOID model.OID) string {
+	s := string(packOID)
+	return filepath.Join(l.Root, repo, "packs", s[:2], "pack-"+s+".pack")
+}
+
+func (l *LocalShardStore) idxPath(repo string, packOID model.OID) string {
+	s := string(packOID)
+	return filepath.Join(l.Root, repo, "packs", s[:2], "pack-"+s+".idx")
+}
+
+// landAtomic writes bytes to their final path via tmp+rename: a crash
+// mid-write can never truncate a pack that is already registered (the
+// same-ID re-write is the idempotent-retry window ReceivePack has always
+// closed on the cluster wire — this brings the local paths to parity).
+func landAtomic(p string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(p), ".put-*")
+	if err != nil {
+		return err
+	}
+	_, werr := tmp.Write(data)
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		_ = os.Remove(tmp.Name())
+		return werr
+	}
+	if err := os.Rename(tmp.Name(), p); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	return nil
+}
+
+// PutPack persists raw pack bytes and idx v2 (pack only when idx is empty).
+func (l *LocalShardStore) PutPack(repo string, packOID model.OID, packBytes, idxBytes []byte) error {
+	if err := landAtomic(l.packPath(repo, packOID), packBytes); err != nil {
+		return err
+	}
+	if len(idxBytes) > 0 {
+		return landAtomic(l.idxPath(repo, packOID), idxBytes)
+	}
+	return nil
+}
+
+// GetPackBytes reads raw pack bytes, trailer-verified: a bad disk surfaces
+// as a checksum error here (there is no second replica to fall through to
+// on the local backend — the caller sees a precise failure, not a
+// mid-decode mystery).
+func (l *LocalShardStore) GetPackBytes(repo string, packOID model.OID) ([]byte, error) {
+	raw, err := os.ReadFile(l.packPath(repo, packOID))
+	if err != nil {
+		return nil, err
+	}
+	if verr := verifyPackBytes(packOID, raw); verr != nil {
+		return nil, verr
+	}
+	return raw, nil
+}
+
+// PutPackStream lands the pack from a reader with one streaming copy (the
+// large-push ingest path — the whole pack never materializes in memory).
+// size cross-checks the copy when positive; the landing is tmp+rename (a
+// crash mid-write can never truncate a registered pack); idx lands after
+// the pack so a crash mid-write leaves at most a pack without its idx.
+func (l *LocalShardStore) PutPackStream(repo string, packOID model.OID, size int64, open func() (io.ReadCloser, error), idxBytes []byte) error {
+	p := l.packPath(repo, packOID)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	src, err := open()
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	tmp, err := os.CreateTemp(filepath.Dir(p), ".put-*")
+	if err != nil {
+		return err
+	}
+	n, cerr := io.Copy(tmp, src)
+	werr := tmp.Close()
+	if cerr == nil {
+		cerr = werr
+	}
+	if cerr == nil && size > 0 && n != size {
+		cerr = fmt.Errorf("put %s: short copy %d/%d", packOID, n, size)
+	}
+	if cerr != nil {
+		_ = os.Remove(tmp.Name())
+		return cerr
+	}
+	if err := os.Rename(tmp.Name(), p); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	if len(idxBytes) > 0 {
+		return landAtomic(l.idxPath(repo, packOID), idxBytes)
+	}
+	return nil
+}
+
+// ReceivePack lands a pack from a request-body stream (storenode PUT): one
+// streaming copy into a temp file with the trailer verified by a trailing
+// hash window (SpoolVerifiedCopy), an OID identity check, then an atomic
+// rename — the whole pack never transits memory. size cross-checks the copy
+// when positive (a set Content-Length).
+func (l *LocalShardStore) ReceivePack(repo string, packOID model.OID, size int64, r io.Reader, idxBytes []byte) error {
+	p := l.packPath(repo, packOID)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(p), ".recv-*")
+	if err != nil {
+		return err
+	}
+	n, sum, ok, cerr := SpoolVerifiedCopy(tmp, r, algoOfPackOID(packOID))
+	tcErr := tmp.Close()
+	if cerr == nil && !ok {
+		cerr = fmt.Errorf("pack checksum mismatch")
+	}
+	if cerr == nil && sum != string(packOID) {
+		cerr = fmt.Errorf("pack checksum mismatch (got %s want %s)", sum, packOID)
+	}
+	if cerr == nil && size > 0 && n != size {
+		cerr = fmt.Errorf("put %s: short copy %d/%d", packOID, n, size)
+	}
+	if cerr == nil {
+		cerr = tcErr
+	}
+	if cerr != nil {
+		_ = os.Remove(tmp.Name())
+		return cerr
+	}
+	if err := os.Rename(tmp.Name(), p); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	if len(idxBytes) > 0 {
+		return os.WriteFile(l.idxPath(repo, packOID), idxBytes, 0o644)
+	}
+	return nil
+}
+
+// OpenPack opens the pack file for streaming (storenode GET, exact-pack
+// serve): disk → response without a memory transit.
+func (l *LocalShardStore) OpenPack(repo string, packOID model.OID) (*os.File, int64, error) {
+	f, err := os.Open(l.packPath(repo, packOID))
+	if err != nil {
+		return nil, 0, err
+	}
+	st, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, 0, err
+	}
+	return f, st.Size(), nil
+}
+
+// PackFileSize stats a pack without opening it (size probes for the
+// whole-pack memoize guard).
+func (l *LocalShardStore) PackFileSize(repo string, packOID model.OID) (int64, error) {
+	st, err := os.Stat(l.packPath(repo, packOID))
+	if err != nil {
+		return 0, err
+	}
+	return st.Size(), nil
+}
+
+// DeletePack removes the pack and idx files from disk (repack old-shard
+// cleanup; missing files are tolerated — CAS re-ingest may have skipped writes).
+func (l *LocalShardStore) DeletePack(repo string, packOID model.OID) {
+	_ = os.Remove(l.packPath(repo, packOID))
+	_ = os.Remove(l.idxPath(repo, packOID))
+}
+
+// RenameRepo moves the whole repo directory (named addressing, docs/storage/storage.md §6):
+// a missing source is a successful no-op (idempotent re-runs), an existing
+// target is refused — a merge would need byte-level reconciliation.
+func (l *LocalShardStore) RenameRepo(from, to string) error {
+	src := filepath.Join(l.Root, from)
+	if _, err := os.Stat(src); os.IsNotExist(err) {
+		return nil
+	}
+	dst := filepath.Join(l.Root, to)
+	if _, err := os.Stat(dst); err == nil {
+		return fmt.Errorf("rename %s: target %s already exists", from, to)
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	return os.Rename(src, dst)
+}
+
+// DeleteRepo removes the repo's whole storage directory. A missing directory
+// is a successful no-op (deletion is idempotent by contract). Storage KEYS
+// may be multi-segment under hashed addressing (@hashed/<2>/<2>/<32>), so
+// the guard rejects traversal, not nesting.
+func (l *LocalShardStore) DeleteRepo(repo string) error {
+	if !validKeyPath(repo) {
+		return fmt.Errorf("delete %s: repo must be a clean relative path", repo)
+	}
+	return os.RemoveAll(filepath.Join(l.Root, repo))
+}
+
+// validKeyPath accepts clean relative storage keys: no traversal, no
+// absolute paths, no drive letters, no backslashes (named mode is a single
+// segment; hashed mode nests @hashed/<2>/<2>/<32>).
+func validKeyPath(key string) bool {
+	if key == "" || key == "." || strings.ContainsAny(key, `\\`) || filepath.IsAbs(key) {
+		return false
+	}
+	for _, seg := range strings.FieldsFunc(key, func(r rune) bool { return r == '/' }) {
+		if seg == "" || seg == "." || seg == ".." || strings.Contains(seg, ":") {
+			return false
+		}
+	}
+	return true
+}
+
+// NodePackEntry is one pack file a node reports to the fleet sweep: the pack
+// OID and the file's mtime — the sweep's in-flight protection input.
+type NodePackEntry struct {
+	OID model.OID `json:"oid"`
+	// ModUnix is the pack file's mtime (seconds); 0 when unavailable.
+	ModUnix int64 `json:"mtime"`
+}
+
+// ListRepoPacks enumerates the pack files under one storage key (fleet
+// sweep input, docs/storage/ha.md §8.7): every pack-<oid>.pack under packs/<h2>/ with
+// its mtime. The sweep diffs this against the central registry; idx files
+// ride their pack's decision (DeletePack removes both).
+func (l *LocalShardStore) ListRepoPacks(repo string) ([]NodePackEntry, error) {
+	if !validKeyPath(repo) {
+		return nil, fmt.Errorf("list %s: repo must be a clean relative path", repo)
+	}
+	var out []NodePackEntry
+	root := filepath.Join(l.Root, repo, "packs")
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil // missing key or unreadable shard: empty report
+		}
+		name := d.Name()
+		const p = "pack-"
+		if !strings.HasPrefix(name, p) || !strings.HasSuffix(name, ".pack") {
+			return nil // tmp files are CleanTmp's, idx files ride the pack
+		}
+		oid := strings.TrimSuffix(strings.TrimPrefix(name, p), ".pack")
+		e := NodePackEntry{OID: model.OID(oid)}
+		if info, serr := d.Info(); serr == nil {
+			e.ModUnix = info.ModTime().Unix()
+		}
+		out = append(out, e)
+		return nil
+	})
+	return out, nil
+}
+
+// ListKeys enumerates the storage keys present on this node (fleet sweep
+// input): every directory tree that contains a packs/ store — a single
+// level under named addressing, four under hashed. A key the registry no
+// longer resolves is either a deleted repo (hashed keeps its key; named
+// keeps its directory) or a rename laggard — the sweep's whole-key phase.
+func (l *LocalShardStore) ListKeys() ([]string, error) {
+	var out []string
+	// walk finds any dir containing a "packs" child, up to the hashed depth.
+	var walk func(dir, key string, depth int) error
+	walk = func(dir, key string, depth int) error {
+		if depth > 4 {
+			return nil
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return nil // root missing: nothing to sweep
+		}
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			sub := filepath.Join(dir, e.Name())
+			subKey := e.Name()
+			if key != "" {
+				subKey = key + "/" + e.Name()
+			}
+			if _, err := os.Stat(filepath.Join(sub, "packs")); err == nil {
+				out = append(out, subKey)
+				continue // a key dir never nests another key
+			}
+			if err := walk(sub, subKey, depth+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := walk(l.Root, "", 1); err != nil {
+		return nil, err
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// CleanTmp removes crashed-landing leftovers (.put-* and .recv-* tmp files from
+// landAtomic/PutPackStream/ReceivePack aborts) older than minAge. Returns count
+// and reclaimed bytes. A tmp file is never referenced — only age gates it.
+func (l *LocalShardStore) CleanTmp(repo string, minAge time.Duration) (int, int64, error) {
+	if !validKeyPath(repo) {
+		return 0, 0, fmt.Errorf("clean %s: repo must be a clean relative path", repo)
+	}
+	removed, reclaimed := 0, int64(0)
+	cutoff := time.Now().Add(-minAge)
+	root := filepath.Join(l.Root, repo, "packs")
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		if !strings.HasPrefix(name, ".put-") && !strings.HasPrefix(name, ".recv-") {
+			return nil
+		}
+		info, serr := d.Info()
+		if serr != nil || info.ModTime().After(cutoff) {
+			return nil // young tmp: a landing may be in flight
+		}
+		if rmErr := os.Remove(path); rmErr == nil {
+			removed++
+			reclaimed += info.Size()
+		}
+		return nil
+	})
+	return removed, reclaimed, nil
+}
+
+// GetDecoded reads back and decodes a pack (miss path; object bodies then stay in cache).
+// Single-object reads go through GetObject instead (docs/operations/performance.md P1-1): idx offset
+// + delta-chain inflate, no whole-pack decode.
+func (l *LocalShardStore) GetDecoded(repo string, packOID model.OID) (*DecodedPack, error) {
+	raw, err := l.GetPackBytes(repo, packOID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: pack %s: %v", model.ErrObjectNotFound, packOID, err)
+	}
+	return DecodePack(raw)
+}
+
+// GetObject extracts one object from a stored pack via its idx v2 (docs/operations/performance.md
+// P1-1): header parse at the located offset + delta-chain inflate, reading
+// the pack FILE in windows — a multi-hundred-MB pack costs O(object)
+// memory, never O(pack). A missing or unusable idx surfaces as an error —
+// callers fall back to the whole-pack path.
+func (l *LocalShardStore) GetObject(repo string, packOID, oid model.OID, algo model.HashAlgo) (model.ObjectType, []byte, error) {
+	pi, err := l.idxCached(repo, packOID, algo)
+	if err != nil {
+		return "", nil, err
+	}
+	f, err := os.Open(l.packPath(repo, packOID))
+	if err != nil {
+		return "", nil, fmt.Errorf("%w: pack %s: %v", model.ErrObjectNotFound, packOID, err)
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return "", nil, err
+	}
+	return ExtractObjectAt(f, st.Size(), pi, algo, oid)
+}

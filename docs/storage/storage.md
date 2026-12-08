@@ -365,7 +365,9 @@ rename 移动期间并发 push——字节落旧名、注册/CAS 也落旧名，
 | 本文档概念 | 代码位置 |
 |---|---|
 | rendezvous / 副本放置 | `internal/storage/shard.go`（完整实现） |
-| ShardStore 接口 + 本地盘实现 | `internal/storage/shardstore.go` |
+| ShardBackend 接口 + 本地后端 | `internal/storage/backend.go` |
+| ObjectService 编排 | `internal/storage/shardstore.go` |
+| 本地盘分片存储（LocalShardStore） | `internal/storage/localstore.go` |
 | pack/idx 读写封装 | `internal/storage/packfile.go` |
 | MetaStore 接口（四角色组合）、各角色的类型与哨兵错误 | `internal/meta/metastore.go` |
 | 内存实现 | `internal/meta/memorystore.go` |
