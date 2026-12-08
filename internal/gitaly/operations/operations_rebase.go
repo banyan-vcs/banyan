@@ -187,73 +187,22 @@ func (os *operationService) UserRebaseConfirmable(stream gitalypb.OperationServi
 	})
 }
 
+type rebasePlan struct {
+	todo            []model.OID
+	records         map[model.OID]*kit.CommitRecord
+	upstreamPatches map[string]bool
+}
+
 // rebaseOnto replays branch's own commits (upstream excluded, merges
 // dropped, patch-equivalent picks dropped — git rebase's todo semantics)
 // onto upstream. Authors and messages are preserved; the committer is the
 // acting identity. Became-empty commits are dropped, empty-from-the-start
 // commits are kept (git's --empty=drop behavior for the former).
 func (os *operationService) rebaseOnto(ctx context.Context, repo string, upstream, branch model.OID, committer model.Identity) (model.OID, []string, error) {
-	upstreamClosure := map[model.OID]*kit.CommitRecord{}
-	err := os.WalkHistory(ctx, repo, []model.OID{upstream}, func(oid model.OID, rec *kit.CommitRecord) bool {
-		upstreamClosure[oid] = rec
-		return true
-	})
+	plan, err := os.buildRebasePlan(ctx, repo, upstream, branch)
 	if err != nil {
-		return "", nil, status.Errorf(codes.Internal, "rebase: walk upstream: %v", err)
+		return "", nil, err
 	}
-	branchClosure := map[model.OID]*kit.CommitRecord{}
-	err = os.WalkHistory(ctx, repo, []model.OID{branch}, func(oid model.OID, rec *kit.CommitRecord) bool {
-		branchClosure[oid] = rec
-		return true
-	})
-	if err != nil {
-		return "", nil, status.Errorf(codes.Internal, "rebase: walk branch: %v", err)
-	}
-
-	// Patch-equivalence set (--cherry-pick): upstream-only, non-merge
-	// commits drop their identical branch-side twins from the todo list.
-	upstreamPatches := map[string]bool{}
-	for oid, rec := range upstreamClosure {
-		if _, inBranch := branchClosure[oid]; inBranch || len(rec.Parents) > 1 {
-			continue
-		}
-		sig, err := os.patchSignature(ctx, repo, oid, rec)
-		if err == nil {
-			upstreamPatches[sig] = true
-		}
-	}
-
-	// Todo list: branch-only commits, oldest first.
-	var todo []model.OID
-	todoSet := map[model.OID]*kit.CommitRecord{}
-	for oid, rec := range branchClosure {
-		if _, inUpstream := upstreamClosure[oid]; inUpstream {
-			continue
-		}
-		todoSet[oid] = rec
-	}
-	// walkParents yields commit-time descending; sort oldest-first for the
-	// replay, same-second chains keeping their walk order reversed.
-	order := map[model.OID]int{}
-	seq := 0
-	err = os.WalkHistory(ctx, repo, []model.OID{branch}, func(oid model.OID, _ *kit.CommitRecord) bool {
-		seq++
-		order[oid] = seq
-		return true
-	})
-	if err != nil {
-		return "", nil, status.Errorf(codes.Internal, "rebase: order walk: %v", err)
-	}
-	for oid := range todoSet {
-		todo = append(todo, oid)
-	}
-	sort.Slice(todo, func(i, j int) bool {
-		a, b := todoSet[todo[i]], todoSet[todo[j]]
-		if a.When != b.When {
-			return a.When < b.When
-		}
-		return order[todo[i]] > order[todo[j]] // later in the walk = older
-	})
 
 	os.Objects.BeginSynthBatch(repo)
 	defer os.Objects.EndSynthBatch(repo)
@@ -265,65 +214,145 @@ func (os *operationService) rebaseOnto(ctx context.Context, repo string, upstrea
 	}
 	ours := upstream
 	oursTree := oursRec.Tree
-	for _, oid := range todo {
-		rec := todoSet[oid]
+	for _, oid := range plan.todo {
+		rec := plan.records[oid]
 		if len(rec.Parents) > 1 {
 			continue // --no-merges
 		}
-		if sig, serr := os.patchSignature(ctx, repo, oid, rec); serr == nil && upstreamPatches[sig] {
+		if sig, serr := os.patchSignature(ctx, repo, oid, rec); serr == nil && plan.upstreamPatches[sig] {
 			continue // clean cherry-pick of an upstream commit
 		}
-		baseTree := model.OID("")
-		if len(rec.Parents) == 1 {
-			if prec, perr := os.CommitRecord(ctx, repo, rec.Parents[0]); perr == nil {
-				baseTree = prec.Tree
-			}
-		}
-		newTree, conflicts, merr := merge.Trees(store, os.Algo, baseTree, oursTree, rec.Tree, "", merge.Options{
-			OursLabel: "HEAD", TheirsLabel: shortRev(oid.String()),
-		})
-		if merr != nil {
-			return "", nil, status.Errorf(codes.Internal, "rebase: merge: %v", merr)
+		nextOurs, nextTree, conflicts, rerr := os.replayRebaseCommit(ctx, repo, store, oid, rec, ours, oursTree, committer)
+		if rerr != nil {
+			return "", nil, rerr
 		}
 		if conflicts != nil {
 			return "", conflicts, nil
 		}
-		if newTree == oursTree {
-			// Became empty: dropped when the source commit was non-empty.
-			if len(rec.Parents) == 0 {
-				if empty := model.EmptyTreeOID(os.Algo); rec.Tree != empty {
-					continue
-				}
-			} else if prec, perr := os.CommitRecord(ctx, repo, rec.Parents[0]); perr == nil && rec.Tree != prec.Tree {
-				continue
-			}
-		}
-
-		typ, raw, rerr := os.Objects.Raw(ctx, repo, oid)
-		if rerr != nil || typ != model.CommitType {
-			return "", nil, status.Errorf(codes.Internal, "rebase: read commit %s", oid)
-		}
-		decoded, derr := model.DecodeCommit(raw)
-		if derr != nil {
-			return "", nil, status.Errorf(codes.Internal, "rebase: decode %s: %v", oid, derr)
-		}
-		nc := &model.AnchoredCommit{
-			Anchor:    model.RootAnchor,
-			TreeOID:   newTree,
-			Parents:   []model.OID{ours},
-			Author:    decoded.Author,
-			Committer: committer,
-			Message:   decoded.Message,
-		}
-		ours = nc.OID(os.Algo)
-		os.Objects.PutSynthetic(repo, ours, model.CommitType, nc.Encode())
-		oursTree = newTree
+		ours, oursTree = nextOurs, nextTree
 	}
 	if err := os.Objects.FlushSynthBatch(repo); err != nil {
 		// Durability before any ref CAS (same gate as the merge engine).
 		return "", nil, status.Errorf(codes.Internal, "gitaly: persisting rebase objects: %v", err)
 	}
 	return ours, nil, nil
+}
+
+// buildRebasePlan walks upstream and branch once each to collect the
+// upstream-only patch signatures (--cherry-pick) and the branch-only todo
+// list sorted oldest-first (same-second chains reverse the walk order).
+func (os *operationService) buildRebasePlan(ctx context.Context, repo string, upstream, branch model.OID) (rebasePlan, error) {
+	upstreamClosure := map[model.OID]*kit.CommitRecord{}
+	err := os.WalkHistory(ctx, repo, []model.OID{upstream}, func(oid model.OID, rec *kit.CommitRecord) bool {
+		upstreamClosure[oid] = rec
+		return true
+	})
+	if err != nil {
+		return rebasePlan{}, status.Errorf(codes.Internal, "rebase: walk upstream: %v", err)
+	}
+	branchClosure := map[model.OID]*kit.CommitRecord{}
+	order := map[model.OID]int{}
+	seq := 0
+	err = os.WalkHistory(ctx, repo, []model.OID{branch}, func(oid model.OID, rec *kit.CommitRecord) bool {
+		seq++
+		branchClosure[oid] = rec
+		order[oid] = seq
+		return true
+	})
+	if err != nil {
+		return rebasePlan{}, status.Errorf(codes.Internal, "rebase: walk branch: %v", err)
+	}
+
+	// Patch-equivalence set (--cherry-pick): upstream-only, non-merge
+	// commits drop their identical branch-side twins from the todo list.
+	upstreamPatches := map[string]bool{}
+	for oid, rec := range upstreamClosure {
+		if _, inBranch := branchClosure[oid]; inBranch || len(rec.Parents) > 1 {
+			continue
+		}
+		if sig, serr := os.patchSignature(ctx, repo, oid, rec); serr == nil {
+			upstreamPatches[sig] = true
+		}
+	}
+
+	// Todo list: branch-only commits, oldest first. WalkHistory yields
+	// commit-time descending, so later walk positions are older.
+	todoSet := map[model.OID]*kit.CommitRecord{}
+	var todo []model.OID
+	for oid, rec := range branchClosure {
+		if _, inUpstream := upstreamClosure[oid]; inUpstream {
+			continue
+		}
+		todoSet[oid] = rec
+		todo = append(todo, oid)
+	}
+	sort.Slice(todo, func(i, j int) bool {
+		a, b := todoSet[todo[i]], todoSet[todo[j]]
+		if a.When != b.When {
+			return a.When < b.When
+		}
+		return order[todo[i]] > order[todo[j]] // later in the walk = older
+	})
+	return rebasePlan{todo: todo, records: todoSet, upstreamPatches: upstreamPatches}, nil
+}
+
+// replayRebaseCommit merges one todo commit onto oursTree and writes the
+// replayed commit into the synthetic batch. Commits that become empty (while
+// non-empty originally) are skipped by returning ours/oursTree unchanged.
+func (os *operationService) replayRebaseCommit(
+	ctx context.Context,
+	repo string,
+	store *operationMergeStore,
+	oid model.OID,
+	rec *kit.CommitRecord,
+	ours, oursTree model.OID,
+	committer model.Identity,
+) (model.OID, model.OID, []string, error) {
+	baseTree := model.OID("")
+	if len(rec.Parents) == 1 {
+		if prec, perr := os.CommitRecord(ctx, repo, rec.Parents[0]); perr == nil {
+			baseTree = prec.Tree
+		}
+	}
+	newTree, conflicts, merr := merge.Trees(store, os.Algo, baseTree, oursTree, rec.Tree, "", merge.Options{
+		OursLabel: "HEAD", TheirsLabel: shortRev(oid.String()),
+	})
+	if merr != nil {
+		return "", "", nil, status.Errorf(codes.Internal, "rebase: merge: %v", merr)
+	}
+	if conflicts != nil {
+		return "", "", conflicts, nil
+	}
+	if newTree == oursTree {
+		// Became empty: dropped when the source commit was non-empty.
+		if len(rec.Parents) == 0 {
+			if empty := model.EmptyTreeOID(os.Algo); rec.Tree != empty {
+				return ours, oursTree, nil, nil
+			}
+		} else if prec, perr := os.CommitRecord(ctx, repo, rec.Parents[0]); perr == nil && rec.Tree != prec.Tree {
+			return ours, oursTree, nil, nil
+		}
+	}
+
+	typ, raw, rerr := os.Objects.Raw(ctx, repo, oid)
+	if rerr != nil || typ != model.CommitType {
+		return "", "", nil, status.Errorf(codes.Internal, "rebase: read commit %s", oid)
+	}
+	decoded, derr := model.DecodeCommit(raw)
+	if derr != nil {
+		return "", "", nil, status.Errorf(codes.Internal, "rebase: decode %s: %v", oid, derr)
+	}
+	nc := &model.AnchoredCommit{
+		Anchor:    model.RootAnchor,
+		TreeOID:   newTree,
+		Parents:   []model.OID{ours},
+		Author:    decoded.Author,
+		Committer: committer,
+		Message:   decoded.Message,
+	}
+	nextOurs := nc.OID(os.Algo)
+	os.Objects.PutSynthetic(repo, nextOurs, model.CommitType, nc.Encode())
+	return nextOurs, newTree, nil, nil
 }
 
 // patchSignature is the --cherry-pick patch-equivalence key: a hash over

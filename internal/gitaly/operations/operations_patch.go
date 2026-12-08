@@ -23,68 +23,22 @@ import (
 // binary and rename/copy patches are rejected rather than misapplied.
 func (os *operationService) UserApplyPatch(stream gitalypb.OperationService_UserApplyPatchServer) error {
 	ctx := stream.Context()
-	first, err := stream.Recv()
+	name, branch, header, initial, committer, err := os.readApplyPatchHeader(ctx, stream)
 	if err != nil {
 		return err
 	}
-	header := first.GetHeader()
-	if header == nil {
-		return status.Error(codes.InvalidArgument, "empty UserApplyPatch_Header")
-	}
-	name, err := os.ExistingRepo(ctx, header.GetRepository())
+	mbox, err := readApplyPatchBody(stream, initial)
 	if err != nil {
 		return err
-	}
-	branch := string(header.GetTargetBranch())
-	if !validBranchName(branch) {
-		return status.Error(codes.InvalidArgument, "empty target branch")
-	}
-	committer, err := requestIdentity(header.GetUser(), header.GetTimestamp())
-	if err != nil {
-		return status.Error(codes.InvalidArgument, err.Error())
-	}
-
-	// The mbox rides the stream after the header.
-	var mbox []byte
-	mbox = append(mbox, first.GetPatches()...)
-	for {
-		req, err := stream.Recv()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		mbox = append(mbox, req.GetPatches()...)
 	}
 	patches, err := splitMailbox(mbox)
 	if err != nil {
 		return status.Error(codes.InvalidArgument, err.Error())
 	}
 
-	// Parent: the target branch tip (or the default branch when the target
-	// is unborn — GitLab's create-branch-via-patch flow).
-	branchCreated := false
-	parent := model.OID("")
-	if adv, raw, hasBranch := os.branchState(ctx, name, branch); hasBranch {
-		if !adv.IsZero() {
-			parent = adv
-		} else {
-			parent = raw
-		}
-	} else if def, derr := os.DefaultBranch(ctx, name); derr == nil {
-		if rev, rerr := os.ResolveRevision(ctx, name, "refs/heads/"+def); rerr == nil {
-			parent, err = os.PeelToCommit(ctx, name, rev)
-			if err != nil {
-				return status.Error(codes.InvalidArgument, "default branch is not a commit")
-			}
-			branchCreated = true
-		}
-	}
-	if expected := header.GetExpectedOldOid(); expected != "" {
-		if !kit.IsHexOID(expected) || model.OID(expected) != parent {
-			return status.Error(codes.FailedPrecondition, "cannot update branch: expected old object ID mismatch")
-		}
+	parent, branchCreated, err := os.resolvePatchTarget(ctx, name, branch, header.GetExpectedOldOid())
+	if err != nil {
+		return err
 	}
 
 	os.Objects.BeginSynthBatch(name)
@@ -92,53 +46,10 @@ func (os *operationService) UserApplyPatch(stream gitalypb.OperationService_User
 
 	current := parent
 	for i, patch := range patches {
-		changes, blobs, perr := os.applyPatchToCommit(ctx, name, current, patch)
-		if perr != nil {
-			if errIsConflict(perr) {
-				return status.Errorf(codes.FailedPrecondition, "Patch failed at %04d %s: %v", i+1, patch.subject, perr)
-			}
-			return status.Errorf(codes.InvalidArgument, "applying patch %d: %v", i+1, perr)
+		current, err = os.applyAndCommitPatch(ctx, name, branch, current, committer, i, patch)
+		if err != nil {
+			return err
 		}
-		if len(blobs) > 0 {
-			if uerr := os.Svc.PutObjects(ctx, name, blobs); uerr != nil {
-				return status.Errorf(codes.Internal, "staging patch blobs: %v", uerr)
-			}
-		}
-		if len(changes) == 0 {
-			continue // empty patch: no commit
-		}
-		author := model.Identity{
-			Name: patch.authorName, Email: patch.authorEmail,
-			When: committer.When,
-		}
-		if !patch.authorDate.IsZero() {
-			author.When = patch.authorDate
-		}
-		if author.Name == "" {
-			author.Name = committer.Name
-		}
-		if author.Email == "" {
-			author.Email = committer.Email
-		}
-		msg := patch.subject + "\n"
-		if body := strings.Trim(patch.body, "\n"); body != "" {
-			msg += "\n" + body + "\n"
-		}
-		var base model.OID
-		if !current.IsZero() {
-			base = current
-		}
-		res, cerr := os.Svc.CreateCommit(ctx, service.CommitRequest{
-			Repo: name, Branch: branch, Base: base,
-			Message: msg, Author: &service.Identity{Name: author.Name, Email: author.Email},
-			Committer: &service.Identity{Name: committer.Name, Email: committer.Email},
-			When:      author.When.Unix(),
-			Changes:   changes,
-		})
-		if cerr != nil {
-			return translateCommitError(cerr, branch)
-		}
-		current = res.Head
 	}
 	if current == parent {
 		return status.Error(codes.InvalidArgument, "patch series produced no changes")
@@ -149,6 +60,135 @@ func (os *operationService) UserApplyPatch(stream gitalypb.OperationService_User
 			BranchCreated: branchCreated,
 		},
 	})
+}
+
+func (os *operationService) readApplyPatchHeader(
+	ctx context.Context,
+	stream gitalypb.OperationService_UserApplyPatchServer,
+) (name, branch string, header *gitalypb.UserApplyPatchRequest_Header, initial []byte, committer model.Identity, err error) {
+	first, err := stream.Recv()
+	if err != nil {
+		return "", "", nil, nil, model.Identity{}, err
+	}
+	header = first.GetHeader()
+	if header == nil {
+		return "", "", nil, nil, model.Identity{}, status.Error(codes.InvalidArgument, "empty UserApplyPatch_Header")
+	}
+	name, err = os.ExistingRepo(ctx, header.GetRepository())
+	if err != nil {
+		return "", "", nil, nil, model.Identity{}, err
+	}
+	branch = string(header.GetTargetBranch())
+	if !validBranchName(branch) {
+		return "", "", nil, nil, model.Identity{}, status.Error(codes.InvalidArgument, "empty target branch")
+	}
+	committer, err = requestIdentity(header.GetUser(), header.GetTimestamp())
+	if err != nil {
+		return "", "", nil, nil, model.Identity{}, status.Error(codes.InvalidArgument, err.Error())
+	}
+	return name, branch, header, first.GetPatches(), committer, nil
+}
+
+func readApplyPatchBody(stream gitalypb.OperationService_UserApplyPatchServer, initial []byte) ([]byte, error) {
+	var mbox []byte
+	mbox = append(mbox, initial...)
+	for {
+		req, err := stream.Recv()
+		if err == io.EOF {
+			return mbox, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		mbox = append(mbox, req.GetPatches()...)
+	}
+}
+
+// resolvePatchTarget resolves the parent commit for a patch series (falling
+// back to the default branch when the target branch is unborn) and enforces
+// expected_old_oid.
+func (os *operationService) resolvePatchTarget(ctx context.Context, name, branch, expectedOldOID string) (model.OID, bool, error) {
+	branchCreated := false
+	parent := model.OID("")
+	if adv, raw, hasBranch := os.branchState(ctx, name, branch); hasBranch {
+		if !adv.IsZero() {
+			parent = adv
+		} else {
+			parent = raw
+		}
+	} else if def, derr := os.DefaultBranch(ctx, name); derr == nil {
+		if rev, rerr := os.ResolveRevision(ctx, name, "refs/heads/"+def); rerr == nil {
+			var err error
+			parent, err = os.PeelToCommit(ctx, name, rev)
+			if err != nil {
+				return "", false, status.Error(codes.InvalidArgument, "default branch is not a commit")
+			}
+			branchCreated = true
+		}
+	}
+	if expectedOldOID != "" {
+		if !kit.IsHexOID(expectedOldOID) || model.OID(expectedOldOID) != parent {
+			return "", false, status.Error(codes.FailedPrecondition, "cannot update branch: expected old object ID mismatch")
+		}
+	}
+	return parent, branchCreated, nil
+}
+
+func (os *operationService) applyAndCommitPatch(
+	ctx context.Context,
+	name, branch string,
+	current model.OID,
+	committer model.Identity,
+	index int,
+	patch parsedPatch,
+) (model.OID, error) {
+	changes, blobs, perr := os.applyPatchToCommit(ctx, name, current, patch)
+	if perr != nil {
+		if errIsConflict(perr) {
+			return "", status.Errorf(codes.FailedPrecondition, "Patch failed at %04d %s: %v", index+1, patch.subject, perr)
+		}
+		return "", status.Errorf(codes.InvalidArgument, "applying patch %d: %v", index+1, perr)
+	}
+	if len(blobs) > 0 {
+		if uerr := os.Svc.PutObjects(ctx, name, blobs); uerr != nil {
+			return "", status.Errorf(codes.Internal, "staging patch blobs: %v", uerr)
+		}
+	}
+	if len(changes) == 0 {
+		return current, nil // empty patch: no commit
+	}
+	author := model.Identity{
+		Name: patch.authorName, Email: patch.authorEmail,
+		When: committer.When,
+	}
+	if !patch.authorDate.IsZero() {
+		author.When = patch.authorDate
+	}
+	if author.Name == "" {
+		author.Name = committer.Name
+	}
+	if author.Email == "" {
+		author.Email = committer.Email
+	}
+	msg := patch.subject + "\n"
+	if body := strings.Trim(patch.body, "\n"); body != "" {
+		msg += "\n" + body + "\n"
+	}
+	var base model.OID
+	if !current.IsZero() {
+		base = current
+	}
+	res, cerr := os.Svc.CreateCommit(ctx, service.CommitRequest{
+		Repo: name, Branch: branch, Base: base,
+		Message: msg, Author: &service.Identity{Name: author.Name, Email: author.Email},
+		Committer: &service.Identity{Name: committer.Name, Email: committer.Email},
+		When:      author.When.Unix(),
+		Changes:   changes,
+	})
+	if cerr != nil {
+		return "", translateCommitError(cerr, branch)
+	}
+	return res.Head, nil
 }
 
 // applyPatchToCommit applies one parsed patch's file changes onto a commit

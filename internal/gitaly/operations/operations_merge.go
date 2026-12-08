@@ -481,66 +481,110 @@ func (p cherryRevertParams) opName() string {
 	return "cherry-pick"
 }
 
+type cherryRevertTarget struct {
+	start           model.OID
+	startTree       model.OID
+	oldrev          model.OID // client-view expectation (advertised tip)
+	raw             model.OID
+	branchCreated   bool
+	repoHadBranches bool
+}
+
 // cherryPickRevert is the shared body of UserCherryPick and UserRevert:
 // both apply a single commit's change as a 3-way onto the start revision,
 // difference only in which side plays base and theirs.
 func (os *operationService) cherryPickRevert(ctx context.Context, req cherryRevertParams) (*gitalypb.OperationBranchUpdate, error) {
-	name, err := os.ExistingRepo(ctx, req.repo)
+	name, branch, committer, err := os.validateCherryRevert(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	if req.commit == nil || req.commit.GetId() == "" {
-		return nil, status.Error(codes.InvalidArgument, "empty Commit")
-	}
-	branch := string(req.branchName)
-	if !validBranchName(branch) {
-		return nil, status.Error(codes.InvalidArgument, "empty BranchName")
-	}
-	if len(req.message) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "empty Message")
-	}
-	if req.startRepository != nil {
-		return nil, status.Error(codes.InvalidArgument,
-			"start_repository: cross-repository operations are not supported on this node")
-	}
-	committer, err := requestIdentity(req.user, req.timestamp)
+	target, err := os.resolveCherryRevertTarget(ctx, name, branch, req)
 	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
+		return nil, err
+	}
+	spec, err := os.buildCherryRevertSpec(ctx, name, target.start, committer, req)
+	if err != nil {
+		return nil, err
 	}
 
-	// Start revision: the start branch (default the target branch) supplies
-	// the tree the change applies onto; the CAS base is the target branch.
+	newRev, conflicts, err := os.applyMerge(ctx, name, spec)
+	if err != nil {
+		return nil, err
+	}
+	if conflicts != nil {
+		return nil, req.conflictDetail(conflicts)
+	}
+	newRec, err := os.CommitRecord(ctx, name, newRev)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read result: %v", err)
+	}
+	if newRec.Tree == target.startTree {
+		return nil, req.emptyDetail()
+	}
+
+	return os.publishCherryRevert(ctx, name, branch, target, newRev, req)
+}
+
+func (os *operationService) validateCherryRevert(ctx context.Context, req cherryRevertParams) (name, branch string, committer model.Identity, err error) {
+	name, err = os.ExistingRepo(ctx, req.repo)
+	if err != nil {
+		return "", "", model.Identity{}, err
+	}
+	if req.commit == nil || req.commit.GetId() == "" {
+		return "", "", model.Identity{}, status.Error(codes.InvalidArgument, "empty Commit")
+	}
+	branch = string(req.branchName)
+	if !validBranchName(branch) {
+		return "", "", model.Identity{}, status.Error(codes.InvalidArgument, "empty BranchName")
+	}
+	if len(req.message) == 0 {
+		return "", "", model.Identity{}, status.Error(codes.InvalidArgument, "empty Message")
+	}
+	if req.startRepository != nil {
+		return "", "", model.Identity{}, status.Error(codes.InvalidArgument,
+			"start_repository: cross-repository operations are not supported on this node")
+	}
+	committer, err = requestIdentity(req.user, req.timestamp)
+	if err != nil {
+		return "", "", model.Identity{}, status.Error(codes.InvalidArgument, err.Error())
+	}
+	return name, branch, committer, nil
+}
+
+// resolveCherryRevertTarget resolves the start branch (defaulting to the
+// target branch) and checks the target branch's expected_old_oid precondition.
+func (os *operationService) resolveCherryRevertTarget(ctx context.Context, name, branch string, req cherryRevertParams) (cherryRevertTarget, error) {
 	startBranch := string(req.startBranchName)
 	if startBranch == "" {
 		startBranch = branch
 	}
 	start, err := os.ResolveRevision(ctx, name, "refs/heads/"+startBranch)
 	if err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "resolve start ref: %v", err)
+		return cherryRevertTarget{}, status.Errorf(codes.InvalidArgument, "resolve start ref: %v", err)
 	}
 	start, err = os.PeelToCommit(ctx, name, start)
 	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, "resolve start ref: not a commit")
+		return cherryRevertTarget{}, status.Error(codes.InvalidArgument, "resolve start ref: not a commit")
 	}
 	startRec, err := os.CommitRecord(ctx, name, start)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "read start commit: %v", err)
+		return cherryRevertTarget{}, status.Errorf(codes.Internal, "read start commit: %v", err)
 	}
 
 	repoHadBranches, err := os.repoHasBranches(ctx, name)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "has branches: %v", err)
+		return cherryRevertTarget{}, status.Errorf(codes.Internal, "has branches: %v", err)
 	}
 
 	branchCreated := false
-	var oldrev model.OID // client-view expectation (advertised tip)
+	var oldrev model.OID
 	advertised, raw, hasBranch := os.branchState(ctx, name, branch)
 	if expected := req.expectedOldOID; expected != "" {
 		if !kit.IsHexOID(expected) {
-			return nil, status.Errorf(codes.InvalidArgument, "invalid expected old object ID: %q", expected)
+			return cherryRevertTarget{}, status.Errorf(codes.InvalidArgument, "invalid expected old object ID: %q", expected)
 		}
 		if model.OID(expected) != advertised && model.OID(expected) != raw {
-			return nil, status.Error(codes.FailedPrecondition, "unexpected old value")
+			return cherryRevertTarget{}, status.Error(codes.FailedPrecondition, "unexpected old value")
 		}
 		oldrev = model.OID(expected)
 	} else if !hasBranch {
@@ -552,20 +596,30 @@ func (os *operationService) cherryPickRevert(ctx context.Context, req cherryReve
 			oldrev = raw
 		}
 	}
+	return cherryRevertTarget{
+		start:           start,
+		startTree:       startRec.Tree,
+		oldrev:          oldrev,
+		raw:             raw,
+		branchCreated:   branchCreated,
+		repoHadBranches: repoHadBranches,
+	}, nil
+}
 
+// buildCherryRevertSpec prepares the 3-way merge inputs and author identity.
+// Cherry-pick merges the picked commit against its parent as base and keeps
+// the picked commit's author (overridable via explicit fields); revert flips
+// base/theirs to apply the inverse patch and authors as the acting user.
+func (os *operationService) buildCherryRevertSpec(ctx context.Context, name string, start model.OID, committer model.Identity, req cherryRevertParams) (mergeSpec, error) {
 	changeOID, err := os.PeelToCommit(ctx, name, model.OID(req.commit.GetId()))
 	if err != nil {
-		return nil, status.Errorf(codes.NotFound, "%s: commit lookup: commit not found: %q", req.opName(), req.commit.GetId())
+		return mergeSpec{}, status.Errorf(codes.NotFound, "%s: commit lookup: commit not found: %q", req.opName(), req.commit.GetId())
 	}
 	changeRec, err := os.CommitRecord(ctx, name, changeOID)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "read commit: %v", err)
+		return mergeSpec{}, status.Errorf(codes.Internal, "read commit: %v", err)
 	}
 
-	// The 3-way shape: cherry-pick merges the picked commit against its own
-	// parent as base; revert flips sides — the parent's tree as theirs with
-	// the reverted commit as base applies the inverse patch. A root commit
-	// reverts against the empty tree.
 	var baseCommit model.OID
 	theirs := changeOID
 	noBase := false
@@ -585,17 +639,15 @@ func (os *operationService) cherryPickRevert(ctx context.Context, req cherryReve
 		}
 	}
 
-	// Identities: cherry-pick keeps the picked commit's author (overridable
-	// via explicit fields); revert authors as the acting user.
 	author := committer
 	if !req.revert {
 		typ, raw, aerr := os.Objects.Raw(ctx, name, changeOID)
 		if aerr != nil || typ != model.CommitType {
-			return nil, status.Errorf(codes.Internal, "read picked commit: %v", aerr)
+			return mergeSpec{}, status.Errorf(codes.Internal, "read picked commit: %v", aerr)
 		}
 		decoded, derr := model.DecodeCommit(raw)
 		if derr != nil {
-			return nil, status.Errorf(codes.Internal, "decode picked commit: %v", derr)
+			return mergeSpec{}, status.Errorf(codes.Internal, "decode picked commit: %v", derr)
 		}
 		author = decoded.Author
 		if n, e := string(req.commitAuthorName), string(req.commitAuthorEmail); n != "" && e != "" {
@@ -603,53 +655,48 @@ func (os *operationService) cherryPickRevert(ctx context.Context, req cherryReve
 		}
 	}
 
-	newRev, conflicts, err := os.applyMerge(ctx, name, mergeSpec{
+	return mergeSpec{
 		ours: start, theirs: theirs, baseCommit: baseCommit, noBase: noBase, theirsEmpty: theirsEmpty,
 		parents: []model.OID{start},
 		author:  author, committer: committer,
 		message:   string(req.message),
 		oursLabel: "HEAD", theirsLabel: shortRev(req.commit.GetId()),
-	})
-	if err != nil {
-		return nil, err
-	}
-	if conflicts != nil {
-		return nil, req.conflictDetail(conflicts)
-	}
-	newRec, err := os.CommitRecord(ctx, name, newRev)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "read result: %v", err)
-	}
-	if newRec.Tree == startRec.Tree {
-		return nil, req.emptyDetail()
-	}
+	}, nil
+}
 
+func (os *operationService) publishCherryRevert(
+	ctx context.Context,
+	name, branch string,
+	target cherryRevertTarget,
+	newRev model.OID,
+	req cherryRevertParams,
+) (*gitalypb.OperationBranchUpdate, error) {
 	if req.dryRun {
-		newRev = start
+		newRev = target.start
 	} else {
-		if !branchCreated {
-			anc, aerr := os.IsAncestor(ctx, name, oldrev, newRev)
+		if !target.branchCreated {
+			anc, aerr := os.IsAncestor(ctx, name, target.oldrev, newRev)
 			if aerr != nil {
 				return nil, status.Errorf(codes.Internal, "checking for ancestry: %v", aerr)
 			}
-			if !anc && raw != oldrev {
-				anc, aerr = os.IsAncestor(ctx, name, raw, newRev)
+			if !anc && target.raw != target.oldrev {
+				anc, aerr = os.IsAncestor(ctx, name, target.raw, newRev)
 				if aerr != nil {
 					return nil, status.Errorf(codes.Internal, "checking for ancestry: %v", aerr)
 				}
 			}
 			if !anc {
-				return nil, req.divergedDetail(oldrev, newRev)
+				return nil, req.divergedDetail(target.oldrev, newRev)
 			}
 		}
-		if err := os.casRef(ctx, name, branchTimeline(name, branch), raw, newRev); err != nil {
+		if err := os.casRef(ctx, name, branchTimeline(name, branch), target.raw, newRev); err != nil {
 			return nil, err
 		}
 	}
 	return &gitalypb.OperationBranchUpdate{
 		CommitId:      newRev.String(),
-		BranchCreated: branchCreated,
-		RepoCreated:   !repoHadBranches,
+		BranchCreated: target.branchCreated,
+		RepoCreated:   !target.repoHadBranches,
 	}, nil
 }
 

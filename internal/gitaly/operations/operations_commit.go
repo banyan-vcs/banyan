@@ -16,6 +16,17 @@ import (
 	"github.com/banyan-vcs/banyan/internal/service"
 )
 
+type commitFileAction struct {
+	hdr     *gitalypb.UserCommitFilesActionHeader
+	content []byte
+}
+
+type commitFilesTarget struct {
+	parent          model.OID
+	hasBranches     bool
+	branchWasUnborn bool
+}
+
 // UserCommitFiles is the web-editor write path: a bidi stream of one header
 // followed by actions (header + content chunks each), assembled server-side
 // into a commit via service.CreateCommit — the same publish path as a git
@@ -24,47 +35,10 @@ import (
 func (os *operationService) UserCommitFiles(stream gitalypb.OperationService_UserCommitFilesServer) error {
 	ctx := stream.Context()
 
-	var header *gitalypb.UserCommitFilesRequestHeader
-	type opAction struct {
-		hdr     *gitalypb.UserCommitFilesActionHeader
-		content []byte
+	header, actions, err := readCommitFilesStream(stream)
+	if err != nil {
+		return err
 	}
-	var actions []opAction
-	for {
-		req, err := stream.Recv()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		if header == nil {
-			if h := req.GetHeader(); h != nil {
-				header = h
-				continue
-			}
-			return status.Error(codes.InvalidArgument, "no header provided")
-		}
-		act := req.GetAction()
-		if act == nil {
-			return status.Error(codes.InvalidArgument, "unrecognized request payload")
-		}
-		switch payload := act.GetUserCommitFilesActionPayload().(type) {
-		case *gitalypb.UserCommitFilesAction_Header:
-			actions = append(actions, opAction{hdr: payload.Header})
-		case *gitalypb.UserCommitFilesAction_Content:
-			if len(actions) == 0 {
-				return status.Error(codes.InvalidArgument, "content sent before action")
-			}
-			actions[len(actions)-1].content = append(actions[len(actions)-1].content, payload.Content...)
-		default:
-			return status.Errorf(codes.InvalidArgument, "unhandled action payload type: %T", payload)
-		}
-	}
-	if header == nil {
-		return status.Error(codes.InvalidArgument, "no header provided")
-	}
-
 	name, err := os.ExistingRepo(ctx, header.GetRepository())
 	if err != nil {
 		return err
@@ -77,17 +51,76 @@ func (os *operationService) UserCommitFiles(stream gitalypb.OperationService_Use
 		return status.Error(codes.InvalidArgument,
 			"start_repository: cross-repository commit files is not supported on this node")
 	}
-	hasBranches, err := os.repoHasBranches(ctx, name)
+
+	target, err := os.resolveCommitFilesTarget(ctx, name, branch, header)
 	if err != nil {
-		return status.Errorf(codes.Internal, "checking branches: %v", err)
+		return err
+	}
+	changes, uploads, err := os.translateCommitActions(ctx, name, target.parent, actions)
+	if err != nil {
+		return err
+	}
+	if target.parent.IsZero() && len(changes) == 0 {
+		return status.Error(codes.InvalidArgument, "no actions on an unborn branch")
 	}
 
-	// Parent: the target branch's advertised tip (the view CreateCommit and
-	// every read share), or the same-repo start branch. When the target
-	// branch is unborn but a start branch is given, the branch is created at
-	// the start tip first — mirroring git's implicit branch-on-commit.
+	resp, err := os.publishCommitFiles(ctx, name, branch, target, header, changes, uploads)
+	if err != nil {
+		return err
+	}
+	return stream.SendAndClose(resp)
+}
+
+func readCommitFilesStream(stream gitalypb.OperationService_UserCommitFilesServer) (*gitalypb.UserCommitFilesRequestHeader, []commitFileAction, error) {
+	var header *gitalypb.UserCommitFilesRequestHeader
+	var actions []commitFileAction
+	for {
+		req, err := stream.Recv()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if header == nil {
+			if h := req.GetHeader(); h != nil {
+				header = h
+				continue
+			}
+			return nil, nil, status.Error(codes.InvalidArgument, "no header provided")
+		}
+		act := req.GetAction()
+		if act == nil {
+			return nil, nil, status.Error(codes.InvalidArgument, "unrecognized request payload")
+		}
+		switch payload := act.GetUserCommitFilesActionPayload().(type) {
+		case *gitalypb.UserCommitFilesAction_Header:
+			actions = append(actions, commitFileAction{hdr: payload.Header})
+		case *gitalypb.UserCommitFilesAction_Content:
+			if len(actions) == 0 {
+				return nil, nil, status.Error(codes.InvalidArgument, "content sent before action")
+			}
+			actions[len(actions)-1].content = append(actions[len(actions)-1].content, payload.Content...)
+		default:
+			return nil, nil, status.Errorf(codes.InvalidArgument, "unhandled action payload type: %T", payload)
+		}
+	}
+	if header == nil {
+		return nil, nil, status.Error(codes.InvalidArgument, "no header provided")
+	}
+	return header, actions, nil
+}
+
+// resolveCommitFilesTarget resolves the parent commit and validates the
+// expected-old-OID precondition. When the target branch is unborn and a
+// start branch is given, the branch is created at the start tip first —
+// mirroring git's implicit branch-on-commit.
+func (os *operationService) resolveCommitFilesTarget(ctx context.Context, name, branch string, header *gitalypb.UserCommitFilesRequestHeader) (commitFilesTarget, error) {
+	hasBranches, err := os.repoHasBranches(ctx, name)
+	if err != nil {
+		return commitFilesTarget{}, status.Errorf(codes.Internal, "checking branches: %v", err)
+	}
 	advertised, raw, hasBranch := os.branchState(ctx, name, branch)
-	branchWasUnborn := !hasBranch
 	parent := advertised
 	if parent.IsZero() {
 		parent = raw
@@ -95,40 +128,48 @@ func (os *operationService) UserCommitFiles(stream gitalypb.OperationService_Use
 	if start := string(header.GetStartBranchName()); start != "" {
 		rev, err := os.ResolveRevision(ctx, name, "refs/heads/"+start)
 		if err != nil {
-			return status.Errorf(codes.InvalidArgument, "could not resolve start branch %q", start)
+			return commitFilesTarget{}, status.Errorf(codes.InvalidArgument, "could not resolve start branch %q", start)
 		}
 		parent, err = os.PeelToCommit(ctx, name, rev)
 		if err != nil {
-			return status.Error(codes.InvalidArgument, "start branch does not point at a commit")
+			return commitFilesTarget{}, status.Error(codes.InvalidArgument, "start branch does not point at a commit")
 		}
 		if !hasBranch && !parent.IsZero() {
 			if err := os.casRef(ctx, name, branchTimeline(name, branch), model.OID(""), parent); err != nil {
-				return err
+				return commitFilesTarget{}, err
 			}
 		}
 	}
 	if old := header.GetExpectedOldOid(); old != "" {
 		if !kit.IsHexOID(old) {
-			return status.Errorf(codes.InvalidArgument, "invalid expected old object ID: %q", old)
+			return commitFilesTarget{}, status.Errorf(codes.InvalidArgument, "invalid expected old object ID: %q", old)
 		}
 		if model.OID(old) != parent {
-			return status.Error(codes.FailedPrecondition, "cannot update branch: expected old object ID mismatch")
+			return commitFilesTarget{}, status.Error(codes.FailedPrecondition, "cannot update branch: expected old object ID mismatch")
 		}
 	}
+	return commitFilesTarget{
+		parent:          parent,
+		hasBranches:     hasBranches,
+		branchWasUnborn: !hasBranch,
+	}, nil
+}
 
-	// Actions → change list + blob batch.
+// translateCommitActions turns stream actions into service-layer changes and
+// staged blobs.
+func (os *operationService) translateCommitActions(ctx context.Context, name string, parent model.OID, actions []commitFileAction) ([]service.Change, []service.PutObject, error) {
 	var uploads []service.PutObject
 	var changes []service.Change
 	parentTree := model.OID("")
 	if rec, err := os.CommitRecord(ctx, name, parent); err == nil {
 		parentTree = rec.Tree
 	}
-	blobOf := func(content []byte) (model.OID, error) {
+	blobOf := func(content []byte) model.OID {
 		oid := model.ObjectOID(model.BlobType, content, os.Algo)
 		uploads = append(uploads, service.PutObject{OID: oid, Type: string(model.BlobType), Data: content})
-		return oid, nil
+		return oid
 	}
-	decodeContent := func(a opAction) ([]byte, error) {
+	decodeContent := func(a commitFileAction) ([]byte, error) {
 		if a.hdr.GetBase64Content() {
 			return base64.StdEncoding.DecodeString(string(a.content))
 		}
@@ -137,18 +178,15 @@ func (os *operationService) UserCommitFiles(stream gitalypb.OperationService_Use
 	for _, a := range actions {
 		path := strings.TrimPrefix(string(a.hdr.GetFilePath()), "/")
 		if path == "" || strings.Contains(path, "..") {
-			return status.Errorf(codes.InvalidArgument, "invalid path %q", path)
+			return nil, nil, status.Errorf(codes.InvalidArgument, "invalid path %q", path)
 		}
 		switch a.hdr.GetAction() {
 		case gitalypb.UserCommitFilesActionHeader_CREATE, gitalypb.UserCommitFilesActionHeader_UPDATE:
 			content, err := decodeContent(a)
 			if err != nil {
-				return status.Errorf(codes.InvalidArgument, "path %q: content: %v", path, err)
+				return nil, nil, status.Errorf(codes.InvalidArgument, "path %q: content: %v", path, err)
 			}
-			oid, err := blobOf(content)
-			if err != nil {
-				return err
-			}
+			oid := blobOf(content)
 			mode := ""
 			if a.hdr.GetAction() == gitalypb.UserCommitFilesActionHeader_CREATE && a.hdr.GetExecuteFilemode() {
 				mode = "100755"
@@ -159,25 +197,22 @@ func (os *operationService) UserCommitFiles(stream gitalypb.OperationService_Use
 		case gitalypb.UserCommitFilesActionHeader_MOVE:
 			prev := strings.TrimPrefix(string(a.hdr.GetPreviousPath()), "/")
 			if prev == "" {
-				return status.Errorf(codes.InvalidArgument, "move: previous path empty")
+				return nil, nil, status.Errorf(codes.InvalidArgument, "move: previous path empty")
 			}
 			var blobOID model.OID
 			var mode string
 			if a.hdr.GetInferContent() {
 				entry, err := os.entryAtTree(ctx, name, parentTree, prev)
 				if err != nil || entry == nil || entry.IsDir {
-					return status.Errorf(codes.InvalidArgument, "move: path %q not found", prev)
+					return nil, nil, status.Errorf(codes.InvalidArgument, "move: path %q not found", prev)
 				}
 				blobOID, mode = entry.Target, entry.Mode
 			} else {
 				content, err := decodeContent(a)
 				if err != nil {
-					return status.Errorf(codes.InvalidArgument, "path %q: content: %v", path, err)
+					return nil, nil, status.Errorf(codes.InvalidArgument, "path %q: content: %v", path, err)
 				}
-				blobOID, err = blobOf(content)
-				if err != nil {
-					return err
-				}
+				blobOID = blobOf(content)
 			}
 			changes = append(changes,
 				service.Change{Path: prev, Delete: true},
@@ -185,7 +220,7 @@ func (os *operationService) UserCommitFiles(stream gitalypb.OperationService_Use
 		case gitalypb.UserCommitFilesActionHeader_CHMOD:
 			entry, err := os.entryAtTree(ctx, name, parentTree, path)
 			if err != nil || entry == nil || entry.IsDir {
-				return status.Errorf(codes.InvalidArgument, "chmod: path %q not found", path)
+				return nil, nil, status.Errorf(codes.InvalidArgument, "chmod: path %q not found", path)
 			}
 			mode := "100644"
 			if a.hdr.GetExecuteFilemode() {
@@ -193,23 +228,28 @@ func (os *operationService) UserCommitFiles(stream gitalypb.OperationService_Use
 			}
 			changes = append(changes, service.Change{Path: path, Blob: entry.Target, Mode: mode})
 		case gitalypb.UserCommitFilesActionHeader_CREATE_DIR:
-			content := []byte{}
-			oid, err := blobOf(content)
-			if err != nil {
-				return err
-			}
+			oid := blobOf([]byte{})
 			changes = append(changes, service.Change{Path: path + "/.gitkeep", Blob: oid})
 		default:
-			return status.Errorf(codes.InvalidArgument, "unknown action %d", a.hdr.GetAction())
+			return nil, nil, status.Errorf(codes.InvalidArgument, "unknown action %d", a.hdr.GetAction())
 		}
 	}
-	if parent.IsZero() && len(changes) == 0 {
-		return status.Error(codes.InvalidArgument, "no actions on an unborn branch")
-	}
+	return changes, uploads, nil
+}
 
+// publishCommitFiles stages blobs, resolves commit identities, and publishes
+// the commit through service.CreateCommit.
+func (os *operationService) publishCommitFiles(
+	ctx context.Context,
+	name, branch string,
+	target commitFilesTarget,
+	header *gitalypb.UserCommitFilesRequestHeader,
+	changes []service.Change,
+	uploads []service.PutObject,
+) (*gitalypb.UserCommitFilesResponse, error) {
 	if len(uploads) > 0 {
 		if err := os.Svc.PutObjects(ctx, name, uploads); err != nil {
-			return status.Errorf(codes.Internal, "staging blobs: %v", err)
+			return nil, status.Errorf(codes.Internal, "staging blobs: %v", err)
 		}
 	}
 
@@ -239,7 +279,7 @@ func (os *operationService) UserCommitFiles(stream gitalypb.OperationService_Use
 	res, err := os.Svc.CreateCommit(ctx, service.CommitRequest{
 		Repo:    name,
 		Branch:  branch,
-		Base:    parent,
+		Base:    target.parent,
 		Message: string(header.GetCommitMessage()),
 		Author:  &service.Identity{Name: authorName, Email: authorEmail},
 		Committer: &service.Identity{
@@ -250,15 +290,15 @@ func (os *operationService) UserCommitFiles(stream gitalypb.OperationService_Use
 		Changes: changes,
 	})
 	if err != nil {
-		return translateCommitError(err, branch)
+		return nil, translateCommitError(err, branch)
 	}
-	return stream.SendAndClose(&gitalypb.UserCommitFilesResponse{
+	return &gitalypb.UserCommitFilesResponse{
 		BranchUpdate: &gitalypb.OperationBranchUpdate{
 			CommitId:      res.Head.String(),
-			RepoCreated:   !hasBranches,
-			BranchCreated: branchWasUnborn,
+			RepoCreated:   !target.hasBranches,
+			BranchCreated: target.branchWasUnborn,
 		},
-	})
+	}, nil
 }
 
 // repoHasBranches answers whether any branch timeline holds a head.
