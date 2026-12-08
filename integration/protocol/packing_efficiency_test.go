@@ -234,7 +234,7 @@ func TestClosureResponseCache(t *testing.T) {
 	support.Git(t, src, "commit", "-qam", "t35: nested change")
 	support.Git(t, src, "push", "-q", s.RepoURL("t35"), "main")
 	sub3 := support.CloneRepo(t, s, s.TreeURL("t35", "lib/nested"))
-	hits, stores, _ = objects.ResponseCacheStats()
+	_, stores, _ = objects.ResponseCacheStats()
 	assert.Equal(t, 2, stores, "tips 变化应产生新缓存键")
 	assert.Equal(t, "base\nt35: moved\n", support.ReadFile(t, filepath.Join(sub3, "SHARED.txt")))
 	support.FsckClean(t, sub3)

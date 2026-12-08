@@ -413,10 +413,3 @@ func (p *pktReader) pkt() (line string, flush bool, err error) {
 	}
 	return string(buf), false, nil
 }
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}

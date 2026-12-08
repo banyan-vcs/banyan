@@ -82,7 +82,7 @@ func TestCLIMergeRequestReview(t *testing.T) {
 	// The repository and its two branches go in over git, the way a
 	// developer puts them; the family itself never needs a working tree.
 	as("alice", "write")
-	out, errb, code := runCLI(t, "api", "-X", "POST", "repos", "-f", "name=demo")
+	_, errb, code := runCLI(t, "api", "-X", "POST", "repos", "-f", "name=demo")
 	require.Zero(t, code, errb)
 	src := t.TempDir()
 	support.Git(t, src, "init", "-q", "-b", "main", ".")
@@ -99,7 +99,7 @@ func TestCLIMergeRequestReview(t *testing.T) {
 	support.Git(t, src, "push", "-q", pushURL, "feat")
 
 	// --- opening, with a description; --json is the server's 201 ---
-	out, errb, code = mr("open", "feat", "main", "feat into main", "-d", "please review")
+	out, errb, code := mr("open", "feat", "main", "feat into main", "-d", "please review")
 	require.Zero(t, code, errb)
 	assert.Equal(t, "!1 "+hs.URL+"/r/demo/-/merge_requests/1\n", out)
 	out, errb, code = mr("open", "feat", "main", "again", "--json", "--jq", "[.iid, .description, .source_head != \"\"]")
@@ -139,7 +139,8 @@ func TestCLIMergeRequestReview(t *testing.T) {
 	assert.Equal(t, `["main","merge-request-only",1]`+"\n", out)
 
 	as("alice", "write")
-	out, _, code = mr("show", "1")
+	out, errb, code = mr("show", "1")
+	require.Zero(t, code, errb)
 	assert.Contains(t, out, "target rule: merge-request-only · direct push none, delete none, force push off, approvals 0/1\n")
 	_, errb, code = mr("approve", "1")
 	assert.Equal(t, 2, code, "the author cannot approve their own merge request")
@@ -222,12 +223,13 @@ func TestCLIMergeRequestReview(t *testing.T) {
 	out, errb, code = mr("show", "1", "--json", "--jq", ".approvals")
 	require.Zero(t, code, errb)
 	assert.Equal(t, "[]\n", out)
-	_, errb, code = mr("merge", "1")
+	_, _, code = mr("merge", "1")
 	assert.Equal(t, 1, code, "the withdrawal puts the gate back")
 	out, errb, code = mr("review", "1", "approve", "ship it")
 	require.Zero(t, code, errb)
 	assert.Equal(t, "#4 review approve on !1\n", out)
-	out, _, code = mr("comments", "1")
+	out, errb, code = mr("comments", "1")
+	require.Zero(t, code, errb)
 	assert.Contains(t, out, "approved: bob ")
 
 	as("alice", "write")
@@ -241,9 +243,11 @@ func TestCLIMergeRequestReview(t *testing.T) {
 	support.Git(t, "", "clone", "-q", pushURL, g)
 	assert.Equal(t, "feature\n", support.ReadFile(t, filepath.Join(g, "feat.txt")))
 	assert.Equal(t, "demo\nsecond line, fixed\n", support.ReadFile(t, filepath.Join(g, "README.md")))
-	out, _, code = mr("show", "1")
+	out, errb, code = mr("show", "1")
+	require.Zero(t, code, errb)
 	assert.Equal(t, "merged as "+mergeOID+" by alice\n", lastLine(out))
-	out, _, code = mr("ls", "merged", "--jq", ".merge_requests[].iid")
+	out, errb, code = mr("ls", "merged", "--jq", ".merge_requests[].iid")
+	require.Zero(t, code, errb)
 	assert.Equal(t, "1\n", out)
 
 	// --- close and reopen ---
@@ -292,7 +296,8 @@ func TestCLIMergeRequestReview(t *testing.T) {
 	out, errb, code = on("branch", "rule", "delete", "main")
 	require.Zero(t, code, errb)
 	assert.Equal(t, "removed the rule on main\n", out)
-	out, _, code = on("branch", "rule", "ls", "--json")
+	out, errb, code = on("branch", "rule", "ls", "--json")
+	require.Zero(t, code, errb)
 	assert.JSONEq(t, `{"repo":"demo","rules":[]}`, out)
 
 	// --- the usage errors stay in the client ---

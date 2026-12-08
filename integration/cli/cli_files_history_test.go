@@ -48,9 +48,9 @@ func TestCLIFilesAndHistory(t *testing.T) {
 	}
 
 	// --- an empty repository takes its first commit over the lane ---
-	out, errb, code := runCLI(t, "repo", "create", "demo")
+	_, errb, code := runCLI(t, "repo", "create", "demo")
 	require.Zero(t, code, errb)
-	out, _, code = on("file", "ls")
+	out, _, code := on("file", "ls")
 	require.Zero(t, code, "ls of an empty repository")
 	assert.Empty(t, out)
 	out, errb, code = on("file", "commit", "-m", "first", "--put", "README.md="+local("r.txt", "readme\n"))
@@ -62,7 +62,7 @@ func TestCLIFilesAndHistory(t *testing.T) {
 
 	// --- put, with a directory that does not exist yet ---
 	aFile := local("a.txt", "a one\n")
-	out, errb, code = on("file", "put", "lib/a.txt="+aFile, "-m", "add a")
+	_, errb, code = on("file", "put", "lib/a.txt="+aFile, "-m", "add a")
 	require.Zero(t, code, errb)
 	g, logLines = cloned()
 	assert.Equal(t, []string{"add a", "first"}, subjectsOf(logLines))
@@ -76,11 +76,13 @@ func TestCLIFilesAndHistory(t *testing.T) {
 	out, _, code = on("file", "ls", "lib")
 	require.Zero(t, code)
 	assert.Regexp(t, `^100644 blob [0-9a-f]{40} +6 a\.txt\n$`, out)
-	out, _, code = on("file", "cat", "lib/a.txt")
+	out, errb, code = on("file", "cat", "lib/a.txt")
+	require.Zero(t, code, errb)
 	assert.Equal(t, "a one\n", out, "the bytes as they are, nothing added")
-	out, errb, code = on("file", "cat", "nope.txt")
+	_, errb, code = on("file", "cat", "nope.txt")
 	assert.Equal(t, 2, code, errb)
-	out, _, code = on("file", "ls", "--json", "--jq", "[.entries[].name] | sort | join(\",\")")
+	out, errb, code = on("file", "ls", "--json", "--jq", "[.entries[].name] | sort | join(\",\")")
+	require.Zero(t, code, errb)
 	assert.Equal(t, "README.md,lib\n", out, "a string result prints raw")
 
 	// --- one commit, several changes: add, remove, move ---
@@ -136,13 +138,14 @@ func TestCLIFilesAndHistory(t *testing.T) {
 	_, errb, code = on("file", "put", "x.txt")
 	assert.Equal(t, 2, code)
 	assert.Contains(t, errb, "want <path>=<local file>")
-	_, errb, code = on("file", "mv", "a=b=c")
+	_, _, code = on("file", "mv", "a=b=c")
 	assert.Equal(t, 2, code)
 
 	// A path is cleaned into the repository: ".." at the root is the root.
 	_, errb, code = on("file", "put", "../x.txt="+aFile, "-m", "cleaned")
 	require.Zero(t, code, errb)
-	out, _, code = on("file", "ls", "--json", "--jq", "[.entries[].name] | index(\"x.txt\") != null")
+	out, errb, code = on("file", "ls", "--json", "--jq", "[.entries[].name] | index(\"x.txt\") != null")
+	require.Zero(t, code, errb)
 	assert.Equal(t, "true\n", out)
 
 	// --- the author, and an executable ---
@@ -161,9 +164,11 @@ func TestCLIFilesAndHistory(t *testing.T) {
 	_, logLines = cloned() // the default branch did not move
 	assert.Contains(t, subjectsOf(logLines), "script")
 	assert.NotContains(t, subjectsOf(logLines), "on feat")
-	out, _, code = on("branch", "ls", "--jq", ".[].name")
+	out, errb, code = on("branch", "ls", "--jq", ".[].name")
+	require.Zero(t, code, errb)
 	assert.Equal(t, "refs/heads/feat\nrefs/heads/main\n", out)
-	out, _, code = on("file", "ls", "--rev", "feat", "--json", "--jq", ".entries[].name")
+	out, errb, code = on("file", "ls", "--rev", "feat", "--json", "--jq", ".entries[].name")
+	require.Zero(t, code, errb)
 	assert.Contains(t, out, "feat.txt")
 
 	// --- the base is a compare-and-swap: a stale head is a 409 ---
@@ -182,16 +187,19 @@ func TestCLIFilesAndHistory(t *testing.T) {
 	assert.Contains(t, errb, "CONFLICT_BASE_MOVED")
 	require.GreaterOrEqual(t, len(heads()), 2, "the log still reads")
 	assert.Equal(t, tip, heads()[1], "the stale commit landed nowhere")
-	out, _, code = on("log", "--json", "--jq", "[.entries[].subject] | index(\"stale\")")
+	out, errb, code = on("log", "--json", "--jq", "[.entries[].subject] | index(\"stale\")")
+	require.Zero(t, code, errb)
 	assert.Equal(t, "null\n", out)
 
 	// --- a subtree view: paths root at the directory ---
 	_, errb, code = runCLI(t, "-R", "demo", "--subtree", "/lib", "file", "commit", "-m", "in lib",
 		"--put", "c.txt="+local("c.txt", "see\n"))
 	require.Zero(t, code, errb)
-	out, _, code = runCLI(t, "-R", "demo", "--subtree", "/lib", "file", "cat", "c.txt")
+	out, errb, code = runCLI(t, "-R", "demo", "--subtree", "/lib", "file", "cat", "c.txt")
+	require.Zero(t, code, errb)
 	assert.Equal(t, "see\n", out)
-	out, _, code = runCLI(t, "-R", "demo", "--subtree", "/lib", "file", "ls", "--json", "--jq", ".entries[].name")
+	out, errb, code = runCLI(t, "-R", "demo", "--subtree", "/lib", "file", "ls", "--json", "--jq", ".entries[].name")
+	require.Zero(t, code, errb)
 	assert.Equal(t, "c.txt\nkeep.txt\n", out, "the listing is rooted at the directory: keep.txt went into lib earlier")
 	g, _ = cloned()
 	assert.Equal(t, "see\n", support.ReadFile(t, filepath.Join(g, "lib", "c.txt")))
@@ -202,16 +210,20 @@ func TestCLIFilesAndHistory(t *testing.T) {
 	_, logLines = cloned()
 	cliLines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	assert.Equal(t, subjectsOf(logLines), subjectsOf(cliLines), "the CLI's log is git's log, newest first")
-	out, _, code = on("log", "-n", "2", "--json", "--jq", ".count")
+	out, errb, code = on("log", "-n", "2", "--json", "--jq", ".count")
+	require.Zero(t, code, errb)
 	assert.Equal(t, "2\n", out)
 
 	// A file's history is the commits that changed it — under a name it
 	// left, under a name it took, and after it was deleted.
-	out, _, code = on("log", "renamed.txt", "--json", "--jq", ".entries[].subject")
+	out, errb, code = on("log", "renamed.txt", "--json", "--jq", ".entries[].subject")
+	require.Zero(t, code, errb)
 	assert.Equal(t, "move\n", out)
-	out, _, code = on("log", "lib/b.txt", "--json", "--jq", "[.entries[].subject] | join(\",\")")
+	out, errb, code = on("log", "lib/b.txt", "--json", "--jq", "[.entries[].subject] | join(\",\")")
+	require.Zero(t, code, errb)
 	assert.Equal(t, "move,bundle\n", out)
-	out, _, code = on("log", "README.md", "--json", "--jq", "[.entries[].subject] | join(\",\")")
+	out, errb, code = on("log", "README.md", "--json", "--jq", "[.entries[].subject] | join(\",\")")
+	require.Zero(t, code, errb)
 	assert.Equal(t, "bundle,first\n", out)
 
 	// show: the default branch's tip, with the patch against its parent.
@@ -230,7 +242,7 @@ func TestCLIFilesAndHistory(t *testing.T) {
 	out, _, code = on("show", root)
 	require.Zero(t, code)
 	assert.Contains(t, out, "(a root commit: nothing to diff against)")
-	out, errb, code = on("show", "no-such-rev")
+	_, errb, code = on("show", "no-such-rev")
 	assert.Equal(t, 2, code, errb)
 
 	// A tag is a revision everywhere. show prints an annotated tag above
@@ -261,45 +273,56 @@ func TestCLIFilesAndHistory(t *testing.T) {
 	out, errb, code = on("file", "cat", "README.md", "--rev", "v1")
 	require.Zero(t, code, errb)
 	assert.Equal(t, "readme\n", out)
-	out, _, code = on("cat", "v1:README.md")
+	out, errb, code = on("cat", "v1:README.md")
+	require.Zero(t, code, errb)
 	assert.Equal(t, "readme\n", out)
 	_, errb, code = on("file", "cat", "README.md")
 	assert.Equal(t, 2, code, "and gone from the tip, as it was: %s", errb)
 
 	// diff: two revisions by either spelling, or one against its parent.
 	parent := fullOf(t, on, oidOf(heads()[1]))
-	out, _, code = on("diff", parent+".."+tip)
+	out, errb, code = on("diff", parent+".."+tip)
+	require.Zero(t, code, errb)
 	assert.Contains(t, out, "+see\n")
-	out, _, code = on("diff", parent, tip)
+	out, errb, code = on("diff", parent, tip)
+	require.Zero(t, code, errb)
 	assert.Contains(t, out, "+see\n")
-	out, _, code = on("diff", tip)
+	out, errb, code = on("diff", tip)
+	require.Zero(t, code, errb)
 	assert.Contains(t, out, "+see\n", "one revision diffs against its first parent")
-	out, _, code = on("diff", tip, "--path", "lib/")
+	out, errb, code = on("diff", tip, "--path", "lib/")
+	require.Zero(t, code, errb)
 	assert.Contains(t, out, "+see\n", "a directory is named by its trailing slash")
-	out, _, code = on("diff", tip, "--path", "/lib/c.txt")
+	out, errb, code = on("diff", tip, "--path", "/lib/c.txt")
+	require.Zero(t, code, errb)
 	assert.Contains(t, out, "+see\n", "a file exactly; a leading slash is the user's")
-	out, _, code = on("diff", tip, "--path", "renamed.txt")
+	out, errb, code = on("diff", tip, "--path", "renamed.txt")
+	require.Zero(t, code, errb)
 	assert.Empty(t, out, "a path outside the change")
-	out, _, code = on("diff", root)
+	out, errb, code = on("diff", root)
+	require.Zero(t, code, errb)
 	assert.Contains(t, out, "root commit: nothing to diff against")
-	_, errb, code = on("diff")
+	_, _, code = on("diff")
 	assert.Equal(t, 2, code, "the revisions are required")
 
 	// blame: one line, attributed; and the server's bytes on request.
 	out, errb, code = on("blame", "renamed.txt")
 	require.Zero(t, code, errb)
 	assert.Regexp(t, `^[0-9a-f]{8} \(.+ +\d{4}-\d{2}-\d{2} +1\) a one\n$`, out)
-	out, _, code = on("blame", "renamed.txt", "--json", "--jq", ".[0] | [.line, .content] | @tsv")
+	out, errb, code = on("blame", "renamed.txt", "--json", "--jq", ".[0] | [.line, .content] | @tsv")
+	require.Zero(t, code, errb)
 	assert.Equal(t, "1\ta one\n", out)
-	out, _, code = on("blame", "renamed.txt", "--raw")
+	out, errb, code = on("blame", "renamed.txt", "--raw")
+	require.Zero(t, code, errb)
 	assert.Contains(t, out, "author-time ")
 
 	// cat with -R reads the server; without a repository it is a usage error.
-	out, _, code = on("cat", "run.sh")
+	out, errb, code = on("cat", "run.sh")
+	require.Zero(t, code, errb)
 	assert.Equal(t, "#!/bin/sh\necho hi\n", out)
-	out, _, code = on("cat", root+":run.sh")
+	_, _, code = on("cat", root+":run.sh")
 	assert.Equal(t, 2, code, "run.sh did not exist at the root commit")
-	out, errb, code = runCLI(t, "cat", "README.md")
+	_, errb, code = runCLI(t, "cat", "README.md")
 	assert.Equal(t, 2, code, "no workspace and no -R")
 	assert.Contains(t, errb, "no repository")
 }

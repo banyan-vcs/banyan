@@ -158,6 +158,7 @@ func TestBranchRuleContract(t *testing.T) {
 	code, res = api("alice", "a", http.MethodDelete, "/api/v1/repos/contract/branch-rules/main?sub=/lib", nil)
 	require.Equal(t, 200, code, "%v", res)
 	code, res = api("alice", "a", http.MethodGet, "/api/v1/repos/contract/branch-rules", nil)
+	require.Equal(t, 200, code, "%v", res)
 	require.Len(t, res["rules"], 2, "%v", res)
 	// An unknown repository is 404, on a read as on a write.
 	code, _ = api("alice", "a", http.MethodGet, "/api/v1/repos/nowhere/branch-rules", nil)
@@ -205,8 +206,10 @@ func TestBranchRuleContract(t *testing.T) {
 	require.Equal(t, 200, code, "%v", res)
 	assert.Equal(t, map[string]any{"repo": repo, "owner": "alice", "viewer_rank": "owner"}, res)
 	code, res = api("bob", "b", http.MethodGet, "/api/v1/repos/contract/owner", nil)
+	require.Equal(t, 200, code, "%v", res)
 	assert.Equal(t, "developer", res["viewer_rank"], "%v", res)
 	code, res = api("admin", "x", http.MethodGet, "/api/v1/repos/contract/owner", nil)
+	require.Equal(t, 200, code, "%v", res)
 	assert.Equal(t, "admin", res["viewer_rank"], "%v", res)
 	// The list carries the owner too.
 	code, res = api("alice", "a", http.MethodGet, "/api/v1/repos", nil)

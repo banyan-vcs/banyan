@@ -110,7 +110,7 @@ func TestSyncSubtree(t *testing.T) {
 	out, errOut, code = runCLI(t, "-C", ws, "sync")
 	require.Equal(t, 0, code, "吸收孪生 sync 失败\nstdout:%s\nstderr:%s", out, errOut)
 	assert.Contains(t, out, "nothing to align")
-	out, _, code = runCLI(t, "-C", ws, "pull")
+	_, _, code = runCLI(t, "-C", ws, "pull")
 	require.Equal(t, 0, code)
 	assert.Equal(t, "local\n", support.ReadFile(t, filepath.Join(ws, "nested", "SHARED.txt")), "子树工作区不应被扰动")
 

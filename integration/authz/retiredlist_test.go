@@ -27,7 +27,7 @@ func apiCommit(t *testing.T, s *support.Server, user, pass, repo, base, path, co
 	code, res := mergeRequestAPI(t, s, user, pass, "POST", "/api/v1/objects/content",
 		map[string]any{"repo": repo, "objects": []map[string]any{{"oid": blob, "type": "blob", "data": []byte(content)}}})
 	require.Equal(t, http.StatusOK, code, "blob upload: %v", res)
-	code, res = mergeRequestAPI(t, s, user, pass, "POST", "/api/v1/commit",
+	code, _ = mergeRequestAPI(t, s, user, pass, "POST", "/api/v1/commit",
 		map[string]any{"repo": repo, "base": base, "message": message,
 			"changes": []map[string]any{{"path": path, "blob": blob}}})
 	return code

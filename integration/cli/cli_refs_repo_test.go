@@ -68,7 +68,7 @@ func TestCLIRefsReposGroups(t *testing.T) {
 	out, errb, code = onDemo("branch", "create", "other")
 	require.Zero(t, code, errb)
 	assert.Contains(t, out, "created refs/heads/other at "+head[:8]+" (from HEAD)")
-	out, errb, code = onDemo("branch", "create", "by-oid", "--from", head)
+	_, errb, code = onDemo("branch", "create", "by-oid", "--from", head)
 	require.Zero(t, code, errb)
 	assert.Equal(t, head, lsRemote()["refs/heads/by-oid"])
 	// An abbreviated object id names the one commit it spells.
@@ -80,7 +80,7 @@ func TestCLIRefsReposGroups(t *testing.T) {
 	require.Zero(t, code, errb)
 
 	// The CAS: an existing name is a conflict (exit 1), not a move.
-	out, errb, code = onDemo("branch", "create", "feat", "--from", "main")
+	_, errb, code = onDemo("branch", "create", "feat", "--from", "main")
 	assert.Equal(t, 1, code, "stderr:%s", errb)
 	assert.Contains(t, errb, "error: CONFLICT_REF_CAS:")
 	assert.Equal(t, head, lsRemote()["refs/heads/feat"], "the existing branch did not move")

@@ -291,7 +291,7 @@ func TestCLIWorkspaceDiscovery(t *testing.T) {
 	assert.Equal(t, "readme-v2\n", support.ReadFile(t, filepath.Join(g, "README.md")))
 
 	// Outside any workspace: a clear error, exit 2.
-	out, errOut, code = runCLI(t, "-C", t.TempDir(), "status")
+	_, errOut, code = runCLI(t, "-C", t.TempDir(), "status")
 	assert.Equal(t, 2, code)
 	assert.Contains(t, errOut, "not a banyan workspace")
 }

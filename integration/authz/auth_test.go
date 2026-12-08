@@ -166,7 +166,7 @@ func TestAuthorizationWire(t *testing.T) {
 
 	// Wrong password is anonymous → challenged.
 	out, err = support.GitTry("", "ls-remote", credURL(s, "alice", "wrong", "/r/t38.git"))
-	require.Error(t, err)
+	require.Error(t, err, "what git printed:\n%s", out)
 
 	// The warm hook and views keep working under auth: a fresh clone of the
 	// root repo by admin sees the personal branch folded content intact.

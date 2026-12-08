@@ -137,6 +137,7 @@ func TestMergeRequestConflictE2E(t *testing.T) {
 	code, out := apiCall(t, s, "POST", "/api/v1/repos/conf/merge-requests/1/merge", nil)
 	require.Equal(t, 409, code, "%v", out)
 	code, view = apiCall(t, s, "GET", "/api/v1/repos/conf/merge-requests/1", nil)
+	require.Equal(t, 200, code, "%v", view)
 	require.Equal(t, "open", view["state"])
 
 	// Resolve on the source side (match the target content); merge lands.

@@ -173,7 +173,7 @@ func TestCLICredentials(t *testing.T) {
 
 	// --- a prefix two tokens share is refused, naming them ---
 	for _, name := range []string{"ta", "tb"} {
-		out, errb, code = runCLI(t, "token", "create", name)
+		_, errb, code = runCLI(t, "token", "create", name)
 		require.Zero(t, code, errb)
 	}
 	ta, tb := hashOf("ta"), hashOf("tb")
@@ -230,7 +230,7 @@ func TestCLICredentials(t *testing.T) {
 	require.NoError(t, w.Close())
 	oldStdin := os.Stdin
 	os.Stdin = r
-	_, errb, code = runCLI(t, "ssh-key", "add", "-")
+	_, _, code = runCLI(t, "ssh-key", "add", "-")
 	os.Stdin = oldStdin
 	assert.Equal(t, 2, code, "the same key again, from stdin, is still a duplicate")
 	// An SSH key carries no scope, so a read credential adds none.

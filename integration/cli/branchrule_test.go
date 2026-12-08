@@ -112,7 +112,7 @@ func TestCLIBranchRules(t *testing.T) {
 	assert.Equal(t, line("/", "main", "owner", "none", "off", 0), out, "a stated 0 is no approval gate")
 
 	// --- edit: only what its flags name ---
-	out, errb, code = rule("set", "release/v1", "--direct-push", "developer", "--approvals", "3")
+	_, errb, code = rule("set", "release/v1", "--direct-push", "developer", "--approvals", "3")
 	require.Zero(t, code, errb)
 	out, errb, code = rule("edit", "release/v1", "--force-push")
 	require.Zero(t, code, errb)
