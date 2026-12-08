@@ -233,3 +233,31 @@ func TestProxyAPIAbortsOnUpstreamBreak(t *testing.T) {
 	_, rerr := io.Copy(io.Discard, resp.Body)
 	require.Error(t, rerr, "a truncated API body must surface as a transport error, not clean JSON-looking output")
 }
+
+func TestProxyAPILargeBodyNotTruncated(t *testing.T) {
+	const size = (1 << 20) + 4096
+	payload := make([]byte, size)
+	for i := range payload {
+		payload[i] = byte(i)
+	}
+	var got int
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		got = len(b)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer gw.Close()
+
+	s := &Server{Gateway: gw.URL, Secret: []byte("t-secret")}
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.proxyAPI(w, r)
+	}))
+	defer front.Close()
+
+	resp, err := http.Post(front.URL+"/api/v1/objects/content", "application/octet-stream", bytes.NewReader(payload))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, size, got, "passthrough must not truncate bodies larger than 1 MiB")
+}

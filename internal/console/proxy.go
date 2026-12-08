@@ -319,21 +319,28 @@ func (s *Server) proxyAPI(w http.ResponseWriter, r *http.Request) {
 	var body io.Reader = r.Body
 	clen := r.ContentLength
 	if r.Body != nil && (r.Method == http.MethodPost || r.Method == http.MethodPut) {
-		raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		const rewriteCap = 1 << 20
+		raw, err := io.ReadAll(io.LimitReader(r.Body, rewriteCap+1))
 		if err == nil && len(raw) > 0 {
-			var m map[string]any
-			if json.Unmarshal(raw, &m) == nil {
-				if name, _ := m["repo"].(string); name != "" {
-					if uid, ok := s.mapRepo(ctx, name); ok {
-						m["repo"] = uid
-					}
-					if remade, err := json.Marshal(m); err == nil {
-						raw = remade
+			if len(raw) > rewriteCap {
+				// Larger than the JSON rewrite cap: stream the full body
+				// intact rather than silently truncating at 1 MiB.
+				body = io.MultiReader(bytes.NewReader(raw), r.Body)
+			} else {
+				var m map[string]any
+				if json.Unmarshal(raw, &m) == nil {
+					if name, _ := m["repo"].(string); name != "" {
+						if uid, ok := s.mapRepo(ctx, name); ok {
+							m["repo"] = uid
+						}
+						if remade, err := json.Marshal(m); err == nil {
+							raw = remade
+						}
 					}
 				}
+				body = bytes.NewReader(raw)
+				clen = int64(len(raw))
 			}
-			body = bytes.NewReader(raw)
-			clen = int64(len(raw))
 		}
 	}
 
