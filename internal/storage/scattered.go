@@ -554,10 +554,10 @@ func (s *ScatteredStore) OpenPack(ctx context.Context, repo string, packOID mode
 		}
 		if s.DiskCache != nil {
 			if put, perr := s.DiskCache.BeginPut(repo, packOID); perr == nil {
-				_, _, trailerOK, cerr := SpoolVerifiedCopy(put, rc, algoOfPackOID(packOID))
+				_, sum, trailerOK, cerr := SpoolVerifiedCopy(put, rc, algoOfPackOID(packOID))
 				rc.Close()
-				if cerr == nil && !trailerOK {
-					cerr = fmt.Errorf("pack %s: trailer checksum mismatch", packOID)
+				if cerr == nil {
+					cerr = checkPackTrailer(packOID, sum, trailerOK)
 				}
 				if cerr != nil {
 					put.Abort()
@@ -598,9 +598,9 @@ func verifiedTempPack(rc io.Reader, packOID model.OID) (io.ReadCloser, int64, er
 		return nil, 0, err
 	}
 	name := tmp.Name()
-	n, _, trailerOK, cerr := SpoolVerifiedCopy(tmp, rc, algoOfPackOID(packOID))
-	if cerr == nil && !trailerOK {
-		cerr = fmt.Errorf("pack %s: trailer checksum mismatch", packOID)
+	n, sum, trailerOK, cerr := SpoolVerifiedCopy(tmp, rc, algoOfPackOID(packOID))
+	if cerr == nil {
+		cerr = checkPackTrailer(packOID, sum, trailerOK)
 	}
 	if cerr != nil {
 		tmp.Close()

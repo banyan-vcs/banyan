@@ -74,23 +74,31 @@ func algoOfPackOID(oid model.OID) model.HashAlgo {
 	return model.SHA1
 }
 
-// verifyPackBytes checks a fully-buffered pack against its trailer
-// checksum (the pack OID): the digest over everything but the trailing
-// hash-width bytes must equal that trailer. The read path uses it to
-// detect a corrupted replica and fall through to the next holder instead
-// of serving or caching bad bytes.
-func verifyPackBytes(packOID model.OID, raw []byte) error {
-	w := 20
-	if algoOfPackOID(packOID) == model.SHA256 {
-		w = 32
+// checkPackTrailer verifies both that the pack's body matched its trailer
+// checksum and that the verified checksum equals the requested packOID.
+func checkPackTrailer(packOID model.OID, sum string, trailerOK bool) error {
+	if !trailerOK {
+		return fmt.Errorf("pack %s: trailer checksum mismatch", packOID)
 	}
+	if sum != string(packOID) {
+		return fmt.Errorf("pack %s: trailer/oid mismatch (got %s)", packOID, sum)
+	}
+	return nil
+}
+
+// verifyPackBytes checks a fully-buffered pack against its trailer
+// checksum AND the requested pack OID: the digest over everything but the
+// trailing hash-width bytes must equal both the trailer and packOID. The read
+// path uses it to detect a corrupted or mismatched replica and fall through to
+// the next holder instead of serving or caching bad bytes.
+func verifyPackBytes(packOID model.OID, raw []byte) error {
+	algo := algoOfPackOID(packOID)
+	w := algo.RawWidth()
 	if len(raw) < 12+w {
 		return fmt.Errorf("pack %s: %d bytes is no pack", packOID, len(raw))
 	}
-	h := algoOfPackOID(packOID).New()
+	h := algo.New()
 	h.Write(raw[:len(raw)-w])
-	if !bytes.Equal(h.Sum(nil), raw[len(raw)-w:]) {
-		return fmt.Errorf("pack %s: trailer checksum mismatch", packOID)
-	}
-	return nil
+	sum := h.Sum(nil)
+	return checkPackTrailer(packOID, hex.EncodeToString(sum), bytes.Equal(sum, raw[len(raw)-w:]))
 }

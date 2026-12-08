@@ -2,14 +2,20 @@ package storage
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
 )
 
@@ -153,4 +159,95 @@ func TestDiskCacheStreaming(t *testing.T) {
 		t.Fatalf("Open: %d %v", size, ok)
 	}
 	f.Close()
+}
+
+// TestPackTrailerVerifiedAgainstPackOID verifies every pack-read verification
+// path checks that the verified trailer equals the requested packOID — not
+// just that the received bytes have a self-consistent trailer of some other
+// pack.
+func TestPackTrailerVerifiedAgainstPackOID(t *testing.T) {
+	packA := encodeTestPack(t, "pack-A-content")
+	packB := encodeTestPack(t, "pack-B-different-content")
+	oidA := PackChecksum(packA)
+	oidB := PackChecksum(packB)
+	if oidA == oidB {
+		t.Fatalf("test packs unexpectedly share OID %s", oidA)
+	}
+
+	t.Run("verifyPackBytes", func(t *testing.T) {
+		if err := verifyPackBytes(oidA, packB); err == nil {
+			t.Fatalf("verifyPackBytes accepted pack %s when asked for %s", oidB, oidA)
+		}
+	})
+
+	t.Run("verifiedTempPack", func(t *testing.T) {
+		if rc, _, err := verifiedTempPack(bytes.NewReader(packB), oidA); err == nil {
+			rc.Close()
+			t.Fatalf("verifiedTempPack accepted pack %s when asked for %s", oidB, oidA)
+		}
+	})
+
+	// ScatteredStore.OpenPack with DiskCache and GetPack must reject a
+	// holder serving a different valid pack and fall through to the good holder.
+	badSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(packB)
+	}))
+	defer badSrv.Close()
+	goodSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(packA)
+	}))
+	defer goodSrv.Close()
+
+	badAddr := strings.TrimPrefix(badSrv.URL, "http://")
+	goodAddr := strings.TrimPrefix(goodSrv.URL, "http://")
+
+	newScattered := func(t *testing.T, withCache bool) *ScatteredStore {
+		t.Helper()
+		ss := NewScatteredStore(nil, 2, "quorum")
+		ss.healthy = []meta.NodeInfo{
+			{ID: "bad", Addr: badAddr},
+			{ID: "good", Addr: goodAddr},
+		}
+		ss.healthyAt = time.Now()
+		ss.healthyTTL = time.Hour
+		if withCache {
+			dc, err := NewDiskPackCache(t.TempDir(), 1<<20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ss.DiskCache = dc
+		}
+		return ss
+	}
+
+	t.Run("OpenPackWithDiskCache", func(t *testing.T) {
+		ssCached := newScattered(t, true)
+		rc, _, err := ssCached.OpenPack(context.Background(), "r", oidA, []string{"bad", "good"})
+		if err != nil {
+			t.Fatalf("OpenPack fallback failed: %v", err)
+		}
+		got, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, packA) {
+			t.Fatalf("OpenPack served wrong pack (got %s want %s)", PackChecksum(got), oidA)
+		}
+		cached, ok := ssCached.DiskCache.Get("r", oidA)
+		if !ok || !bytes.Equal(cached, packA) {
+			t.Fatalf("DiskCache holds wrong pack under %s", oidA)
+		}
+	})
+
+	t.Run("GetPack", func(t *testing.T) {
+		ssRaw := newScattered(t, false)
+		got, err := ssRaw.GetPack(context.Background(), "r", oidA, []string{"bad", "good"})
+		if err != nil {
+			t.Fatalf("GetPack fallback failed: %v", err)
+		}
+		if !bytes.Equal(got, packA) {
+			t.Fatalf("GetPack served wrong pack (got %s want %s)", PackChecksum(got), oidA)
+		}
+	})
 }
