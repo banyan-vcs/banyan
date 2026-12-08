@@ -108,9 +108,7 @@ func TestLocalGetObjectViaDisk(t *testing.T) {
 
 	// Cold path: decoded cache holds the pack from ingest; force the
 	// extraction path by clearing it (simulates a restarted process).
-	svc.mu.Lock()
-	svc.cache["r"] = map[model.OID]*DecodedPack{}
-	svc.mu.Unlock()
+	svc.packs.clearRepoDecoded("r")
 
 	for _, c := range [][]byte{base, edit} {
 		oid := model.ObjectOID(model.BlobType, c, model.SHA1)
@@ -119,6 +117,14 @@ func TestLocalGetObjectViaDisk(t *testing.T) {
 		assert.Equal(t, model.BlobType, typ)
 		assert.Equal(t, c, data)
 	}
+}
+
+// clearRepoDecoded empties the decoded-pack cache of one repository — a
+// restarted process, to the tests that want the extraction path.
+func (c *packCache) clearRepoDecoded(repo string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.decoded.DeleteFunc(func(k packKey) bool { return k.repo == repo })
 }
 
 // TestExtractVerifiesContentHash pins the extraction path's final content

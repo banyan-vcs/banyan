@@ -6,10 +6,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/banyan-vcs/banyan/internal/meta"
-	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/banyan-vcs/banyan/internal/meta"
+	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 // IngestPackFile (the streaming path) must land exactly what IngestPack
@@ -52,10 +53,8 @@ func TestIngestPackFileEquivalence(t *testing.T) {
 	}
 	// The decoded-pack cache stays cold after a streaming ingest: reads
 	// resolve through the idx offsets (the large-push memory contract).
-	stream.mu.Lock()
-	cold := len(stream.cache["stream"]) == 0
-	stream.mu.Unlock()
-	assert.True(t, cold, "流式摄入不应预热整包解码缓存")
+	cached, _ := stream.packs.decodedCounts("stream")
+	assert.Equal(t, 0, cached, "流式摄入不应预热整包解码缓存")
 	_ = packOID
 }
 

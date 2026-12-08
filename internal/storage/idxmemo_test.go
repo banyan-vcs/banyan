@@ -6,10 +6,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/banyan-vcs/banyan/internal/meta"
-	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/banyan-vcs/banyan/internal/meta"
+	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 // The per-object read path must decode a pack's idx ONCE per pack, not once

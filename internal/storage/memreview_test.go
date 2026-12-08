@@ -11,6 +11,26 @@ import (
 	"github.com/banyan-vcs/banyan/internal/model"
 )
 
+// decodedCounts and orderCount read the decoded-pack LRU's and the pack
+// order table's sizes for a repository; only the tests look, the caches
+// themselves never need to.
+func (c *packCache) decodedCounts(repo string) (repoEntries, totalEntries int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k := range c.decoded.index {
+		if k.repo == repo {
+			repoEntries++
+		}
+	}
+	return repoEntries, c.decoded.Len()
+}
+
+func (c *packCache) orderCount(repo string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.order[repo])
+}
+
 // TestMemoizeBudgetEviction pins the decoded-pack LRU byte budget: past
 // MemoMaxBytes the least recently used pack drops from the cache while
 // packOrder (metadata-only, ExactPackHit input) keeps every pack.
@@ -27,15 +47,8 @@ func TestMemoizeBudgetEviction(t *testing.T) {
 	_, err = svc.IngestPack(ctx, "r", encodeTestPack(t, "one-two-three-four"))
 	require.NoError(t, err)
 
-	svc.mu.Lock()
-	var cached int
-	for _, dp := range svc.cache["r"] {
-		cached++
-		_ = dp
-	}
-	orders := len(svc.packOrder["r"])
-	lruLen := svc.cacheLRU.Len()
-	svc.mu.Unlock()
+	cached, lruLen := svc.packs.decodedCounts("r")
+	orders := svc.packs.orderCount("r")
 	assert.Equal(t, 1, cached, "超预算后最旧解码包应被逐出")
 	assert.Equal(t, 1, lruLen, "LRU 账目应与缓存一致")
 	assert.Equal(t, 2, orders, "packOrder 是元数据（ExactPackHit 输入），逐出不应丢")

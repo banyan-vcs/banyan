@@ -10,10 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banyan-vcs/banyan/internal/meta"
-	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/banyan-vcs/banyan/internal/meta"
+	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 // Consolidate exists for the [small-synth-pack, big-push-pack] pair the
@@ -149,6 +150,14 @@ func TestSinglePackCover(t *testing.T) {
 	assert.False(t, ok, "two-pack state misses (the union is not one stream)")
 }
 
+// state reads the scheduler's two marks for a repository; only the tests
+// look, the scheduler itself never needs to.
+func (c *consolidator) state(repo string) (scheduled, rerun bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.scheduled[repo], c.rerun[repo]
+}
+
 // Consolidate quiescence: a flush arriving under a live serve hold defers
 // the merge instead of contending the meta lock under the walk; the last
 // serve out re-arms it (发现⑤'s diag dump caught the self-inflicted
@@ -174,10 +183,7 @@ func TestConsolidateQuiescence(t *testing.T) {
 
 	svcQ.ServeHold("r")
 	svcQ.scheduleConsolidate("r")
-	svcQ.consolMu.Lock()
-	sched := svcQ.consolSched["r"]
-	again := svcQ.consolAgain["r"]
-	svcQ.consolMu.Unlock()
+	sched, again := svcQ.consol.state("r")
 	assert.False(t, sched, "no merge spawns under the serve hold")
 	assert.True(t, again, "the trigger is remembered")
 

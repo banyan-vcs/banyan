@@ -3,9 +3,10 @@ package storage
 import (
 	"testing"
 
-	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 // 64-bit offsets must survive the codec round trip: idx v2's 4-byte column

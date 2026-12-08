@@ -3,9 +3,21 @@ package storage
 import (
 	"bytes"
 	"context"
+	"sync"
 
 	"github.com/banyan-vcs/banyan/internal/model"
 )
+
+// derivedIndex owns the per-repo in-memory CommitGraph / TreeMemo /
+// Generation / treeCommits indexes and their mutex.
+type derivedIndex struct {
+	mu    sync.Mutex
+	repos map[string]*repoIndex
+}
+
+func newDerivedIndex() *derivedIndex {
+	return &derivedIndex{repos: map[string]*repoIndex{}}
+}
 
 // In-memory derived indexes (complement to the docs/storage/storage.md §1.3 global index + docs/design/derived-data.md commit-graph):
 //
@@ -63,12 +75,12 @@ type repoIndex struct {
 
 // buildIndex builds/merges indexes at push ingest time.
 func (s *ObjectService) buildIndex(repo string, dp *DecodedPack) {
-	s.idxMu.Lock()
-	defer s.idxMu.Unlock()
-	ri := s.idx[repo]
+	s.indexes.mu.Lock()
+	defer s.indexes.mu.Unlock()
+	ri := s.indexes.repos[repo]
 	if ri == nil {
 		ri = newRepoIndex()
-		s.idx[repo] = ri
+		s.indexes.repos[repo] = ri
 	}
 	for oid, raw := range dp.Commits {
 		if _, done := ri.commits[oid]; done {
@@ -115,14 +127,14 @@ func idxTreeBytes(raw []byte) int64 { return int64(len(raw)) + 64 }
 
 // indexTree decodes and caches one tree under the byte cap (FIFO eviction;
 // the just-inserted tree never evicts itself). Returns the entries and
-// whether the decode succeeded. idxMu must NOT be held — takes it once.
+// whether the decode succeeded. indexes.mu must NOT be held — takes it once.
 func (s *ObjectService) indexTree(repo string, oid model.OID, raw []byte) ([]model.TreeEntry, bool) {
-	s.idxMu.Lock()
-	defer s.idxMu.Unlock()
-	ri := s.idx[repo]
+	s.indexes.mu.Lock()
+	defer s.indexes.mu.Unlock()
+	ri := s.indexes.repos[repo]
 	if ri == nil {
 		ri = newRepoIndex()
-		s.idx[repo] = ri
+		s.indexes.repos[repo] = ri
 	}
 	if e, ok := ri.trees[oid]; ok {
 		return e, true
@@ -172,15 +184,12 @@ func (s *ObjectService) treesCap() int64 {
 // the caller falls back to a real read. The clone-shaped enumeration probe
 // (docs/storage/storage.md §5) uses this to type want tips without inflating object bodies.
 func (s *ObjectService) IndexTypeOf(repo string, oid model.OID) (model.ObjectType, bool) {
-	s.synthMu.Lock()
-	if so, ok := s.synth[repo][oid]; ok {
-		s.synthMu.Unlock()
+	if so, ok := s.synths.get(repo, oid); ok {
 		return so.Type, true
 	}
-	s.synthMu.Unlock()
-	s.idxMu.Lock()
-	defer s.idxMu.Unlock()
-	ri := s.idx[repo]
+	s.indexes.mu.Lock()
+	defer s.indexes.mu.Unlock()
+	ri := s.indexes.repos[repo]
 	if ri == nil {
 		return "", false
 	}
@@ -195,9 +204,9 @@ func (s *ObjectService) IndexTypeOf(repo string, oid model.OID) (model.ObjectTyp
 
 // CommitIndexStats returns lightweight commit index stats (commits / unique bmsgs / render failures).
 func (s *ObjectService) CommitIndexStats(repo string) (commits, uniqueMsgs, renderFails int) {
-	s.idxMu.Lock()
-	defer s.idxMu.Unlock()
-	ri := s.idx[repo]
+	s.indexes.mu.Lock()
+	defer s.indexes.mu.Unlock()
+	ri := s.indexes.repos[repo]
 	if ri == nil {
 		return 0, 0, 0
 	}
@@ -209,14 +218,14 @@ func (s *ObjectService) CommitIndexStats(repo string) (commits, uniqueMsgs, rend
 // e.g. after a restart with persistent metadata) is parsed once and
 // back-filled into the index.
 func (s *ObjectService) CommitInfo(repo string, oid model.OID) (*CommitInfo, error) {
-	s.idxMu.Lock()
-	if ri := s.idx[repo]; ri != nil { // nil on a cold start: must not deref
+	s.indexes.mu.Lock()
+	if ri := s.indexes.repos[repo]; ri != nil { // nil on a cold start: must not deref
 		if ci, ok := ri.commits[oid]; ok {
-			s.idxMu.Unlock()
+			s.indexes.mu.Unlock()
 			return ci, nil
 		}
 	}
-	s.idxMu.Unlock()
+	s.indexes.mu.Unlock()
 
 	t, raw, err := s.Raw(context.Background(), repo, oid)
 	if err != nil {
@@ -230,29 +239,29 @@ func (s *ObjectService) CommitInfo(repo string, oid model.OID) (*CommitInfo, err
 		return nil, err
 	}
 	ci := &CommitInfo{Tree: c.TreeOID, Parents: c.Parents, When: c.Committer.When.Unix(), WovenFrom: c.WovenFrom}
-	s.idxMu.Lock()
-	if s.idx[repo] == nil {
-		s.idx[repo] = newRepoIndex()
+	s.indexes.mu.Lock()
+	if s.indexes.repos[repo] == nil {
+		s.indexes.repos[repo] = newRepoIndex()
 	}
-	if _, done := s.idx[repo].commits[oid]; !done {
-		s.idx[repo].commits[oid] = ci
-		s.idx[repo].treeCommits[ci.Tree] = append(s.idx[repo].treeCommits[ci.Tree], oid)
+	if _, done := s.indexes.repos[repo].commits[oid]; !done {
+		s.indexes.repos[repo].commits[oid] = ci
+		s.indexes.repos[repo].treeCommits[ci.Tree] = append(s.indexes.repos[repo].treeCommits[ci.Tree], oid)
 	}
-	s.idxMu.Unlock()
+	s.indexes.mu.Unlock()
 	return ci, nil
 }
 
 // TreeEntries fetches tree entries: index hit returns directly; a miss is parsed
 // once and back-filled. The returned slice is index-owned; callers must not modify it.
 func (s *ObjectService) TreeEntries(repo string, oid model.OID) ([]model.TreeEntry, error) {
-	s.idxMu.Lock()
-	if ri := s.idx[repo]; ri != nil { // nil on a cold start: must not deref
+	s.indexes.mu.Lock()
+	if ri := s.indexes.repos[repo]; ri != nil { // nil on a cold start: must not deref
 		if e, ok := ri.trees[oid]; ok {
-			s.idxMu.Unlock()
+			s.indexes.mu.Unlock()
 			return e, nil
 		}
 	}
-	s.idxMu.Unlock()
+	s.indexes.mu.Unlock()
 
 	t, raw, err := s.Raw(context.Background(), repo, oid)
 	if err != nil {
@@ -299,18 +308,18 @@ func (s *ObjectService) Generation(repo string, oid model.OID) (uint32, bool) {
 	if oid.IsZero() {
 		return 0, false
 	}
-	s.idxMu.Lock()
-	ri := s.idx[repo]
+	s.indexes.mu.Lock()
+	ri := s.indexes.repos[repo]
 	if ri == nil {
 		ri = newRepoIndex()
-		s.idx[repo] = ri
+		s.indexes.repos[repo] = ri
 	}
 	if g, ok := ri.gen[oid]; ok {
 		tainted := ri.genTainted[oid]
-		s.idxMu.Unlock()
+		s.indexes.mu.Unlock()
 		return g, !tainted
 	}
-	s.idxMu.Unlock()
+	s.indexes.mu.Unlock()
 
 	// Iterative post-order DFS: recursion would follow worst-case linear
 	// histories deeper than is comfortable for goroutine stacks.
@@ -323,9 +332,9 @@ func (s *ObjectService) Generation(repo string, oid model.OID) (uint32, bool) {
 	var stack []*frame
 	onStack := map[model.OID]bool{}
 	push := func(o model.OID) {
-		s.idxMu.Lock()
-		_, resolved := s.idx[repo].gen[o]
-		s.idxMu.Unlock()
+		s.indexes.mu.Lock()
+		_, resolved := s.indexes.repos[repo].gen[o]
+		s.indexes.mu.Unlock()
 		if resolved || onStack[o] {
 			return
 		}
@@ -342,9 +351,9 @@ func (s *ObjectService) Generation(repo string, oid model.OID) (uint32, bool) {
 		if f.next < len(f.parents) {
 			p := f.parents[f.next]
 			f.next++
-			s.idxMu.Lock()
-			_, resolved := s.idx[repo].gen[p]
-			s.idxMu.Unlock()
+			s.indexes.mu.Lock()
+			_, resolved := s.indexes.repos[repo].gen[p]
+			s.indexes.mu.Unlock()
 			if resolved || onStack[p] {
 				continue
 			}
@@ -359,10 +368,10 @@ func (s *ObjectService) Generation(repo string, oid model.OID) (uint32, bool) {
 		}
 		g := uint32(1)
 		tainted := f.tainted
-		s.idxMu.Lock()
+		s.indexes.mu.Lock()
 		for _, p := range f.parents {
-			pg, ok := s.idx[repo].gen[p]
-			if !ok || s.idx[repo].genTainted[p] {
+			pg, ok := s.indexes.repos[repo].gen[p]
+			if !ok || s.indexes.repos[repo].genTainted[p] {
 				tainted = true
 				continue
 			}
@@ -370,18 +379,18 @@ func (s *ObjectService) Generation(repo string, oid model.OID) (uint32, bool) {
 				g = pg + 1
 			}
 		}
-		s.idx[repo].gen[f.oid] = g
+		s.indexes.repos[repo].gen[f.oid] = g
 		if tainted {
-			s.idx[repo].genTainted[f.oid] = true
+			s.indexes.repos[repo].genTainted[f.oid] = true
 		}
-		s.idxMu.Unlock()
+		s.indexes.mu.Unlock()
 		onStack[f.oid] = false
 		stack = stack[:len(stack)-1]
 	}
-	s.idxMu.Lock()
-	g, resolved := s.idx[repo].gen[oid]
-	tainted := s.idx[repo].genTainted[oid]
-	s.idxMu.Unlock()
+	s.indexes.mu.Lock()
+	g, resolved := s.indexes.repos[repo].gen[oid]
+	tainted := s.indexes.repos[repo].genTainted[oid]
+	s.indexes.mu.Unlock()
 	if !resolved {
 		return 0, false
 	}
@@ -391,9 +400,9 @@ func (s *ObjectService) Generation(repo string, oid model.OID) (uint32, bool) {
 // CommitsWithTree returns the commits that record this tree (reverse index).
 // The slice is index-owned; callers must not modify it. Empty when unknown.
 func (s *ObjectService) CommitsWithTree(repo string, tree model.OID) []model.OID {
-	s.idxMu.Lock()
-	defer s.idxMu.Unlock()
-	if ri := s.idx[repo]; ri != nil {
+	s.indexes.mu.Lock()
+	defer s.indexes.mu.Unlock()
+	if ri := s.indexes.repos[repo]; ri != nil {
 		return ri.treeCommits[tree]
 	}
 	return nil

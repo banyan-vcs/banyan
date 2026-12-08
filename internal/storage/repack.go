@@ -321,18 +321,10 @@ var errConsolidateBusy = errors.New("consolidate: another round is in flight")
 // per-group byte cap as Repack, so giant repos consolidate in bounded
 // chunks instead of one unbounded union.
 func (s *ObjectService) Consolidate(ctx context.Context, repo string) (RepackResult, error) {
-	s.consolMu.Lock()
-	if s.consolIn[repo] {
-		s.consolMu.Unlock()
+	if !s.consol.tryStart(repo) {
 		return RepackResult{}, errConsolidateBusy
 	}
-	s.consolIn[repo] = true
-	s.consolMu.Unlock()
-	defer func() {
-		s.consolMu.Lock()
-		delete(s.consolIn, repo)
-		s.consolMu.Unlock()
-	}()
+	defer s.consol.finish(repo)
 
 	packs, err := s.Meta.ListPacks(ctx, repo)
 	if err != nil {
@@ -573,7 +565,7 @@ func (s *ObjectService) registerAndSwap(ctx context.Context, repo, tmpName strin
 	if err != nil {
 		return "", 0, err
 	}
-	s.rememberPackSize(repo, newOID, st.Size())
+	s.packs.rememberSize(repo, newOID, st.Size())
 	key, kerr := s.storeKey(ctx, repo)
 	if kerr != nil {
 		return newOID, st.Size(), kerr
@@ -587,18 +579,14 @@ func (s *ObjectService) registerAndSwap(ctx context.Context, repo, tmpName strin
 			continue
 		}
 		s.Backend.DeletePack(ctx, key, p.PackOID, p.Nodes) // key, not name (hashed addressing)
-		s.forgetDecoded(repo, p.PackOID)
-		s.forgetPackSize(repo, p.PackOID)
-		s.readMu.Lock()
-		delete(s.readAmp, repo+"/"+string(p.PackOID))
-		s.readMu.Unlock()
-		s.mu.Lock()
-		delete(s.packOrder[repo], p.PackOID)
-		s.mu.Unlock()
+		s.packs.forgetDecoded(repo, p.PackOID)
+		s.packs.forgetSize(repo, p.PackOID)
+		s.locs.forgetPackAmp(repo, p.PackOID)
+		s.packs.forgetOrder(repo, p.PackOID)
 	}
 	// Every merged-away pack invalidates cached placements: locations only
 	// ever change at repack (docs/operations/performance.md P0-1). Other gateways' caches self-heal
 	// through Raw's stale-placement retry.
-	s.locInvalidate(repo)
+	s.locs.invalidate(repo)
 	return newOID, st.Size(), nil
 }

@@ -1,18 +1,11 @@
 package storage
 
 import (
-	"bytes"
-	"container/list"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log"
 	"os"
-	"sort"
-	"strings"
-	"sync"
-	"time"
 
 	"github.com/go-git/go-git/v5/plumbing/format/packfile"
 
@@ -46,40 +39,10 @@ type ObjectService struct {
 	// never names. Nil = named addressing (the repo name IS the key).
 	Addressing *meta.Addressing
 
-	mu         sync.Mutex
-	cache      map[string]map[model.OID]*DecodedPack // repo → packOID → decoded result
-	cacheLRU   *list.List                            // decoded-pack LRU, byte-budgeted (see MemoMaxBytes)
-	cacheBytes int64                                 // total decoded bytes memoized
-	packOrder  map[string]map[model.OID][]model.OID  // repo → packOID → object list (whole-pack direct serve detection)
-	sizeKnown  map[string]int64                      // repo/packOID → byte size (immutable; whole-pack memoize guard)
-
 	// MemoMaxBytes bounds the total decoded-pack memory (LRU eviction past
 	// it); 0 = decodedMemoMaxBytes. Per-pack entry is already gated by
 	// packMemoMaxBytes — this is the fleet-wide cap.
 	MemoMaxBytes int64
-
-	synthMu sync.Mutex
-	synth   map[string]map[model.OID]synthObject // repo → oid → server-synthesized object (projection commits etc., docs/design/data-model.md §5.2)
-
-	idxMu sync.Mutex
-	idx   map[string]*repoIndex // repo → in-memory derived index (docs/storage/storage.md §1.3 / docs/design/derived-data.md)
-
-	// Location cache (docs/operations/performance.md P0-1, B1): oid → pack placement, LRU per repo.
-	// Entries are valid until a repack moves the object: repack invalidates
-	// the repo set, and a failed read triggers one invalidate + re-locate to
-	// cover repacks initiated by another gateway.
-	locMu   sync.Mutex
-	loc     map[string]map[model.OID]meta.ObjectLocation
-	locLRU  map[string]*list.List
-	locElem map[string]map[model.OID]*list.Element
-
-	// Synthetic-object batching (docs/operations/performance.md P0-2, B3): a weave materialization
-	// buffers its synthetics and persists them as ONE pack at flush.
-	// Refcounted per repo (nested view entries compose); reads stay correct —
-	// the in-memory synth table updates immediately, only persistence defers.
-	batchMu  sync.Mutex
-	batchDep map[string]int
-	batchBuf map[string]map[model.OID]synthObject
 
 	// Post-materialization consolidation (docs/operations/performance.md §3b
 	// 合笼): a persisted synth batch sits beside the push pack, clone closures
@@ -109,67 +72,13 @@ type ObjectService struct {
 	// MemoMaxBytes ceiling still applies on top. 0 = the 200 MiB default;
 	// negative keeps the fixed packMemoMaxBytes cap.
 	FetchMemBudget int64
-	consolMu       sync.Mutex
-	consolIn       map[string]bool
-	consolSched    map[string]bool // a scheduler goroutine is alive for the repo
-	consolAgain    map[string]bool // a flush arrived while it ran → rerun once
-	serveHold      map[string]int  // in-flight clone-shaped serves (consolidate quiescence)
 
-	// Clone-shaped response pack cache (docs/operations/performance.md P2-2, B9): a subtree (or
-	// woven-root) clone's closure never equals a stored pack — projection and
-	// weave OIDs are synthetic — so ExactPackHit cannot fire and every clone
-	// re-encodes online. With no haves, no shallowing and no filter the
-	// response pack is a pure function of the wants, so it caches verbatim:
-	// tips change → new wants → new key; object graphs are immutable, so
-	// entries never invalidate (LRU by bytes only).
-	respMu     sync.Mutex
-	respCache  map[closureKey]*list.Element
-	respLRU    *list.List
-	respBytes  int64
-	respHits   int
-	respStores int
-
-	// Read-amplification watch (docs/operations/performance.md P2-1): consecutive single-object
-	// reads of one pack (a cold gateway's closure walk) switch to ONE
-	// whole-pack fetch after packReadAmplify of them — memoized for the
-	// rest of the walk and persisted to the gateway disk cache.
-	readMu  sync.Mutex
-	readAmp map[string]int // "<repo>/<packOID>" → single-object reads so far
-}
-
-// packReadAmplify is the single-object-read threshold that flips a pack to
-// the whole-pack path.
-const packReadAmplify = 8
-
-// packMemoMaxBytes caps which packs may ride the whole-pack decode-and-
-// memoize ladder: above it a single object read must stay on per-object
-// extraction — parking a multi-hundred-MB pack in gateway memory is exactly
-// what the streaming chain exists to avoid.
-const packMemoMaxBytes = 32 << 20
-
-// decodedMemoMaxBytes bounds the TOTAL decoded-pack memory — without it, a
-// repo of many just-under-the-cap packs memoizes its way past any budget.
-const decodedMemoMaxBytes = 256 << 20
-
-// ResponsePackCacheMax bounds the clone-shaped response cache (total bytes,
-// LRU). Responses whose closure exceeds it skip the cache AND the
-// whole-response buffer (gitwire streams them straight to the wire).
-const ResponsePackCacheMax = 128 << 20
-
-type closureKey struct {
-	repo  string
-	sub   string
-	wants string // sorted, joined — the pack's complete input
-	ofs   bool   // OFS_DELTA vs REF_DELTA encoding
-}
-
-// locCacheMax bounds one repo's location cache (LRU eviction).
-const locCacheMax = 65536
-
-// synthObject is a server-synthesized object (not from push), e.g. a subtree projection commit.
-type synthObject struct {
-	Type model.ObjectType
-	Data []byte
+	packs   *packCache
+	synths  *synthStore
+	indexes *derivedIndex
+	locs    *locCache
+	consol  *consolidator
+	resp    *respCache
 }
 
 func NewObjectService(ms meta.MetaStore, local *LocalShardStore, nodes []Node, algo model.HashAlgo) *ObjectService {
@@ -188,424 +97,22 @@ func NewObjectServiceWithBackend(ms meta.MetaStore, backend ShardBackend, algo m
 
 func newObjectService(ms meta.MetaStore, local *LocalShardStore, backend ShardBackend, algo model.HashAlgo) *ObjectService {
 	return &ObjectService{
-		Meta:        ms,
-		Local:       local,
-		Backend:     backend,
-		Algo:        algo,
-		cache:       map[string]map[model.OID]*DecodedPack{},
-		cacheLRU:    list.New(),
-		packOrder:   map[string]map[model.OID][]model.OID{},
-		synth:       map[string]map[model.OID]synthObject{},
-		idx:         map[string]*repoIndex{},
-		loc:         map[string]map[model.OID]meta.ObjectLocation{},
-		locLRU:      map[string]*list.List{},
-		locElem:     map[string]map[model.OID]*list.Element{},
-		batchDep:    map[string]int{},
-		batchBuf:    map[string]map[model.OID]synthObject{},
-		consolIn:    map[string]bool{},
-		consolSched: map[string]bool{},
-		consolAgain: map[string]bool{},
-		serveHold:   map[string]int{},
-		respCache:   map[closureKey]*list.Element{},
-		respLRU:     list.New(),
-		readAmp:     map[string]int{},
+		Meta:    ms,
+		Local:   local,
+		Backend: backend,
+		Algo:    algo,
+		packs:   newPackCache(),
+		synths:  newSynthStore(),
+		indexes: newDerivedIndex(),
+		locs:    newLocCache(),
+		consol:  newConsolidator(),
+		resp:    newRespCache(),
 	}
-}
-
-// closureKeyOf builds the response-cache key: the wants fully determine the
-// pack for the clone shape (sorted so key order is canonical).
-func closureKeyOf(repo string, sub model.AnchorPath, wants []model.OID, ofsDelta bool) closureKey {
-	sorted := append([]model.OID(nil), wants...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
-	return closureKey{repo: repo, sub: string(sub), ofs: ofsDelta,
-		wants: strings.Join(func() []string {
-			out := make([]string, len(sorted))
-			for i, oid := range sorted {
-				out[i] = string(oid)
-			}
-			return out
-		}(), ",")}
-}
-
-// CachedResponsePack returns the cached pack for a clone-shaped closure.
-func (s *ObjectService) CachedResponsePack(repo string, sub model.AnchorPath, wants []model.OID, ofsDelta bool) ([]byte, bool) {
-	key := closureKeyOf(repo, sub, wants, ofsDelta)
-	s.respMu.Lock()
-	defer s.respMu.Unlock()
-	el, ok := s.respCache[key]
-	if !ok {
-		return nil, false
-	}
-	s.respLRU.MoveToFront(el)
-	s.respHits++
-	return el.Value.(closureEntry).raw, true
-}
-
-type closureEntry struct {
-	key closureKey
-	raw []byte
-}
-
-// StoreResponsePack caches a clone-shaped response pack (LRU by bytes).
-func (s *ObjectService) StoreResponsePack(repo string, sub model.AnchorPath, wants []model.OID, ofsDelta bool, raw []byte) {
-	key := closureKeyOf(repo, sub, wants, ofsDelta)
-	s.respMu.Lock()
-	defer s.respMu.Unlock()
-	if el, ok := s.respCache[key]; ok {
-		s.respLRU.MoveToFront(el)
-		return
-	}
-	s.respCache[key] = s.respLRU.PushFront(closureEntry{key: key, raw: raw})
-	s.respBytes += int64(len(raw))
-	s.respStores++
-	for s.respBytes > ResponsePackCacheMax && s.respLRU.Len() > 1 {
-		oldest := s.respLRU.Back()
-		if oldest == nil {
-			break
-		}
-		evicted := oldest.Value.(closureEntry)
-		s.respLRU.Remove(oldest)
-		delete(s.respCache, evicted.key)
-		s.respBytes -= int64(len(evicted.raw))
-	}
-}
-
-// ResponseCacheStats reports (hits, stores, entries) — observability + tests.
-func (s *ObjectService) ResponseCacheStats() (hits, stores, entries int) {
-	s.respMu.Lock()
-	defer s.respMu.Unlock()
-	return s.respHits, s.respStores, s.respLRU.Len()
-}
-
-// PutSynthetic materializes a server-synthesized object (idempotent:
-// content-addressed). Write-through persists the object so timeline heads
-// referencing synthetics (adoption merges, thin commits, projections)
-// survive a restart — inside a synth batch (BeginSynthBatch) the
-// persistence defers and the whole batch lands as one pack at flush
-// (docs/operations/performance.md P0-2); the in-memory table always updates immediately, so
-// same-process reads (the fold's own ReplaceSubtree) see the object at
-// once. Re-materialization dedups via the in-memory table; pack CAS keeps
-// re-ingest idempotent. Per-object fragments are repack's consolidation job
-// (docs/storage/storage.md §5, M3).
-func (s *ObjectService) PutSynthetic(repo string, oid model.OID, t model.ObjectType, data []byte) {
-	s.synthMu.Lock()
-	if s.synth[repo] == nil {
-		s.synth[repo] = map[model.OID]synthObject{}
-	}
-	_, exists := s.synth[repo][oid]
-	s.synth[repo][oid] = synthObject{Type: t, Data: data}
-	s.synthMu.Unlock()
-	if exists {
-		return
-	}
-	s.batchMu.Lock()
-	deferred := s.batchDep[repo] > 0
-	if deferred {
-		if s.batchBuf[repo] == nil {
-			s.batchBuf[repo] = map[model.OID]synthObject{}
-		}
-		s.batchBuf[repo][oid] = synthObject{Type: t, Data: data}
-	}
-	s.batchMu.Unlock()
-	if deferred {
-		return
-	}
-	s.persistSynthOne(repo, oid, t, data)
-}
-
-// BeginSynthBatch defers synthetic persistence for this repo (refcounted:
-// nested view materializations compose into one batch).
-func (s *ObjectService) BeginSynthBatch(repo string) {
-	s.batchMu.Lock()
-	s.batchDep[repo]++
-	s.batchMu.Unlock()
-}
-
-// EndSynthBatch closes one BeginSynthBatch level; the final close flushes
-// the remaining buffer as one pack.
-func (s *ObjectService) EndSynthBatch(repo string) {
-	s.batchMu.Lock()
-	if s.batchDep[repo] <= 0 {
-		s.batchMu.Unlock()
-		return
-	}
-	s.batchDep[repo]--
-	flush := s.batchDep[repo] == 0
-	s.batchMu.Unlock()
-	if flush {
-		s.flushSynthBatch(repo)
-	}
-}
-
-// FlushSynthBatch persists buffered synthetics now without changing the
-// batch depth: the durability point before a timeline head CAS —
-// registration is the fact, so a committed head must never reference
-// objects that only exist in this process's memory (cluster: other
-// gateways would miss them). The error answer is the caller's gate: write
-// paths must abort the following CAS; read-path weave anchors may log and
-// defer (their synthetics are deterministically re-derivable).
-func (s *ObjectService) FlushSynthBatch(repo string) error {
-	return s.flushSynthBatch(repo)
-}
-
-func (s *ObjectService) flushSynthBatch(repo string) error {
-	s.batchMu.Lock()
-	buf := s.batchBuf[repo]
-	delete(s.batchBuf, repo)
-	s.batchMu.Unlock()
-	if len(buf) == 0 {
-		return nil
-	}
-	var blobs, trees, commits map[model.OID][]byte
-	ensure := func() {
-		if blobs == nil {
-			blobs = map[model.OID][]byte{}
-			trees = map[model.OID][]byte{}
-			commits = map[model.OID][]byte{}
-		}
-	}
-	for oid, so := range buf {
-		ensure()
-		switch so.Type {
-		case model.BlobType:
-			blobs[oid] = so.Data
-		case model.TreeType:
-			trees[oid] = so.Data
-		default:
-			commits[oid] = so.Data
-		}
-	}
-	var pack bytes.Buffer
-	if err := EncodePack(&pack, blobs, trees, commits, nil); err != nil {
-		log.Printf("synth batch %s: encode: %v (per-object fallback)", repo, err)
-		return s.persistSynthEach(repo, buf)
-	}
-	if _, err := s.IngestPack(context.Background(), repo, pack.Bytes()); err != nil {
-		log.Printf("synth batch %s: persist: %v (per-object fallback)", repo, err)
-		return s.persistSynthEach(repo, buf)
-	}
-	// The batch just became a pack of its own, beside the push pack: clone
-	// closures now span both and whole-pack direct serving is gone until
-	// they merge. Schedule the consolidation (coalescing — a flush arriving
-	// mid-round triggers one rerun, never a dropped last state). Opt-in via
-	// AutoConsolidate so tests stay deterministic.
-	if s.AutoConsolidate {
-		s.scheduleConsolidate(repo)
-	}
-	return nil
-}
-
-// scheduleConsolidate runs repo consolidations on a coalescing scheduler:
-// while one round is in flight, later triggers only mark a rerun — the
-// running round predates their flush, and dropping it (the first cut's
-// busy-and-drop) left the repository stuck at two packs when a clone's own
-// materialization raced the post-push round. A live serve hold defers the
-// spawn instead (ServeHold/ServeRelease): a merge racing the walk that
-// triggered it both contends the meta lock under the enumeration and
-// invalidates its location cache mid-stride (发现⑤'s diag dump caught the
-// serve blocked in Prefetch→LocateObjects on a registerAndSwap→PutPack of
-// 329K objects the clone itself had scheduled).
-func (s *ObjectService) scheduleConsolidate(repo string) {
-	s.consolMu.Lock()
-	if s.consolSched[repo] || s.serveHold[repo] > 0 {
-		s.consolAgain[repo] = true
-		s.consolMu.Unlock()
-		return
-	}
-	s.consolSched[repo] = true
-	s.consolMu.Unlock()
-	go func() {
-		for {
-			res, cerr := s.Consolidate(context.Background(), repo)
-			switch {
-			case cerr != nil && !errors.Is(cerr, errConsolidateBusy):
-				log.Printf("consolidate %s: %v", repo, cerr)
-			case res.PacksAfter < res.PacksBefore:
-				log.Printf("consolidate %s: %d → %d packs, %d objects, %d → %d bytes (delta=%v)",
-					repo, res.PacksBefore, res.PacksAfter, res.Objects, res.BytesBefore, res.BytesAfter, res.Delta)
-			}
-			s.consolMu.Lock()
-			if s.consolAgain[repo] {
-				delete(s.consolAgain, repo)
-				s.consolMu.Unlock()
-				continue
-			}
-			delete(s.consolSched, repo)
-			s.consolMu.Unlock()
-			return
-		}
-	}()
-}
-
-// ServeHold marks one in-flight clone-shaped serve for the repo: scheduled
-// consolidations defer (see scheduleConsolidate) so a background merge
-// never contends the meta lock or invalidates the location cache under a
-// live walk. Pair every hold with ServeRelease.
-func (s *ObjectService) ServeHold(repo string) {
-	s.consolMu.Lock()
-	s.serveHold[repo]++
-	s.consolMu.Unlock()
-}
-
-// ServeRelease drops one serve hold; the last one out re-arms the deferred
-// consolidation if any flush arrived while the serve ran.
-func (s *ObjectService) ServeRelease(repo string) {
-	s.consolMu.Lock()
-	s.serveHold[repo]--
-	if s.serveHold[repo] > 0 || !s.consolAgain[repo] {
-		s.consolMu.Unlock()
-		return
-	}
-	delete(s.consolAgain, repo)
-	s.consolMu.Unlock()
-	s.scheduleConsolidate(repo)
-}
-
-// ConsolidateIfIdle merges the repo's pending packs INLINE when the caller
-// is the only serve in flight and more than one pack exists — the missing
-// link between quiescence and the single-pack rung (发现⑤ follow-up): a
-// push right before a clone leaves [mega pack, push pack, synth pack], the
-// clone's own hold defers the background merge, SinglePackCover misses,
-// and the whole serve falls into the un-indexed walk (20+ minutes at
-// git.git scale, measured). The loop CONVERGES to one pack (or gives up on
-// a genuinely unmergeable shape): each append-merge rewrites the dominant
-// pack whole — tens of seconds at 444MiB — and the advertisement's own
-// materialization may flush another synth pack mid-wait, so a fixed short
-// busy-wait raced exactly that at flagship scale. Budget: 5 minutes —
-// still an order under the walk it prevents. No-op unless AutoConsolidate
-// is on (tests stay deterministic).
-func (s *ObjectService) ConsolidateIfIdle(ctx context.Context, repo string) {
-	if !s.AutoConsolidate {
-		return
-	}
-	s.consolMu.Lock()
-	alone := s.serveHold[repo] <= 1
-	s.consolMu.Unlock()
-	if !alone {
-		return
-	}
-	start := time.Now()
-	waited := false
-	deadline := start.Add(5 * time.Minute)
-	for time.Now().Before(deadline) {
-		if err := ctx.Err(); err != nil {
-			return
-		}
-		packs, err := s.Meta.ListPacks(ctx, repo)
-		if err != nil || len(packs) < 2 {
-			break
-		}
-		res, cerr := s.Consolidate(ctx, repo)
-		if errors.Is(cerr, errConsolidateBusy) {
-			waited = true
-			time.Sleep(200 * time.Millisecond)
-			continue
-		}
-		if cerr != nil {
-			log.Printf("consolidate %s (inline before serve): %v", repo, cerr)
-			break
-		}
-		if res.PacksAfter >= res.PacksBefore {
-			break // nothing mergeable (cap/shape): the ladder proceeds as-is
-		}
-	}
-	// The inline rounds folded whatever a deferred trigger was waiting for.
-	s.consolMu.Lock()
-	delete(s.consolAgain, repo)
-	s.consolMu.Unlock()
-	if waited {
-		log.Printf("consolidate %s (inline before serve): converged in %s behind a running round", repo, time.Since(start).Round(time.Millisecond))
-	}
-}
-
-func (s *ObjectService) persistSynthEach(repo string, buf map[model.OID]synthObject) error {
-	var firstErr error
-	for oid, so := range buf {
-		if err := s.persistSynthOne(repo, oid, so.Type, so.Data); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr
-}
-
-func (s *ObjectService) persistSynthOne(repo string, oid model.OID, t model.ObjectType, data []byte) error {
-	var blobs, trees, commits map[model.OID][]byte
-	switch t {
-	case model.BlobType:
-		blobs = map[model.OID][]byte{oid: data}
-	case model.TreeType:
-		trees = map[model.OID][]byte{oid: data}
-	default:
-		commits = map[model.OID][]byte{oid: data}
-	}
-	var buf bytes.Buffer
-	if err := EncodePack(&buf, blobs, trees, commits, nil); err != nil {
-		log.Printf("synth %s/%s: encode: %v (memory-only)", repo, oid, err)
-		return err
-	}
-	if _, err := s.IngestPack(context.Background(), repo, buf.Bytes()); err != nil {
-		log.Printf("synth %s/%s: persist: %v (memory-only)", repo, oid, err)
-		return err
-	}
-	return nil
-}
-
-// --- location cache (docs/operations/performance.md P0-1) ---
-
-func (s *ObjectService) locHit(repo string, oid model.OID) (meta.ObjectLocation, bool) {
-	s.locMu.Lock()
-	defer s.locMu.Unlock()
-	if m := s.loc[repo]; m != nil {
-		if loc, ok := m[oid]; ok {
-			if el := s.locElem[repo][oid]; el != nil {
-				s.locLRU[repo].MoveToFront(el)
-			}
-			return loc, true
-		}
-	}
-	return meta.ObjectLocation{}, false
-}
-
-func (s *ObjectService) locPut(repo string, oid model.OID, loc meta.ObjectLocation) {
-	s.locMu.Lock()
-	defer s.locMu.Unlock()
-	if s.loc[repo] == nil {
-		s.loc[repo] = map[model.OID]meta.ObjectLocation{}
-		s.locElem[repo] = map[model.OID]*list.Element{}
-		s.locLRU[repo] = list.New()
-	}
-	if _, exists := s.loc[repo][oid]; !exists {
-		s.locElem[repo][oid] = s.locLRU[repo].PushFront(oid)
-		if s.locLRU[repo].Len() > locCacheMax {
-			if oldest := s.locLRU[repo].Back(); oldest != nil {
-				evict := oldest.Value.(model.OID)
-				s.locLRU[repo].Remove(oldest)
-				delete(s.loc[repo], evict)
-				delete(s.locElem[repo], evict)
-			}
-		}
-	}
-	s.loc[repo][oid] = loc
-}
-
-func (s *ObjectService) locInvalidate(repo string) {
-	s.locMu.Lock()
-	delete(s.loc, repo)
-	delete(s.locElem, repo)
-	delete(s.locLRU, repo)
-	s.locMu.Unlock()
-	s.readMu.Lock()
-	for k := range s.readAmp {
-		if r, _, ok := strings.Cut(k, "/"); ok && r == repo {
-			delete(s.readAmp, k)
-		}
-	}
-	s.readMu.Unlock()
 }
 
 // locate resolves one object's placement, LRU-first (docs/operations/performance.md P0-1).
 func (s *ObjectService) locate(ctx context.Context, repo string, oid model.OID) (meta.ObjectLocation, error) {
-	if loc, ok := s.locHit(repo, oid); ok {
+	if loc, ok := s.locs.hit(repo, oid); ok {
 		return loc, nil
 	}
 	locs, err := s.Meta.LocateObjects(ctx, repo, []model.OID{oid})
@@ -616,7 +123,7 @@ func (s *ObjectService) locate(ctx context.Context, repo string, oid model.OID) 
 	if !ok {
 		return meta.ObjectLocation{}, fmt.Errorf("%w: %s in repo %s", model.ErrObjectNotFound, oid, repo)
 	}
-	s.locPut(repo, oid, loc)
+	s.locs.put(repo, oid, loc)
 	return loc, nil
 }
 
@@ -626,7 +133,7 @@ func (s *ObjectService) locate(ctx context.Context, repo string, oid model.OID) 
 func (s *ObjectService) Prefetch(ctx context.Context, repo string, oids []model.OID) {
 	var missing []model.OID
 	for _, oid := range oids {
-		if _, ok := s.locHit(repo, oid); !ok {
+		if _, ok := s.locs.hit(repo, oid); !ok {
 			missing = append(missing, oid)
 		}
 	}
@@ -639,7 +146,7 @@ func (s *ObjectService) Prefetch(ctx context.Context, repo string, oids []model.
 	}
 	for _, oid := range missing {
 		if loc, ok := locs[oid]; ok {
-			s.locPut(repo, oid, loc)
+			s.locs.put(repo, oid, loc)
 		}
 	}
 }
@@ -649,21 +156,13 @@ func (s *ObjectService) Prefetch(ctx context.Context, repo string, oids []model.
 // the fetch negotiation paths (have-ACK checks): no object bytes fetched.
 func (s *ObjectService) Known(ctx context.Context, repo string, oids []model.OID) map[model.OID]bool {
 	out := make(map[model.OID]bool, len(oids))
-	s.synthMu.Lock()
-	if synth := s.synth[repo]; synth != nil {
-		for _, oid := range oids {
-			if _, ok := synth[oid]; ok {
-				out[oid] = true
-			}
-		}
-	}
-	s.synthMu.Unlock()
+	s.synths.markKnown(repo, oids, out)
 	var missing []model.OID
 	for _, oid := range oids {
 		if out[oid] {
 			continue
 		}
-		if _, ok := s.locHit(repo, oid); ok {
+		if _, ok := s.locs.hit(repo, oid); ok {
 			out[oid] = true
 			continue
 		}
@@ -679,7 +178,7 @@ func (s *ObjectService) Known(ctx context.Context, repo string, oids []model.OID
 	for _, oid := range missing {
 		if loc, ok := locs[oid]; ok {
 			out[oid] = true
-			s.locPut(repo, oid, loc)
+			s.locs.put(repo, oid, loc)
 		}
 	}
 	return out
@@ -688,12 +187,9 @@ func (s *ObjectService) Known(ctx context.Context, repo string, oids []model.OID
 // Raw is the unified read: synthetic objects first, then pack location via
 // the global index. Returns the object type and raw encoded bytes.
 func (s *ObjectService) Raw(ctx context.Context, repo string, oid model.OID) (model.ObjectType, []byte, error) {
-	s.synthMu.Lock()
-	if so, ok := s.synth[repo][oid]; ok {
-		s.synthMu.Unlock()
+	if so, ok := s.synths.get(repo, oid); ok {
 		return so.Type, so.Data, nil
 	}
-	s.synthMu.Unlock()
 
 	loc, err := s.locate(ctx, repo, oid)
 	if err != nil {
@@ -706,7 +202,7 @@ func (s *ObjectService) Raw(ctx context.Context, repo string, oid model.OID) (mo
 	// Stale placement (a repack — possibly on another gateway — moved the
 	// object, or the pack's decoded cache held a moved-away oid): drop the
 	// repo's location cache and retry exactly once with fresh placements.
-	s.locInvalidate(repo)
+	s.locs.invalidate(repo)
 	loc, err = s.locate(ctx, repo, oid)
 	if err != nil {
 		return "", nil, err
@@ -736,10 +232,7 @@ func objectFromDecoded(dp *DecodedPack, oid model.OID) (model.ObjectType, []byte
 // (docs/operations/performance.md P1-1), then the whole-pack network fetch + decode as the final
 // fallback (idx-less packs, old nodes, extraction errors).
 func (s *ObjectService) objectFromPack(ctx context.Context, repo string, oid model.OID, loc meta.ObjectLocation) (model.ObjectType, []byte, error) {
-	s.mu.Lock()
-	dp := s.cache[repo][loc.PackOID]
-	s.mu.Unlock()
-	if dp != nil {
+	if dp := s.packs.getDecoded(repo, loc.PackOID); dp != nil {
 		return objectFromDecoded(dp, oid)
 	}
 	key, kerr := s.storeKey(ctx, repo)
@@ -749,7 +242,7 @@ func (s *ObjectService) objectFromPack(ctx context.Context, repo string, oid mod
 	holders := s.packHolders(ctx, repo, loc.PackOID, loc.NodeID)
 	if raw, ok := s.Backend.CheapPack(ctx, key, loc.PackOID, holders); ok {
 		if decoded, derr := DecodePack(raw); derr == nil {
-			s.memoizeDecoded(repo, loc.PackOID, decoded)
+			s.packs.putDecoded(repo, loc.PackOID, decoded, s.memoMax())
 			return objectFromDecoded(decoded, oid)
 		}
 	}
@@ -771,7 +264,7 @@ func (s *ObjectService) objectFromPack(ctx context.Context, repo string, oid mod
 	// escalation would park the pack in memory for nothing (the T50
 	// observation: a clone-shaped probe decoding a 20 MiB pack whole to
 	// learn three tree shapes).
-	if !s.Backend.PrefersWholePack() || !s.ampRead(repo, loc.PackOID) {
+	if !s.Backend.PrefersWholePack() || !s.locs.ampRead(repo, loc.PackOID) {
 		if t, data, err := s.Backend.GetObject(ctx, key, loc.PackOID, oid, holders, s.Algo); err == nil {
 			return t, data, nil
 		}
@@ -783,22 +276,12 @@ func (s *ObjectService) objectFromPack(ctx context.Context, repo string, oid mod
 	if err != nil {
 		return "", nil, err
 	}
-	dp, err = DecodePack(raw)
+	dp, err := DecodePack(raw)
 	if err != nil {
 		return "", nil, fmt.Errorf("%w: pack %s: %v", model.ErrObjectNotFound, loc.PackOID, err)
 	}
-	s.memoizeDecoded(repo, loc.PackOID, dp)
+	s.packs.putDecoded(repo, loc.PackOID, dp, s.memoMax())
 	return objectFromDecoded(dp, oid)
-}
-
-// ampRead records one single-object read of a pack and reports whether the
-// whole-pack path should take over.
-func (s *ObjectService) ampRead(repo string, packOID model.OID) bool {
-	key := repo + "/" + string(packOID)
-	s.readMu.Lock()
-	defer s.readMu.Unlock()
-	s.readAmp[key]++
-	return s.readAmp[key] >= packReadAmplify
 }
 
 // packSizeCached reports a pack's byte size, probing the backend once and
@@ -808,13 +291,9 @@ func (s *ObjectService) packSizeCached(ctx context.Context, repo string, packOID
 	if packOID == "" {
 		return -1 // the zero OID marks "not a pack" (the synthetic group), never a probe
 	}
-	ck := repo + "/" + string(packOID)
-	s.mu.Lock()
-	if v, ok := s.sizeKnown[ck]; ok {
-		s.mu.Unlock()
+	if v, ok := s.packs.sizeOf(repo, packOID); ok {
 		return v
 	}
-	s.mu.Unlock()
 	key, err := s.storeKey(ctx, repo)
 	if err != nil {
 		return -1
@@ -823,12 +302,7 @@ func (s *ObjectService) packSizeCached(ctx context.Context, repo string, packOID
 	if err != nil || size < 0 {
 		return -1
 	}
-	s.mu.Lock()
-	if s.sizeKnown == nil {
-		s.sizeKnown = map[string]int64{}
-	}
-	s.sizeKnown[ck] = size
-	s.mu.Unlock()
+	s.packs.rememberSize(repo, packOID, size)
 	return size
 }
 
@@ -852,100 +326,11 @@ func (s *ObjectService) packMemoCap() int64 {
 	return packMemoMaxBytes
 }
 
-// memoizedPack keys the decoded-pack LRU (repo + packOID: packOID alone is
-// globally unique, the repo keeps the accounting readable).
-type memoizedPack struct {
-	repo string
-	pack model.OID
-	dp   *DecodedPack
-	size int64
-}
-
-func decodedPackBytes(dp *DecodedPack) int64 {
-	var n int64
-	for _, b := range dp.Blobs {
-		n += int64(len(b))
-	}
-	for _, b := range dp.Trees {
-		n += int64(len(b))
-	}
-	for _, b := range dp.Commits {
-		n += int64(len(b))
-	}
-	for _, b := range dp.Tags {
-		n += int64(len(b))
-	}
-	return n
-}
-
-// memoizeDecoded caches a decoded pack under the byte-budgeted LRU: past
-// MemoMaxBytes the least recently used packs drop (reads re-fetch on miss —
-// correctness never depends on the cache).
-func (s *ObjectService) memoizeDecoded(repo string, packOID model.OID, dp *DecodedPack) {
-	entry := memoizedPack{repo: repo, pack: packOID, dp: dp, size: decodedPackBytes(dp)}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.forgetDecodedLocked(repo, packOID)
-	if s.cache[repo] == nil {
-		s.cache[repo] = map[model.OID]*DecodedPack{}
-	}
-	s.cache[repo][packOID] = dp
-	if s.cacheLRU == nil {
-		s.cacheLRU = list.New()
-	}
-	s.cacheLRU.PushFront(entry)
-	s.cacheBytes += entry.size
-	for s.cacheBytes > s.memoMax() && s.cacheLRU.Len() > 1 {
-		oldest := s.cacheLRU.Back()
-		if oldest == nil {
-			break
-		}
-		old := oldest.Value.(memoizedPack)
-		s.cacheLRU.Remove(oldest)
-		if m := s.cache[old.repo]; m != nil {
-			delete(m, old.pack)
-		}
-		s.cacheBytes -= old.size
-	}
-	// packOrder feeds ExactPackHit and is metadata-only (OID list): it stays
-	// regardless of eviction — the pack itself doesn't move.
-	if s.packOrder[repo] == nil {
-		s.packOrder[repo] = map[model.OID][]model.OID{}
-	}
-	s.packOrder[repo][packOID] = dp.Order
-}
-
 func (s *ObjectService) memoMax() int64 {
 	if s.MemoMaxBytes > 0 {
 		return s.MemoMaxBytes
 	}
 	return decodedMemoMaxBytes
-}
-
-// forgetDecoded drops a pack from the decoded cache + LRU accounting
-// (repack shard cleanup).
-func (s *ObjectService) forgetDecoded(repo string, packOID model.OID) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.forgetDecodedLocked(repo, packOID)
-}
-
-func (s *ObjectService) forgetDecodedLocked(repo string, packOID model.OID) {
-	if m := s.cache[repo]; m != nil {
-		if dp, ok := m[packOID]; ok {
-			delete(m, packOID)
-			if s.cacheLRU != nil {
-				for e := s.cacheLRU.Front(); e != nil; e = e.Next() {
-					mp := e.Value.(memoizedPack)
-					if mp.repo == repo && mp.pack == packOID {
-						s.cacheLRU.Remove(e)
-						s.cacheBytes -= decodedPackBytes(dp)
-						break
-					}
-				}
-			}
-		}
-	}
 }
 
 // IngestPack handles one pushed pack (docs/storage/storage.md §4 write path, docs/storage/ha.md §5):
@@ -989,8 +374,8 @@ func (s *ObjectService) IngestPack(ctx context.Context, repo string, packBytes [
 			repo, n, unique, 100*float64(n-unique)/float64(n), fails)
 	}
 
-	s.rememberPackSize(repo, dp.PackOID, int64(len(packBytes)))
-	s.memoizeDecoded(repo, dp.PackOID, dp)
+	s.packs.rememberSize(repo, dp.PackOID, int64(len(packBytes)))
+	s.packs.putDecoded(repo, dp.PackOID, dp, s.memoMax())
 	mIngestPacks.With().Inc()
 	mIngestBytes.With().Add(int64(len(packBytes)))
 	return dp.PackOID, nil
@@ -1051,18 +436,13 @@ func (s *ObjectService) IngestPackFile(ctx context.Context, repo, path string, s
 	if err != nil {
 		return "", err
 	}
-	s.rememberPackSize(repo, packOID, size)
+	s.packs.rememberSize(repo, packOID, size)
 	if err := s.Meta.PutPack(ctx, repo, packOID, obs.order, confirmed); err != nil {
 		return "", err
 	}
 	// packOrder feeds ExactPackHit; the decoded-pack cache stays cold by
 	// design (see the doc note above).
-	s.mu.Lock()
-	if s.packOrder[repo] == nil {
-		s.packOrder[repo] = map[model.OID][]model.OID{}
-	}
-	s.packOrder[repo][packOID] = obs.order
-	s.mu.Unlock()
+	s.packs.recordOrder(repo, packOID, obs.order)
 	mIngestPacks.With().Inc()
 	mIngestBytes.With().Add(size)
 	return packOID, nil
@@ -1074,24 +454,7 @@ func (s *ObjectService) IngestPackFile(ctx context.Context, repo, path string, s
 // The map's value (each object's type) is incidental — only membership is
 // probed; the clone-shaped passes hand their typed enumeration straight through.
 func (s *ObjectService) ExactPackHit(repo string, oids map[model.OID]model.ObjectType) (model.OID, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for packOID, order := range s.packOrder[repo] {
-		if len(order) != len(oids) {
-			continue
-		}
-		match := true
-		for _, oid := range order {
-			if _, ok := oids[oid]; !ok {
-				match = false
-				break
-			}
-		}
-		if match {
-			return packOID, true
-		}
-	}
-	return "", false
+	return s.packs.exactHit(repo, oids)
 }
 
 // PackSupersetHit reports a stored pack that CONTAINS every requested
@@ -1104,38 +467,7 @@ func (s *ObjectService) ExactPackHit(repo string, oids map[model.OID]model.Objec
 // equality stays the first preference; candidates scan smallest-first so
 // the fewest-extras pack wins.
 func (s *ObjectService) PackSupersetHit(repo string, oids map[model.OID]model.ObjectType) (model.OID, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	type cand struct {
-		pack model.OID
-		set  map[model.OID]bool
-		n    int
-	}
-	var cands []cand
-	for packOID, order := range s.packOrder[repo] {
-		if len(order) < len(oids) {
-			continue
-		}
-		set := make(map[model.OID]bool, len(order))
-		for _, oid := range order {
-			set[oid] = true
-		}
-		cands = append(cands, cand{packOID, set, len(order)})
-	}
-	sort.Slice(cands, func(i, j int) bool { return cands[i].n < cands[j].n })
-	for _, c := range cands {
-		ok := true
-		for oid := range oids {
-			if !c.set[oid] {
-				ok = false
-				break
-			}
-		}
-		if ok {
-			return c.pack, true
-		}
-	}
-	return "", false
+	return s.packs.supersetHit(repo, oids)
 }
 
 // SinglePackCover reports the repo's sole pack when every want is located
@@ -1175,20 +507,12 @@ func (s *ObjectService) SinglePackCover(ctx context.Context, repo string, wants 
 func (s *ObjectService) Placements(ctx context.Context, repo string, oids []model.OID) map[model.OID]model.OID {
 	s.Prefetch(ctx, repo, oids)
 	out := make(map[model.OID]model.OID, len(oids))
-	s.synthMu.Lock()
-	if synth := s.synth[repo]; synth != nil {
-		for _, oid := range oids {
-			if _, ok := synth[oid]; ok {
-				out[oid] = ""
-			}
-		}
-	}
-	s.synthMu.Unlock()
+	s.synths.markPlacements(repo, oids, out)
 	for _, oid := range oids {
 		if _, isSynth := out[oid]; isSynth {
 			continue
 		}
-		if loc, ok := s.locHit(repo, oid); ok {
+		if loc, ok := s.locs.hit(repo, oid); ok {
 			out[oid] = loc.PackOID
 			continue
 		}
@@ -1257,28 +581,6 @@ func (s *ObjectService) RepoBytes(ctx context.Context, repo string) (int64, erro
 		}
 	}
 	return total, nil
-}
-
-// rememberPackSize primes the size cache at the source of truth (ingest
-// knows the byte count; repack knows its output) — RepoBytes then never
-// needs a node HEAD round trip.
-func (s *ObjectService) rememberPackSize(repo string, packOID model.OID, size int64) {
-	if size <= 0 {
-		return
-	}
-	ck := repo + "/" + string(packOID)
-	s.mu.Lock()
-	if s.sizeKnown == nil {
-		s.sizeKnown = map[string]int64{}
-	}
-	s.sizeKnown[ck] = size
-	s.mu.Unlock()
-}
-
-func (s *ObjectService) forgetPackSize(repo string, packOID model.OID) {
-	s.mu.Lock()
-	delete(s.sizeKnown, repo+"/"+string(packOID))
-	s.mu.Unlock()
 }
 
 // RenameRepo renames a repository end to end (docs/storage/storage.md §6, write barrier
@@ -1355,6 +657,11 @@ func (s *ObjectService) storeKey(ctx context.Context, repo string) (string, erro
 		return repo, nil
 	}
 	return s.Addressing.Key(ctx, repo)
+}
+
+func (s *ObjectService) BlobOrTreeOrCommit(ctx context.Context, repo string, oid model.OID) ([]byte, error) {
+	_, data, err := s.Raw(ctx, repo, oid)
+	return data, err
 }
 
 // repoLookup binds a per-repo ObjectLookup view for the model layer.

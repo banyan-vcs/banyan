@@ -149,14 +149,20 @@ func TestSynthBatchPacksOnce(t *testing.T) {
 	for i := 0; i < 8; i++ {
 		body := []byte("synthetic commit body " + string(rune('a'+i)))
 		oid := model.ObjectOID(model.CommitType, body, model.SHA1)
-		svc.synthMu.Lock()
-		delete(svc.synth["r"], oid) // force the pack path — prove persistence
-		svc.synthMu.Unlock()
+		svc.synths.deleteObj("r", oid) // force the pack path — prove persistence
 		typ, data, err := svc.Raw(ctx, "r", oid)
 		require.NoError(t, err, "synthetic %d 应已持久化", i)
 		assert.Equal(t, model.CommitType, typ)
 		assert.Equal(t, body, data)
 	}
+}
+
+// deleteObj drops one synthetic object from the in-memory layer, so a test
+// can prove the persisted pack answers without it.
+func (st *synthStore) deleteObj(repo string, oid model.OID) {
+	st.mu.Lock()
+	delete(st.objs[repo], oid)
+	st.mu.Unlock()
 }
 
 // TestKnownPlacementsConcurrentSynth verifies Known and Placements do not

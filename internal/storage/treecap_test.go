@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/banyan-vcs/banyan/internal/meta"
-	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/banyan-vcs/banyan/internal/meta"
+	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 // The decoded-tree cache is byte-bounded (docs/operations/performance.md §3b
@@ -41,11 +42,11 @@ func TestTreeCacheByteBound(t *testing.T) {
 		assert.Equal(t, fmt.Sprintf("file-%03d", i), entries[0].Name)
 	}
 
-	svc.idxMu.Lock()
-	ri := svc.idx["r"]
+	svc.indexes.mu.Lock()
+	ri := svc.indexes.repos["r"]
 	n := len(ri.trees)
 	bytes := ri.treeBytes
-	svc.idxMu.Unlock()
+	svc.indexes.mu.Unlock()
 	assert.LessOrEqual(t, bytes, int64(4<<10), "tree bytes stay near the cap")
 	assert.Less(t, n, 40, "the FIFO evicted early trees")
 	assert.Greater(t, n, 0)
