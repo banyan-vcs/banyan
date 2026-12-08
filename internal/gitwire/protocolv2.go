@@ -228,25 +228,41 @@ type v2FetchArgs struct {
 
 func parseFetchV2(args []string) (*v2FetchArgs, error) {
 	fa := &v2FetchArgs{}
-	oidAfter := func(line, prefix string) (model.OID, bool) {
+	// oidAfter extracts the OID an argument names. An argument without one
+	// ("want " with nothing after) is a malformed request — upload-pack
+	// answers malformed fetch arguments with an ERR pkt and stops, never a
+	// bare refusal to parse (the SSH loop has no recovery wrapper, so a
+	// panic here would tear the session down mid-request).
+	oidAfter := func(line, prefix string) (model.OID, bool, error) {
 		rest := strings.TrimSpace(strings.TrimPrefix(line, prefix))
-		oid := model.OID(strings.Fields(rest)[0]) // anything trailing is not ours to read
-		return oid, !oid.IsZero()
+		fields := strings.Fields(rest)
+		if len(fields) == 0 {
+			return "", false, fmt.Errorf("malformed %s", strings.TrimSpace(prefix))
+		}
+		oid := model.OID(fields[0]) // anything trailing is not ours to read
+		return oid, !oid.IsZero(), nil
 	}
 	for _, a := range args {
 		var oid model.OID
 		var ok bool
+		var err error
 		switch {
 		case strings.HasPrefix(a, "want "):
-			if oid, ok = oidAfter(a, "want "); ok {
+			if oid, ok, err = oidAfter(a, "want "); err != nil {
+				return nil, err
+			} else if ok {
 				fa.wants = append(fa.wants, oid)
 			}
 		case strings.HasPrefix(a, "have "):
-			if oid, ok = oidAfter(a, "have "); ok {
+			if oid, ok, err = oidAfter(a, "have "); err != nil {
+				return nil, err
+			} else if ok {
 				fa.haves = append(fa.haves, oid)
 			}
 		case strings.HasPrefix(a, "shallow "):
-			if oid, ok = oidAfter(a, "shallow "); ok {
+			if oid, ok, err = oidAfter(a, "shallow "); err != nil {
+				return nil, err
+			} else if ok {
 				fa.clientShallow = append(fa.clientShallow, oid)
 			}
 		case strings.HasPrefix(a, "deepen "):
