@@ -362,7 +362,7 @@ func (s *Server) handleProto(w http.ResponseWriter, r *http.Request) {
 // able to upgrade itself here (credentials only ever narrow).
 func (s *Server) handleCLISession(w http.ResponseWriter, r *http.Request) {
 	if s.Auth == nil {
-		writeJSON(w, http.StatusNotImplemented, errEnvelope{Error: errBody{Code: "NO_AUTH", Message: "no auth service configured"}})
+		writeJSON(w, http.StatusNotImplemented, errEnvelope{Error: errBody{Code: "AUTH_DISABLED", Message: "authorization is off"}})
 		return
 	}
 	id := s.Auth.Identify(r)
@@ -402,7 +402,11 @@ func (s *Server) handleCLISession(w http.ResponseWriter, r *http.Request) {
 // stays inside one request's memory window.
 func (s *Server) handleObjectsBatch(w http.ResponseWriter, r *http.Request) {
 	var req objectsRequest
-	if !decodeBody(w, r, &req) || req.Repo == "" || len(req.OIDs) == 0 {
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if req.Repo == "" || len(req.OIDs) == 0 {
+		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "repo and oids required"}})
 		return
 	}
 	var records []cliproto.ObjectRecord
