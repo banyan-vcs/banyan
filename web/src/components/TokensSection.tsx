@@ -14,6 +14,13 @@ import { useSession } from "../session";
 import { ErrorBox, Spinner, whenStr } from "./ui";
 import { useMutationError } from "../useMutationError";
 
+export function parseExpiresDays(raw: string): number | null {
+  const s = raw.trim();
+  if (s === "") return 0;
+  if (!/^\d+$/.test(s)) return null;
+  return Number.parseInt(s, 10);
+}
+
 export function TokensSection(): ReactNode {
   const t = useT();
   const { info } = useSession();
@@ -21,7 +28,7 @@ export function TokensSection(): ReactNode {
   const [name, setName] = useState("");
   const [scope, setScope] = useState("write");
   const [days, setDays] = useState("30");
-  const [error, onError, clearError] = useMutationError();
+  const [error, onError, clearError, setError] = useMutationError();
   const [minted, setMinted] = useState<MintResponse | null>(null);
 
   const mine = useQuery({
@@ -36,7 +43,7 @@ export function TokensSection(): ReactNode {
   });
 
   const mint = useMutation({
-    mutationFn: () => mintToken({ name, scope, expires_days: parseInt(days, 10) || 0 }),
+    mutationFn: (expiresDays: number) => mintToken({ name, scope, expires_days: expiresDays }),
     onSuccess: (res) => {
       setMinted(res);
       setName("");
@@ -108,7 +115,12 @@ export function TokensSection(): ReactNode {
         onSubmit={(e) => {
           e.preventDefault();
           clearError();
-          mint.mutate();
+          const expiresDays = parseExpiresDays(days);
+          if (expiresDays === null) {
+            setError(t("days must be a non-negative whole number (0 or blank = never expires)"));
+            return;
+          }
+          mint.mutate(expiresDays);
         }}
       >
         <input placeholder={t("token name")} value={name} onChange={(e) => setName(e.target.value)} />

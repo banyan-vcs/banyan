@@ -447,6 +447,7 @@ export const zh: Record<string, string> = {
   "commits to {0}": "将提交到 {0}",
   "the edit rides the server-side assembly (the thin CLI's publish path) — branch protections apply, and the diff and mergeability recompute the moment it lands.":
     "编辑经由服务端组装提交（瘦 CLI 的发布路径）——分支保护照常生效，落地后 diff 与可合并性即时重算。",
+  "days must be a non-negative whole number (0 or blank = never expires)": "天数必须是非负整数（0 或留空表示永不过期）",
 
   // ProfilePage.tsx
   "Appearance": "外观",
