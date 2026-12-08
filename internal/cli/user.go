@@ -51,14 +51,14 @@ func newUserPasswordCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command
 			if len(nxt) < 8 {
 				return &exitError{usageErr(stderr, "user password: the new password is %d characters; 8 at least", len(nxt))}
 			}
-			return apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, _ []string) error {
+			return execAPI(wsRoot, false, stdout, stderr, nil, func(r *remote, out output, _ []string) error {
 				if _, done, err := r.call(out, http.MethodPost, "/api/v1/auth/password",
 					apitypes.ChangePasswordRequest{Current: cur, Next: nxt}, nil); err != nil || done {
 					return err
 				}
 				fmt.Fprintln(out.stdout, "password changed")
 				return nil
-			})(nil, nil)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&current, "current", "", "the current password (default: prompted; a flag is visible in the process list)")

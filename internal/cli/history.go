@@ -97,9 +97,9 @@ func newCatCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 			if asked == "" {
 				asked = rev
 			}
-			return apiRun(wsRoot, true, stdout, stderr, func(r *remote, out output, _ []string) error {
+			return execAPI(wsRoot, true, stdout, stderr, args, func(r *remote, out output, _ []string) error {
 				return catFile(r, out, asked, p)
-			})(nil, args)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&rev, "rev", "", "branch or revision (default: the workspace's branch, else the default branch)")

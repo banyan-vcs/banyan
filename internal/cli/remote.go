@@ -399,24 +399,28 @@ func (o output) emit(iter gojq.Iter) error {
 // through and an unprintable answer), the remote is settled, and the
 // body's error picks the exit code through cmdErr. args are the
 // positionals cobra validated.
+func execAPI(wsRoot *string, needRepo bool, stdout, stderr io.Writer, args []string, body func(*remote, output, []string) error) error {
+	out := output{stdout: stdout, stderr: stderr, raw: flags.json}
+	if flags.jq != "" {
+		query, err := gojq.Parse(flags.jq)
+		if err != nil {
+			return &exitError{usageErr(stderr, "--jq: %v", err)}
+		}
+		out.query = query
+	}
+	r, err := resolveRemote(*wsRoot, needRepo)
+	if err != nil {
+		return &exitError{cmdErr(stderr, err)}
+	}
+	if err := body(r, out, args); err != nil {
+		return &exitError{cmdErr(stderr, err)}
+	}
+	return nil
+}
+
 func apiRun(wsRoot *string, needRepo bool, stdout, stderr io.Writer, body func(*remote, output, []string) error) func(*cobra.Command, []string) error {
 	return func(_ *cobra.Command, args []string) error {
-		out := output{stdout: stdout, stderr: stderr, raw: flags.json}
-		if flags.jq != "" {
-			query, err := gojq.Parse(flags.jq)
-			if err != nil {
-				return &exitError{usageErr(stderr, "--jq: %v", err)}
-			}
-			out.query = query
-		}
-		r, err := resolveRemote(*wsRoot, needRepo)
-		if err != nil {
-			return &exitError{cmdErr(stderr, err)}
-		}
-		if err := body(r, out, args); err != nil {
-			return &exitError{cmdErr(stderr, err)}
-		}
-		return nil
+		return execAPI(wsRoot, needRepo, stdout, stderr, args, body)
 	}
 }
 

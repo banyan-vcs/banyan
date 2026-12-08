@@ -156,9 +156,9 @@ func withMR(wsRoot *string, stdout, stderr io.Writer, body func(*remote, output,
 		if err != nil {
 			return &exitError{cmdErr(stderr, err)}
 		}
-		return apiRun(wsRoot, true, stdout, stderr, func(r *remote, out output, _ []string) error {
+		return execAPI(wsRoot, true, stdout, stderr, args, func(r *remote, out output, _ []string) error {
 			return body(r, out, iid, args[1:])
-		})(nil, args)
+		})
 	}
 }
 
