@@ -590,6 +590,9 @@ func (s *Server) hHooks(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
+		if hooks == nil {
+			hooks = []meta.HookInfo{}
+		}
 		writeJSON(w, map[string]any{"hooks": hooks})
 		return
 	}
@@ -658,6 +661,9 @@ func (s *Server) hBranchRules(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if rules == nil {
+		rules = []meta.BranchRule{}
 	}
 	writeJSON(w, map[string]any{"rules": rules})
 }
@@ -799,6 +805,9 @@ func (s *Server) hListPoolMembers(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if members == nil {
+		members = []meta.PoolInfo{}
 	}
 	writeJSON(w, map[string]any{"members": members})
 }
