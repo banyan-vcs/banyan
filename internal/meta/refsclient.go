@@ -15,11 +15,9 @@ import (
 	"github.com/banyan-vcs/banyan/internal/model"
 )
 
-// Internal wire protocol between cluster roles (docs/storage/ha.md §2). All JSON over
-// HTTP; pack bytes are raw bodies on the storage path. Error convention: a
-// non-200 response carries {"error":{"code","message"}} and the client maps
-// codes back onto the package's sentinel errors so callers keep using
-// errors.Is (CAS semantics, service.Translate, gitwire guards).
+// The client half of the meta RPC (docs/storage/ha.md §2). The endpoints,
+// their request shapes and the error table they answer with are in wire.go,
+// shared with the refs role that serves them.
 
 // NodeInfo is one storage node as seen through the refs health table.
 type NodeInfo struct {
@@ -28,7 +26,7 @@ type NodeInfo struct {
 	State string `json:"state"`
 }
 
-// RefsClient talks to the refs service (meta RPC + health).
+// RefsClient talks to the refs service: the meta RPC and its health surface.
 type RefsClient struct {
 	BaseURL string
 	HTTP    *http.Client
@@ -38,70 +36,9 @@ func NewRefsClient(base string) *RefsClient {
 	return &RefsClient{BaseURL: strings.TrimSuffix(base, "/"), HTTP: &http.Client{Timeout: 30 * time.Second}}
 }
 
-type wireError struct {
-	Error struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	} `json:"error"`
-}
-
-func mapCode(code, message string) error {
-	switch code {
-	case "NON_FAST_FORWARD":
-		return fmt.Errorf("%w: %s", ErrNonFastForward, message)
-	case "REPO_EXISTS":
-		return fmt.Errorf("%w: %s", ErrRepoExists, message)
-	case "REPO_RENAMED_AWAY":
-		return fmt.Errorf("%w: %s", ErrRepoRenamedAway, message)
-	case "REPO_NOT_FOUND":
-		return fmt.Errorf("%w: %s", ErrRepoNotFound, message)
-	case "REPO_RENAMING":
-		return fmt.Errorf("%w: %s", ErrRepoRenaming, message)
-	case "REPO_PARENT_CYCLE":
-		return fmt.Errorf("%w: %s", ErrRepoCycle, message)
-	case "REPO_DEPTH":
-		return fmt.Errorf("%w: %s", ErrRepoDepth, message)
-	case "TIMELINE_UNKNOWN":
-		return fmt.Errorf("%w: %s", ErrTimelineUnknown, message)
-	case "PACK_NOT_FOUND":
-		return fmt.Errorf("%w: %s", ErrPackNotFound, message)
-	case "OBJECT_NOT_FOUND":
-		return fmt.Errorf("%w: %s", model.ErrObjectNotFound, message)
-	case "BLOB_NOT_FOUND":
-		return fmt.Errorf("%w: %s", ErrBlobNotFound, message)
-	case "BRANCH_RULE_INVALID":
-		return fmt.Errorf("%w: %s", ErrBranchRuleInvalid, message)
-	default:
-		return fmt.Errorf("refs rpc %s: %s", code, message)
-	}
-}
-
-// ErrBlobNotFound is how a miss crosses the wire. The stores answer a
-// repository without the blob as (nil, false, nil); an RPC has no way to
-// carry that pair, so the refs service words a miss as this error and the
-// client reads it back as the pair. The message is "not found" because a
-// gateway of an earlier release, which has no code for it, still matches on
-// those words.
-var ErrBlobNotFound = errors.New("not found")
-
-// statusError is an answer that carried no error envelope: a refs service
-// of an earlier release, or a proxy in between. Only the status crossed.
-type statusError struct {
-	path   string
-	status int
-}
-
-func (e *statusError) Error() string {
-	return fmt.Sprintf("refs rpc %s: status %d", e.path, e.status)
-}
-
-// answered reports whether err is an envelope-less answer with that status.
-func answered(err error, status int) bool {
-	var se *statusError
-	return errors.As(err, &se) && se.status == status
-}
-
-func (c *RefsClient) call(ctx context.Context, path string, in, out any) error {
+// post sends one request and decodes the answer. An answer that is neither
+// a 200 nor an error envelope comes back as a statusError.
+func (c *RefsClient) post(ctx context.Context, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
 		raw, err := json.Marshal(in)
@@ -133,6 +70,34 @@ func (c *RefsClient) call(ctx context.Context, path string, in, out any) error {
 	return nil
 }
 
+// rpc posts one endpoint's request and decodes the answer the endpoint
+// gives. A failed call answers the zero value, never half of an answer.
+func rpc[Req, Resp any](ctx context.Context, c *RefsClient, e endpoint[Req, Resp], in Req) (Resp, error) {
+	var out Resp
+	if err := c.post(ctx, e.path, in, &out); err != nil {
+		var zero Resp
+		return zero, err
+	}
+	return out, nil
+}
+
+// statusError is an answer that carried no error envelope: a refs service
+// of an earlier release, or a proxy in between. Only the status crossed.
+type statusError struct {
+	path   string
+	status int
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("refs rpc %s: status %d", e.path, e.status)
+}
+
+// answered reports whether err is an envelope-less answer with that status.
+func answered(err error, status int) bool {
+	var se *statusError
+	return errors.As(err, &se) && se.status == status
+}
+
 // HealthyNodes lists storage nodes currently eligible for placement.
 func (c *RefsClient) HealthyNodes(ctx context.Context) ([]NodeInfo, error) {
 	var out struct {
@@ -158,13 +123,8 @@ func (c *RefsClient) HealthyNodes(ctx context.Context) ([]NodeInfo, error) {
 
 // GetPlacement reads a repo's replica target (0 = cluster default).
 func (c *RefsClient) GetPlacement(ctx context.Context, repo string) (int, error) {
-	var out struct {
-		Replicas int `json:"replicas"`
-	}
-	if err := c.call(ctx, "/internal/meta/get-placement", map[string]string{"repo": repo}, &out); err != nil {
-		return 0, err
-	}
-	return out.Replicas, nil
+	out, err := rpc(ctx, c, epGetPlacement, repoReq{repo})
+	return out.Replicas, err
 }
 
 // --- RemoteMeta: MetaStore over the refs RPC ---
@@ -192,49 +152,21 @@ func (m *RemoteMeta) HealthyNodes(ctx context.Context) ([]NodeInfo, error) {
 	return m.Refs.HealthyNodes(ctx)
 }
 
+// --- repo registry ---
+
 func (m *RemoteMeta) CreateRepo(ctx context.Context, repo string, algo model.HashAlgo) error {
-	return m.Refs.call(ctx, "/internal/meta/create-repo",
-		map[string]any{"repo": repo, "algo": int(algo)}, nil)
-}
-
-// SetRepoParent re-homes a repo in the hierarchy on the refs service
-// (docs/design/data-model.md §14) — cycle and depth checks live in the
-// authoritative store, like every other registry invariant.
-func (m *RemoteMeta) SetRepoParent(ctx context.Context, repo string, parent string) error {
-	return m.Refs.call(ctx, "/internal/meta/set-repo-parent",
-		map[string]string{"repo": repo, "parent": parent}, nil)
-}
-
-// SetRepoDescription sets the display one-liner on the refs service.
-func (m *RemoteMeta) SetRepoDescription(ctx context.Context, repo string, description string) error {
-	return m.Refs.call(ctx, "/internal/meta/set-repo-description",
-		map[string]string{"repo": repo, "description": description}, nil)
-}
-
-// SetRepoOwner records the repository owner on the refs service.
-func (m *RemoteMeta) SetRepoOwner(ctx context.Context, repo string, owner string) error {
-	return m.Refs.call(ctx, "/internal/meta/set-repo-owner",
-		map[string]string{"repo": repo, "owner": owner}, nil)
+	_, err := rpc(ctx, m.Refs, epCreateRepo, createRepoReq{repo, algo})
+	return err
 }
 
 func (m *RemoteMeta) GetRepo(ctx context.Context, repo string) (RepoInfo, error) {
-	var out struct {
-		Repo RepoInfo `json:"repo"`
-	}
-	if err := m.Refs.call(ctx, "/internal/meta/get-repo", map[string]string{"repo": repo}, &out); err != nil {
-		return RepoInfo{}, err
-	}
-	return out.Repo, nil
+	out, err := rpc(ctx, m.Refs, epGetRepo, repoReq{repo})
+	return out.Repo, err
 }
 
 func (m *RemoteMeta) ListRepos(ctx context.Context) ([]RepoInfo, error) {
-	var out struct {
-		Repos []RepoInfo `json:"repos"`
-	}
-	if err := m.Refs.call(ctx, "/internal/meta/list-repos", map[string]string{}, &out); err != nil {
-		return nil, err
-	}
-	return out.Repos, nil
+	out, err := rpc(ctx, m.Refs, epListRepos, empty{})
+	return out.Repos, err
 }
 
 // RenameRepo flips the registry on the refs service (docs/storage/storage.md §6). Storage-
@@ -242,112 +174,118 @@ func (m *RemoteMeta) ListRepos(ctx context.Context) ([]RepoInfo, error) {
 // refs service never touches pack bytes. The flip lifts the fence installed
 // by BeginRename in the same registry transaction.
 func (m *RemoteMeta) RenameRepo(ctx context.Context, from, to string) error {
-	return m.Refs.call(ctx, "/internal/meta/rename-repo",
-		map[string]string{"from": from, "to": to}, nil)
+	_, err := rpc(ctx, m.Refs, epRenameRepo, renameReq{from, to})
+	return err
 }
 
 // BeginRename installs the rename fence on the refs service (write barrier
 // phase 1, docs/storage/storage.md §6b) — mutations under either name fail with
 // ErrRepoRenaming until the flip or AbortRename.
 func (m *RemoteMeta) BeginRename(ctx context.Context, from, to string) error {
-	return m.Refs.call(ctx, "/internal/meta/begin-rename",
-		map[string]string{"from": from, "to": to}, nil)
+	_, err := rpc(ctx, m.Refs, epBeginRename, renameReq{from, to})
+	return err
 }
 
 // AbortRename lifts the fence on the refs service (idempotent).
 func (m *RemoteMeta) AbortRename(ctx context.Context, from, to string) error {
-	return m.Refs.call(ctx, "/internal/meta/abort-rename",
-		map[string]string{"from": from, "to": to}, nil)
+	_, err := rpc(ctx, m.Refs, epAbortRename, renameReq{from, to})
+	return err
 }
 
 // DeleteRepo drops every repo-keyed registry row on the refs service.
 // Storage bytes have already been reclaimed at the caller.
 func (m *RemoteMeta) DeleteRepo(ctx context.Context, repo string) error {
-	return m.Refs.call(ctx, "/internal/meta/delete-repo",
-		map[string]string{"repo": repo}, nil)
+	_, err := rpc(ctx, m.Refs, epDeleteRepo, repoReq{repo})
+	return err
 }
 
-// SetForcePush toggles the repo-level force-push switch (docs/gateway/git-compat.md §6a).
-func (m *RemoteMeta) SetForcePush(ctx context.Context, repo string, enabled bool) error {
-	return m.Refs.call(ctx, "/internal/meta/set-force-push",
-		map[string]any{"repo": repo, "enabled": enabled}, nil)
+// SetRepoParent re-homes a repo in the hierarchy on the refs service
+// (docs/design/data-model.md §14) — cycle and depth checks live in the
+// authoritative store, like every other registry invariant.
+func (m *RemoteMeta) SetRepoParent(ctx context.Context, repo string, parent string) error {
+	_, err := rpc(ctx, m.Refs, epSetRepoParent, setRepoParentReq{repo, parent})
+	return err
+}
+
+// SetRepoDescription sets the display one-liner on the refs service.
+func (m *RemoteMeta) SetRepoDescription(ctx context.Context, repo string, description string) error {
+	_, err := rpc(ctx, m.Refs, epSetRepoDescription, setRepoDescriptionReq{repo, description})
+	return err
+}
+
+// SetRepoOwner records the repository owner on the refs service.
+func (m *RemoteMeta) SetRepoOwner(ctx context.Context, repo string, owner string) error {
+	_, err := rpc(ctx, m.Refs, epSetRepoOwner, setRepoOwnerReq{repo, owner})
+	return err
 }
 
 // SetDefaultBranch changes the advertised HEAD symref target (gitaly
 // CreateRepository default-branch semantics).
 func (m *RemoteMeta) SetDefaultBranch(ctx context.Context, repo string, branch string) error {
-	return m.Refs.call(ctx, "/internal/meta/set-default-branch",
-		map[string]any{"repo": repo, "branch": branch}, nil)
+	_, err := rpc(ctx, m.Refs, epSetDefaultBranch, setDefaultBranchReq{repo, branch})
+	return err
 }
 
-// ListHooks fetches the repo's receive-hook registry (docs/gateway/git-compat.md §7).
+// SetForcePush toggles the repo-level force-push switch (docs/gateway/git-compat.md §6a).
+func (m *RemoteMeta) SetForcePush(ctx context.Context, repo string, enabled bool) error {
+	_, err := rpc(ctx, m.Refs, epSetForcePush, setForcePushReq{repo, enabled})
+	return err
+}
+
+// --- receive hooks (docs/gateway/git-compat.md §7) ---
+
+// ListHooks fetches the repo's receive-hook registry. The hooks endpoint
+// answers a list or an ack by what the request carries, so only the caller
+// knows which shape to decode.
 func (m *RemoteMeta) ListHooks(ctx context.Context, repo string) ([]HookInfo, error) {
-	var out struct {
-		Hooks []HookInfo `json:"hooks"`
-	}
-	if err := m.Refs.call(ctx, "/internal/meta/hooks",
-		map[string]string{"repo": repo}, &out); err != nil {
+	var out hooksResp
+	if err := m.Refs.post(ctx, epHooks.path, hooksReq{Repo: repo}, &out); err != nil {
 		return nil, err
 	}
 	return out.Hooks, nil
 }
 
 func (m *RemoteMeta) SetHook(ctx context.Context, repo string, h HookInfo) error {
-	body := map[string]any{"repo": repo, "hook": h}
-	return m.Refs.call(ctx, "/internal/meta/hooks", body, nil)
+	return m.Refs.post(ctx, epHooks.path, hooksReq{Repo: repo, Hook: &h}, nil)
 }
 
 func (m *RemoteMeta) DeleteHook(ctx context.Context, repo, id string) error {
-	return m.Refs.call(ctx, "/internal/meta/hooks/delete",
-		map[string]string{"repo": repo, "id": id}, nil)
+	_, err := rpc(ctx, m.Refs, epDeleteHook, deleteHookReq{repo, id})
+	return err
 }
 
 // --- branch rules: kept on the refs service, read at every write ---
 
 func (m *RemoteMeta) PutBranchRule(ctx context.Context, r BranchRule) error {
-	return m.Refs.call(ctx, "/internal/meta/put-branch-rule", map[string]any{"rule": r}, nil)
+	_, err := rpc(ctx, m.Refs, epPutBranchRule, putRuleReq{r})
+	return err
 }
 
 func (m *RemoteMeta) BranchRules(ctx context.Context, repo string) ([]BranchRule, error) {
-	var out struct {
-		Rules []BranchRule `json:"rules"`
-	}
-	if err := m.Refs.call(ctx, "/internal/meta/branch-rules",
-		map[string]string{"repo": repo}, &out); err != nil {
-		return nil, err
-	}
-	return out.Rules, nil
+	out, err := rpc(ctx, m.Refs, epBranchRules, repoReq{repo})
+	return out.Rules, err
 }
 
 // BranchRuleOf reads one rule. An empty anchor is the root, as the store reads it.
 func (m *RemoteMeta) BranchRuleOf(ctx context.Context, repo string, anchor model.AnchorPath, branch string) (BranchRule, bool, error) {
-	var out struct {
-		Rule BranchRule `json:"rule"`
-		Has  bool       `json:"has"`
-	}
-	if err := m.Refs.call(ctx, "/internal/meta/branch-rule",
-		map[string]string{"repo": repo, "anchor": string(anchor), "branch": branch}, &out); err != nil {
-		return BranchRule{}, false, err
-	}
-	return out.Rule, out.Has, nil
+	out, err := rpc(ctx, m.Refs, epBranchRule, ruleKey{repo, anchor, branch})
+	return out.Rule, out.Has, err
 }
 
 func (m *RemoteMeta) DeleteBranchRule(ctx context.Context, repo string, anchor model.AnchorPath, branch string) error {
-	return m.Refs.call(ctx, "/internal/meta/delete-branch-rule",
-		map[string]string{"repo": repo, "anchor": string(anchor), "branch": branch}, nil)
+	_, err := rpc(ctx, m.Refs, epDeleteBranchRule, ruleKey{repo, anchor, branch})
+	return err
 }
 
+// --- repository blobs ---
+
 func (m *RemoteMeta) SetRepoBlob(ctx context.Context, repo, key string, data []byte) error {
-	return m.Refs.call(ctx, "/internal/meta/repo-blob",
-		map[string]any{"repo": repo, "key": key, "data": data}, nil)
+	_, err := rpc(ctx, m.Refs, epSetRepoBlob, setRepoBlobReq{repo, key, data})
+	return err
 }
 
 func (m *RemoteMeta) GetRepoBlob(ctx context.Context, repo, key string) ([]byte, bool, error) {
-	var out struct {
-		Data []byte `json:"data"`
-	}
-	err := m.Refs.call(ctx, "/internal/meta/repo-blob/get",
-		map[string]string{"repo": repo, "key": key}, &out)
+	out, err := rpc(ctx, m.Refs, epGetRepoBlob, repoBlobReq{repo, key})
 	// A miss is an answer. A refs service of an earlier release worded it as
 	// a plain 404.
 	if errors.Is(err, ErrBlobNotFound) || answered(err, http.StatusNotFound) {
@@ -359,192 +297,119 @@ func (m *RemoteMeta) GetRepoBlob(ctx context.Context, repo, key string) ([]byte,
 	return out.Data, true, nil
 }
 
+// --- object pools ---
+
 func (m *RemoteMeta) LinkPool(ctx context.Context, member, pool string, upstream bool) error {
-	return m.Refs.call(ctx, "/internal/meta/pool/link",
-		map[string]any{"member": member, "pool": pool, "upstream": upstream}, nil)
+	_, err := rpc(ctx, m.Refs, epLinkPool, linkPoolReq{member, pool, upstream})
+	return err
 }
 
 func (m *RemoteMeta) UnlinkPool(ctx context.Context, member string) error {
-	return m.Refs.call(ctx, "/internal/meta/pool/unlink",
-		map[string]string{"member": member}, nil)
+	_, err := rpc(ctx, m.Refs, epUnlinkPool, memberReq{member})
+	return err
 }
 
 func (m *RemoteMeta) PoolOf(ctx context.Context, member string) (string, bool, error) {
-	var out struct {
-		Pool   string `json:"pool"`
-		Linked bool   `json:"linked"`
-	}
-	if err := m.Refs.call(ctx, "/internal/meta/pool/of",
-		map[string]string{"member": member}, &out); err != nil {
-		return "", false, err
-	}
-	return out.Pool, out.Linked, nil
+	out, err := rpc(ctx, m.Refs, epPoolOf, memberReq{member})
+	return out.Pool, out.Linked, err
 }
 
 func (m *RemoteMeta) ListPoolMembers(ctx context.Context) ([]PoolInfo, error) {
-	var out struct {
-		Members []PoolInfo `json:"members"`
-	}
-	if err := m.Refs.call(ctx, "/internal/meta/pool/list", nil, &out); err != nil {
-		return nil, err
-	}
-	return out.Members, nil
+	out, err := rpc(ctx, m.Refs, epListPoolMembers, empty{})
+	return out.Members, err
 }
 
 func (m *RemoteMeta) DeletePoolRecords(ctx context.Context, pool string) error {
-	return m.Refs.call(ctx, "/internal/meta/pool/delete",
-		map[string]string{"pool": pool}, nil)
+	_, err := rpc(ctx, m.Refs, epDeletePoolRecords, poolReq{pool})
+	return err
 }
 
+// --- central packs ---
+
 func (m *RemoteMeta) PutPack(ctx context.Context, repo string, packOID model.OID, objects []model.OID, nodes []string) error {
-	oids := make([]string, len(objects))
-	for i, o := range objects {
-		oids[i] = string(o)
-	}
-	return m.Refs.call(ctx, "/internal/meta/put-pack", map[string]any{
-		"repo": repo, "pack_oid": string(packOID), "objects": oids, "nodes": nodes,
-	}, nil)
+	_, err := rpc(ctx, m.Refs, epPutPack, putPackReq{packReq{repo, packOID}, objects, nodes})
+	return err
 }
 
 func (m *RemoteMeta) GetPack(ctx context.Context, repo string, packOID model.OID) (PackInfo, error) {
-	var out struct {
-		Pack PackInfo `json:"pack"`
-	}
-	if err := m.Refs.call(ctx, "/internal/meta/get-pack",
-		map[string]string{"repo": repo, "pack_oid": string(packOID)}, &out); err != nil {
-		return PackInfo{}, err
-	}
-	return out.Pack, nil
+	out, err := rpc(ctx, m.Refs, epGetPack, packReq{repo, packOID})
+	return out.Pack, err
 }
 
 func (m *RemoteMeta) ListPacks(ctx context.Context, repo string) ([]PackInfo, error) {
-	var out struct {
-		Packs []PackInfo `json:"packs"`
-	}
-	if err := m.Refs.call(ctx, "/internal/meta/list-packs", map[string]string{"repo": repo}, &out); err != nil {
-		return nil, err
-	}
-	return out.Packs, nil
+	out, err := rpc(ctx, m.Refs, epListPacks, repoReq{repo})
+	return out.Packs, err
 }
 
 func (m *RemoteMeta) PackObjects(ctx context.Context, repo string, packOID model.OID) ([]model.OID, error) {
-	var out struct {
-		Objects []string `json:"objects"`
-	}
-	if err := m.Refs.call(ctx, "/internal/meta/pack-objects",
-		map[string]string{"repo": repo, "pack_oid": string(packOID)}, &out); err != nil {
-		return nil, err
-	}
-	objs := make([]model.OID, len(out.Objects))
-	for i, o := range out.Objects {
-		objs[i] = model.OID(o)
-	}
-	return objs, nil
+	out, err := rpc(ctx, m.Refs, epPackObjects, packReq{repo, packOID})
+	return out.Objects, err
 }
 
 func (m *RemoteMeta) DropPack(ctx context.Context, repo string, packOID model.OID) error {
-	return m.Refs.call(ctx, "/internal/meta/drop-pack",
-		map[string]string{"repo": repo, "pack_oid": string(packOID)}, nil)
+	_, err := rpc(ctx, m.Refs, epDropPack, packReq{repo, packOID})
+	return err
 }
 
 func (m *RemoteMeta) SetPackNodes(ctx context.Context, repo string, packOID model.OID, nodes []string) error {
-	return m.Refs.call(ctx, "/internal/meta/set-pack-nodes", map[string]any{
-		"repo": repo, "pack_oid": string(packOID), "nodes": nodes,
-	}, nil)
+	_, err := rpc(ctx, m.Refs, epSetPackNodes, setPackNodesReq{packReq{repo, packOID}, nodes})
+	return err
 }
 
 func (m *RemoteMeta) LocateObjects(ctx context.Context, repo string, oids []model.OID) (map[model.OID]ObjectLocation, error) {
-	strs := make([]string, len(oids))
-	for i, o := range oids {
-		strs[i] = string(o)
-	}
-	var out struct {
-		Found map[string]struct {
-			Pack string `json:"pack"`
-			Node string `json:"node"`
-		} `json:"found"`
-	}
-	if err := m.Refs.call(ctx, "/internal/meta/locate",
-		map[string]any{"repo": repo, "oids": strs}, &out); err != nil {
-		return nil, err
-	}
-	res := make(map[model.OID]ObjectLocation, len(out.Found))
-	for oid, loc := range out.Found {
-		res[model.OID(oid)] = ObjectLocation{PackOID: model.OID(loc.Pack), NodeID: loc.Node}
-	}
-	return res, nil
+	out, err := rpc(ctx, m.Refs, epLocate, locateReq{repo, oids})
+	return out.Found, err
 }
 
+// --- timelines ---
+
 func (m *RemoteMeta) Timeline(ctx context.Context, tl model.Timeline) (model.TimelineState, error) {
-	var out struct {
-		Head string `json:"head"`
-		Base string `json:"base"`
-	}
-	err := m.Refs.call(ctx, "/internal/meta/timeline", map[string]string{
-		"repo": tl.Repo, "anchor": string(tl.Anchor), "name": tl.Name,
-	}, &out)
-	if err != nil {
-		return model.TimelineState{}, err
-	}
-	return model.TimelineState{Head: model.OID(out.Head), Base: model.OID(out.Base)}, nil
+	return rpc(ctx, m.Refs, epTimeline, tl)
 }
 
 func (m *RemoteMeta) CASHead(ctx context.Context, tl model.Timeline, expected, next model.OID) error {
-	return m.Refs.call(ctx, "/internal/meta/cas-head", map[string]string{
-		"repo": tl.Repo, "anchor": string(tl.Anchor), "name": tl.Name,
-		"expected": string(expected.NormalizeZero()), "next": string(next.NormalizeZero()),
-	}, nil)
+	_, err := rpc(ctx, m.Refs, epCASHead, casHeadReq{
+		timelineKey{tl.Repo, tl.Anchor, tl.Name},
+		string(expected.NormalizeZero()), string(next.NormalizeZero()),
+	})
+	return err
 }
 
 func (m *RemoteMeta) EnsureTimeline(ctx context.Context, tl model.Timeline, head, base model.OID) error {
-	return m.Refs.call(ctx, "/internal/meta/ensure-timeline", map[string]string{
-		"repo": tl.Repo, "anchor": string(tl.Anchor), "name": tl.Name,
-		"head": string(head), "base": string(base),
-	}, nil)
+	_, err := rpc(ctx, m.Refs, epEnsureTimeline, ensureTimelineReq{
+		timelineKey{tl.Repo, tl.Anchor, tl.Name}, string(head), string(base),
+	})
+	return err
 }
 
 func (m *RemoteMeta) SetTimelineBase(ctx context.Context, tl model.Timeline, base model.OID) error {
-	return m.Refs.call(ctx, "/internal/meta/timeline-base", map[string]string{
-		"repo": tl.Repo, "anchor": string(tl.Anchor), "name": tl.Name, "base": string(base),
-	}, nil)
+	_, err := rpc(ctx, m.Refs, epSetTimelineBase, setTimelineBaseReq{
+		timelineKey{tl.Repo, tl.Anchor, tl.Name}, string(base),
+	})
+	return err
 }
 
 func (m *RemoteMeta) ListTimelines(ctx context.Context, repo string, anchor model.AnchorPath) ([]model.Timeline, error) {
-	var out struct {
-		Timelines []model.Timeline `json:"timelines"`
-	}
-	if err := m.Refs.call(ctx, "/internal/meta/list-timelines",
-		map[string]string{"repo": repo, "anchor": string(anchor)}, &out); err != nil {
-		return nil, err
-	}
-	return out.Timelines, nil
+	out, err := rpc(ctx, m.Refs, epListTimelines, listTimelinesReq{repo, anchor})
+	return out.Timelines, err
 }
 
 func (m *RemoteMeta) ListAllTimelines(ctx context.Context, repo string) ([]model.Timeline, error) {
-	var out struct {
-		Timelines []model.Timeline `json:"timelines"`
-	}
-	if err := m.Refs.call(ctx, "/internal/meta/list-all-timelines",
-		map[string]string{"repo": repo}, &out); err != nil {
-		return nil, err
-	}
-	return out.Timelines, nil
+	out, err := rpc(ctx, m.Refs, epListAllTimelines, repoReq{repo})
+	return out.Timelines, err
 }
+
+// --- placement ---
 
 func (m *RemoteMeta) SetPlacement(ctx context.Context, repo string, replicas int) error {
-	return m.Refs.call(ctx, "/internal/meta/set-placement",
-		map[string]any{"repo": repo, "replicas": replicas}, nil)
+	_, err := rpc(ctx, m.Refs, epSetPlacement, setPlacementReq{repo, replicas})
+	return err
 }
 
+// GetPlacement reads a repo's replica target (0 = cluster default).
 func (m *RemoteMeta) GetPlacement(ctx context.Context, repo string) (int, error) {
-	var out struct {
-		Replicas int `json:"replicas"`
-	}
-	if err := m.Refs.call(ctx, "/internal/meta/get-placement",
-		map[string]string{"repo": repo}, &out); err != nil {
-		return 0, err
-	}
-	return out.Replicas, nil
+	out, err := rpc(ctx, m.Refs, epGetPlacement, repoReq{repo})
+	return out.Replicas, err
 }
 
 // EncodeIdxHeader packs idx bytes into a header value (storage PUT path).
@@ -553,15 +418,4 @@ func EncodeIdxHeader(idx []byte) string {
 		return ""
 	}
 	return base64.StdEncoding.EncodeToString(idx)
-}
-
-func decodeIdxHeader(v string) []byte {
-	if v == "" {
-		return nil
-	}
-	raw, err := base64.StdEncoding.DecodeString(v)
-	if err != nil {
-		return nil
-	}
-	return raw
 }

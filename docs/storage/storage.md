@@ -370,6 +370,7 @@ rename 移动期间并发 push——字节落旧名、注册/CAS 也落旧名，
 | MetaStore 接口（四角色组合）+ 内存实现 | `internal/meta/metastore.go` |
 | MetaStore SQL 三方言（含 SQLite WAL + IMMEDIATE CAS） | `internal/meta/metastore_sql.go` / `internal/meta/metastore_sqlite.go` |
 | MetaStore GORM 数据访问层（行模型/挂载/fence 探针，2026-11-15） | `internal/meta/gormstore.go` |
+| 元数据 RPC 端点表（refs 服务与网关客户端共用：路径、请求与应答的形状、错误码表，2026-12-09） | `internal/meta/wire.go` |
 | 元数据远端（refs 角色客户端） | `internal/meta/refsclient.go` |
 | 仓库寻址（named/hashed 映射） | `internal/meta/addressing.go` |
 | repack 骨架 | `internal/storage/repack.go` |

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -61,6 +62,7 @@ func probeEnvelopes(t *testing.T, ms meta.MetaStore) {
 		{"get-repo", "/internal/meta/get-repo", `{"repo":"r"}`},
 		{"get-repo missing", "/internal/meta/get-repo", `{"repo":"nope"}`},
 		{"list-repos", "/internal/meta/list-repos", `{}`},
+		{"list-repos no body", "/internal/meta/list-repos", ``},
 		{"rename-repo", "/internal/meta/rename-repo", `{"from":"r2","to":"r3"}`},
 		{"begin-rename", "/internal/meta/begin-rename", `{"from":"r3","to":"r4"}`},
 		{"fenced write", "/internal/meta/set-placement", `{"repo":"r3","replicas":2}`},
@@ -91,6 +93,7 @@ func probeEnvelopes(t *testing.T, ms meta.MetaStore) {
 		{"pool/unlink", "/internal/meta/pool/unlink", `{"member":"r"}`},
 		{"pool/of", "/internal/meta/pool/of", `{"member":"r"}`},
 		{"pool/list", "/internal/meta/pool/list", `{}`},
+		{"pool/list no body", "/internal/meta/pool/list", ``},
 		{"pool/delete", "/internal/meta/pool/delete", `{"pool":"@pools/p"}`},
 		{"timeline", "/internal/meta/timeline", `{"repo":"r","anchor":"/","name":"main"}`},
 		{"timeline unknown", "/internal/meta/timeline", `{"repo":"r","anchor":"/","name":"dev"}`},
@@ -106,8 +109,6 @@ func probeEnvelopes(t *testing.T, ms meta.MetaStore) {
 		{"get-placement", "/internal/meta/get-placement", `{"repo":"r"}`},
 		{"undecodable body", "/internal/meta/get-repo", `{repo`},
 	}
-	// Baseline taken from the hand-written handlers before the endpoint
-	// table replaced them.
 	// Baseline taken from the hand-written handlers before the endpoint
 	// table replaced them; every list answers an array whatever the backend.
 	want := map[string]string{
@@ -126,6 +127,7 @@ func probeEnvelopes(t *testing.T, ms meta.MetaStore) {
 		"get-repo":                    "200 repo",
 		"get-repo missing":            "404 REPO_NOT_FOUND",
 		"list-repos":                  "200 repos",
+		"list-repos no body":          "200 repos",
 		"rename-repo":                 "200 ok",
 		"begin-rename":                "200 ok",
 		"fenced write":                "409 REPO_RENAMING",
@@ -156,6 +158,7 @@ func probeEnvelopes(t *testing.T, ms meta.MetaStore) {
 		"pool/unlink":                 "200 ok",
 		"pool/of":                     "200 linked,pool",
 		"pool/list":                   "200 members",
+		"pool/list no body":           "200 members",
 		"pool/delete":                 "200 ok",
 		"timeline":                    "200 base,head",
 		"timeline unknown":            "404 TIMELINE_UNKNOWN",
@@ -183,6 +186,48 @@ func probeEnvelopes(t *testing.T, ms meta.MetaStore) {
 				t.Errorf("envelope = %q, want %q\n\t(%q: %q,)", shape, got, c.name, shape)
 			}
 		})
+	}
+}
+
+// The requests are part of the contract as much as the answers: the hooks
+// endpoint answers a list or an ack by what the request carries, so a
+// listing carries its repository and nothing else — a "hook":null is the
+// table's to drop, not the wire's to carry. And a code the client knows
+// comes back as the error it names: the service words an error as its own
+// text, so a message that begins with the sentinel's is not prefixed with
+// it again, and any other wording keeps the sentinel in front of it.
+func TestWireRequestsAndCodes(t *testing.T) {
+	var sent string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		sent = r.URL.Path + " " + string(raw)
+		_, _ = w.Write([]byte(`{"hooks":[]}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	m := &meta.RemoteMeta{Refs: meta.NewRefsClient(srv.URL)}
+	if _, err := m.ListHooks(t.Context(), "r"); err != nil {
+		t.Fatal(err)
+	}
+	if got := sent; got != `/internal/meta/hooks {"repo":"r"}` {
+		t.Errorf("hook listing request = %s", got)
+	}
+
+	for _, tc := range []struct{ code, message, want string }{
+		{"NO_STORE", "branch rules not available", "branch rules not available"},
+		{"REPO_RENAMING", "repo rename in progress: r3", "repo rename in progress: r3"},
+		{"REPO_RENAMING", "r3 is being renamed", "repo rename in progress: r3 is being renamed"},
+	} {
+		coded := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":{"code":"` + tc.code + `","message":` + strconv.Quote(tc.message) + `}}`))
+		}))
+		m := &meta.RemoteMeta{Refs: meta.NewRefsClient(coded.URL)}
+		_, err := m.BranchRules(t.Context(), "r")
+		coded.Close()
+		if err == nil || err.Error() != tc.want {
+			t.Errorf("%s %q read back as %v, want %q", tc.code, tc.message, err, tc.want)
+		}
 	}
 }
 
