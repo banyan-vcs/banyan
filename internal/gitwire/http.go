@@ -313,7 +313,14 @@ func (s *Server) handleInfoRefs(w http.ResponseWriter, r *http.Request, vr Virtu
 	// Service header pkt (Smart HTTP v1 requires "# service=..." as the first line + flush).
 	_ = WritePacket(br, []byte("# service="+service+"\n"))
 	_ = WriteFlush(br)
-	_ = s.writeRefAdvertisement(r.Context(), br, vr, id, service)
+	if err := s.writeRefAdvertisement(r.Context(), br, vr, id, service); err != nil {
+		// The 200 and the advertisement content type are already on the
+		// wire — no status code is left to carry the failure. The protocol's
+		// ERR pkt is what git clients expect here: they print "remote
+		// error: ..." instead of reading a bare flush as an empty repository.
+		log.Printf("info/refs %s%s: advertisement: %v", vr.Repo, vr.Sub, err)
+		_ = WritePacket(br, []byte("ERR "+err.Error()+"\n"))
+	}
 	_ = br.Flush()
 }
 
@@ -336,11 +343,7 @@ func (s *Server) writeRefAdvertisement(ctx context.Context, out *bufWriter, vr V
 
 	caps := s.capabilities(service, s.defaultBranch(ctx, vr.Repo))
 	if len(refs) == 0 {
-		zero := strings.Repeat("0", 40)
-		if s.Algo == model.SHA256 {
-			zero = strings.Repeat("0", 64)
-		}
-		_ = WritePacket(out, []byte(zero+" capabilities^{}\x00"+caps+"\n"))
+		_ = WritePacket(out, []byte(s.Algo.WireZero()+" capabilities^{}\x00"+caps+"\n"))
 	} else {
 		first := true
 		for _, ref := range refs {

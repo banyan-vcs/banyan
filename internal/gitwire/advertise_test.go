@@ -1,6 +1,10 @@
 package gitwire
 
 import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -77,4 +81,33 @@ func TestProjectionAdvertiseGate(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "opted-in faces advertise the projection ref")
+}
+
+// errListMeta fails ref enumeration (the storage-side half of an
+// advertisement), everything else passes through.
+type errListMeta struct {
+	meta.MetaStore
+}
+
+func (m *errListMeta) ListTimelines(context.Context, string, model.AnchorPath) ([]model.Timeline, error) {
+	return nil, errors.New("ref store offline")
+}
+
+// P2: a failed v0/v1 ref advertisement must be reported on the wire as an
+// ERR pkt-line, the shape smart-HTTP clients read as "remote error: ..." —
+// a bare flush after the service header used to hand git an empty repo,
+// hiding the failure entirely.
+func TestAdvertisementErrorIsErrPkt(t *testing.T) {
+	ms := &errListMeta{MetaStore: meta.NewMemoryMetaStore()}
+	require.NoError(t, ms.CreateRepo(t.Context(), "r", model.SHA1))
+	srv := &Server{Meta: ms, Views: view.New(ms, nil, model.SHA1), Algo: model.SHA1}
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/r/r/info/refs?service=git-upload-pack", nil)
+	srv.handleInfoRefs(rec, req, VirtualRepo{Repo: "r", Sub: model.RootAnchor})
+
+	body := rec.Body.String()
+	require.Contains(t, body, "0000", "the service header flush stays on the wire")
+	require.Contains(t, body, "ERR ", "the advertisement failure must ride an ERR pkt-line, not vanish")
+	require.NotContains(t, body, "capabilities^{}", "no ref lines may follow a failed advertisement")
 }
