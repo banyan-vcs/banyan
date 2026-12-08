@@ -187,6 +187,7 @@ func TestMergeRequestMergeConflictRollsBackToOpen(t *testing.T) {
 	// The reservation rolled back: still open, still mergeable after the
 	// conflict is resolved on the source side.
 	got, err := s.MergeRequestByIIDDie(ctx, mergeRequest.IID)
+	require.NoError(t, err)
 	require.Equal(t, meta.MergeRequestStateOpen, got.State)
 	mergeRequestBranch(t, s, "r", "feat", s.branchHeadOrDie(t, "r", "feat"), map[string]string{"f": "ours\n"}, "resolve to the target content")
 	require.NoError(t, s.ApproveMergeRequest(ctx, "r", mergeRequest.IID, "carol", 2))

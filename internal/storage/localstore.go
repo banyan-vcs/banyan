@@ -425,17 +425,6 @@ func (l *LocalShardStore) CleanTmp(repo string, minAge time.Duration) (int, int6
 	return removed, reclaimed, nil
 }
 
-// GetDecoded reads back and decodes a pack (miss path; object bodies then stay in cache).
-// Single-object reads go through GetObject instead (docs/operations/performance.md P1-1): idx offset
-// + delta-chain inflate, no whole-pack decode.
-func (l *LocalShardStore) GetDecoded(repo string, packOID model.OID) (*DecodedPack, error) {
-	raw, err := l.GetPackBytes(repo, packOID)
-	if err != nil {
-		return nil, fmt.Errorf("%w: pack %s: %v", model.ErrObjectNotFound, packOID, err)
-	}
-	return DecodePack(raw)
-}
-
 // GetObject extracts one object from a stored pack via its idx v2 (docs/operations/performance.md
 // P1-1): header parse at the located offset + delta-chain inflate, reading
 // the pack FILE in windows — a multi-hundred-MB pack costs O(object)

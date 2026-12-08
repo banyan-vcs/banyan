@@ -659,11 +659,6 @@ func (s *ObjectService) storeKey(ctx context.Context, repo string) (string, erro
 	return s.Addressing.Key(ctx, repo)
 }
 
-func (s *ObjectService) BlobOrTreeOrCommit(ctx context.Context, repo string, oid model.OID) ([]byte, error) {
-	_, data, err := s.Raw(ctx, repo, oid)
-	return data, err
-}
-
 // repoLookup binds a per-repo ObjectLookup view for the model layer.
 type repoLookup struct {
 	svc  *ObjectService

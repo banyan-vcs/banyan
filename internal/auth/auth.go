@@ -61,7 +61,3 @@ type Service interface {
 	// is the subtree anchor for virtual-repo pushes.
 	CanPush(id Identity, repo, sub, branch string) bool
 }
-
-// PersonalOwner returns the owning user of a personal branch name
-// ("<user>/<anything>" where <user> matches a known user), or "".
-type ownerFunc func(branch string) string

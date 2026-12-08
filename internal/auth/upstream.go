@@ -143,10 +143,9 @@ type UpstreamPolicy struct {
 	Secret     []byte
 	HTTP       *http.Client
 
-	mu       sync.Mutex
-	snap     *UpstreamSnapshot
-	at       time.Time
-	lastMiss time.Time
+	mu   sync.Mutex
+	snap *UpstreamSnapshot
+	at   time.Time
 }
 
 const upstreamSyncTTL = 10 * time.Second

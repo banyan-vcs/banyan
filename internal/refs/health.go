@@ -88,7 +88,7 @@ func (h *HealthTable) Tick() {
 	defer h.mu.Unlock()
 	now := time.Now()
 	for _, rec := range h.nodes {
-		state := rec.State
+		var state string
 		switch {
 		case rec.Maintenance:
 			state = StateMaintenance

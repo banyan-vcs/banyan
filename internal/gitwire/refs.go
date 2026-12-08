@@ -216,12 +216,3 @@ func (s *Server) resolveSubtreeRefs(ctx context.Context, vr VirtualRepo, default
 		{Name: "refs/heads/" + defaultBranch, OID: head},
 	}, nil
 }
-
-func firstLineOf(s string) string {
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\n' {
-			return s[:i]
-		}
-	}
-	return s
-}

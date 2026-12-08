@@ -52,6 +52,7 @@ func TestDiskPackCacheLifecycle(t *testing.T) {
 	assert.Equal(t, big, raw)
 	raw, ok = c2.Get("r", p3)
 	require.True(t, ok)
+	assert.Equal(t, big, raw)
 
 	// Path-shaped names are refused (never written, never read).
 	bad := model.OID("../escape")

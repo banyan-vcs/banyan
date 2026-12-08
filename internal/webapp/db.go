@@ -87,9 +87,7 @@ type webImportRow struct {
 func (webImportRow) TableName() string { return "web_imports" }
 
 func (r webImportRow) job() ImportJob {
-	return ImportJob{ID: r.ID, Repo: r.Repo, SourceURL: r.SourceURL, Initiator: r.Initiator,
-		Status: r.Status, Error: r.Error, Refs: r.Refs, DefaultBranch: r.DefaultBranch,
-		StartedAt: r.StartedAt, FinishedAt: r.FinishedAt}
+	return ImportJob(r)
 }
 
 type webCLIGrantRow struct {

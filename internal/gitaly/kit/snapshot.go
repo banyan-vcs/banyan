@@ -131,11 +131,6 @@ func writePackIdxV2(packBytes []byte, algo model.HashAlgo) ([]byte, error) {
 	}
 	sort.Slice(oids, func(i, j int) bool { return oids[i] < oids[j] })
 
-	width := 20
-	if algo == model.SHA256 {
-		width = 32
-	}
-	_ = width
 	var buf bytes.Buffer
 	buf.Write([]byte{0xff, 't', 'O', 'c'})
 	var v [4]byte

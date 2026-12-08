@@ -97,13 +97,6 @@ func (s *SQLMetaStore) applySchema(_ context.Context) error {
 	return ddl.New(s.orm, "meta_migrations").Baseline(metaBaseline, "repos").Run(metaSteps)
 }
 
-func firstLine(s string) string {
-	if i := strings.IndexByte(s, '\n'); i > 0 {
-		return s[:i]
-	}
-	return s
-}
-
 func (s *SQLMetaStore) Close() error { return s.db.Close() }
 
 func (s *SQLMetaStore) CreateRepo(ctx context.Context, repo string, algo model.HashAlgo) error {

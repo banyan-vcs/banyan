@@ -249,6 +249,10 @@ func parseFetchV2(args []string) (*v2FetchArgs, error) {
 		var oid model.OID
 		var ok bool
 		var err error
+		// Known arguments with nothing to record — no-progress; include-tag
+		// (best-effort: tags are wanted explicitly or fetched as refs); the
+		// agent= and object-format= lines — fall through like any unknown
+		// argument.
 		switch {
 		case strings.HasPrefix(a, "want "):
 			if oid, ok, err = oidAfter(a, "want "); err != nil {
@@ -292,11 +296,6 @@ func parseFetchV2(args []string) (*v2FetchArgs, error) {
 			// sent together with deepen-since/not, which are not advertised.
 		case a == "thin-pack":
 			fa.thinPack = true
-		case a == "no-progress", a == "include-tag",
-			strings.HasPrefix(a, "agent="), strings.HasPrefix(a, "object-format="):
-			// Accepted and ignored: thin deltas against haves are not served
-			// (bases must be in-pack); include-tag is best-effort (tags are
-			// wanted explicitly or fetched as refs).
 		}
 	}
 	return fa, nil

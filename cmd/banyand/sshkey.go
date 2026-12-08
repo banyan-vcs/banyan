@@ -9,6 +9,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -73,7 +74,7 @@ func startSSH(listen, hostKey string, gw *gitwire.Server) (func(), error) {
 	}
 	log.Printf("ssh: git transport on %s (host key %s)", listen, hostKey)
 	go func() {
-		if err := gw.ServeSSH(ln); err != nil {
+		if err := gw.ServeSSH(ln); !errors.Is(err, net.ErrClosed) {
 			log.Printf("ssh: listener ended: %v", err)
 		}
 	}()

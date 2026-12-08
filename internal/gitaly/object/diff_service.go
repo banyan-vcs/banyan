@@ -53,12 +53,6 @@ func (ds *diffService) blobContent(ctx context.Context, repo string, oid model.O
 	return raw
 }
 
-// patchFor renders the unified patch of one change (nil = binary).
-func (ds *diffService) patchFor(ctx context.Context, repo string, c kit.TreeChange) []byte {
-	return kit.UnifiedPatch(ds.blobContent(ctx, repo, c.OldOID), ds.blobContent(ctx, repo, c.NewOID),
-		c.Path, c.Path)
-}
-
 func (ds *diffService) CommitDelta(req *gitalypb.CommitDeltaRequest, stream gitalypb.DiffService_CommitDeltaServer) error {
 	ctx := stream.Context()
 	name, err := ds.ExistingRepo(ctx, req.GetRepository())

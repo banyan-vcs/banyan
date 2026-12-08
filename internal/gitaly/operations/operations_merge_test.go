@@ -260,7 +260,7 @@ func TestGitalyMergeSurface(t *testing.T) {
 		})
 		require.NoError(t, err)
 		revOID := model.OID(rev.GetBranchUpdate().GetCommitId())
-		typ, raw, err = objects.Raw(ctx, repoName, revOID)
+		_, raw, err = objects.Raw(ctx, repoName, revOID)
 		require.NoError(t, err)
 		rc, err := model.DecodeCommit(raw)
 		require.NoError(t, err)

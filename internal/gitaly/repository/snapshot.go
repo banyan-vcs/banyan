@@ -4,7 +4,6 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
-	"crypto/sha1"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,13 +11,14 @@ import (
 	"path/filepath"
 	"strings"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/banyan-vcs/banyan/internal/gitaly/backup"
 	"github.com/banyan-vcs/banyan/internal/gitaly/kit"
 	"github.com/banyan-vcs/banyan/internal/gitalypb"
 	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/service"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 // Snapshots, replication and the bundle-URI generator (docs/integration/gitaly-compat.md).
@@ -43,11 +43,6 @@ func (rs *repositoryService) GetSnapshot(req *gitalypb.GetSnapshotRequest, strea
 	}})
 }
 
-func sha1Sum(b []byte) []byte {
-	s := sha1.Sum(b)
-	return s[:]
-}
-
 type chunkWriter struct{ send func([]byte) error }
 
 func (c *chunkWriter) Write(p []byte) (int, error) {
@@ -55,12 +50,6 @@ func (c *chunkWriter) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	return len(p), nil
-}
-
-// snapshotFile is one extracted member of a snapshot TAR.
-type snapshotFile struct {
-	name string
-	data []byte
 }
 
 // extractSnapshotTar pulls the members of a snapshot TAR into memory (repo

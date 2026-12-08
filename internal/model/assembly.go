@@ -81,30 +81,6 @@ type HeadResolver interface {
 	TimelineHead(tl Timeline) (TimelineState, error)
 }
 
-// CurrentTree computes directory D's current tree (docs/design/data-model.md §4.1):
-//
-//	CurrentTree(D) = base(D) ⊕ replace-children(D)
-//
-// base(D) is the tree of D's local timeline head; then each subdirectory's
-// CurrentTree is swapped in. The skeleton uses lazy single-level replacement:
-// only subdirectories with a local timeline are replaced. Full recursive
-// assembly lands in the M1 derived engine (incl. multi-subdir merge order).
-func CurrentTree(lookup ObjectLookup, heads HeadResolver, algo HashAlgo, tl Timeline) (OID, error) {
-	state, err := heads.TimelineHead(tl)
-	if err != nil {
-		return "", err
-	}
-	commit, err := lookup.Commit(state.Head)
-	if err != nil {
-		return "", err
-	}
-	root := commit.TreeOID
-	// Enumerate active timelines in the same repo anchored at this directory's
-	// child layer and replace each.
-	// TODO(M1): provided by MetaStore.ListTimelines; single-level skeleton semantics kept here.
-	return root, nil
-}
-
 // AssembleRoot performs upward assembly after a subdirectory commit (docs/design/data-model.md §4.2):
 //
 //  1. root_new = ReplaceSubtree(CurrentTree("/"), path, C.TreeOID)

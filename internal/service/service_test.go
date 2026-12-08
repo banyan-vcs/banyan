@@ -126,13 +126,6 @@ func TestCreateCommitTreeRebuild(t *testing.T) {
 	_ = tree
 }
 
-func mustHead(t *testing.T, s *Service, repo string) model.OID {
-	t.Helper()
-	head, _, _, err := s.viewHead(context.Background(), repo, model.RootAnchor, "")
-	require.NoError(t, err)
-	return head
-}
-
 func TestFetchTreesDiff(t *testing.T) {
 	s := newService(t)
 	ctx := context.Background()

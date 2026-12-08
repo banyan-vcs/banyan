@@ -297,8 +297,6 @@ func indexOfSide(sides []rangediffSide, c rangediffSide) int {
 	return 0
 }
 
-func idx(total, i int) int { return i + 1 }
-
 func sha1Hex(b []byte) string {
 	h := sha1.Sum(b)
 	return hex.EncodeToString(h[:])

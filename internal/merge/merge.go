@@ -149,8 +149,8 @@ func Blobs(base, ours, theirs []byte, o Options) ([]byte, bool) {
 			writeLines(&out, baseL[bi:u0])
 			bi = u1
 			clean = false
-			writeMarker(&out, "<<<<<<< "+label(o.OursLabel, "ours"), oursSpan(baseL, oursL, oc, u0, u1))
-			writeMarker(&out, "=======", theirsSpan(baseL, theirsL, tc, u0, u1))
+			writeMarker(&out, "<<<<<<< "+label(o.OursLabel, "ours"), span(baseL, oursL, oc, u0, u1))
+			writeMarker(&out, "=======", span(baseL, theirsL, tc, u0, u1))
 			writeMarker(&out, ">>>>>>> "+label(o.TheirsLabel, "theirs"), nil)
 		}
 	}
@@ -182,14 +182,6 @@ func span(baseL, sideL []string, regs []region, u0, u1 int) []string {
 	}
 	out = append(out, baseL[pos:u1]...)
 	return out
-}
-
-func oursSpan(baseL, sideL []string, regs []region, u0, u1 int) []string {
-	return span(baseL, sideL, regs, u0, u1)
-}
-
-func theirsSpan(baseL, sideL []string, regs []region, u0, u1 int) []string {
-	return span(baseL, sideL, regs, u0, u1)
 }
 
 func writeMarker(out *bytes.Buffer, marker string, lines []string) {
@@ -306,18 +298,4 @@ func join(lines []string) string {
 		b.WriteString(l)
 	}
 	return b.String()
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }

@@ -11,10 +11,6 @@ import (
 //     merge structure, semantics aligned with `git log -- <path>` / `git subtree split`;
 //     pure function ⇒ stable SHA ⇒ cacheable, incremental.
 
-// ProjectionAlgoVer is the projection algorithm version. Changing it = opening a new cache namespace
-// without breaking existing clients (old projected objects stay valid, just no longer extended).
-const ProjectionAlgoVer = 1
-
 // SubtreeAt returns the OID of the subtree at path in the root tree (zero if absent).
 func SubtreeAt(lookup ObjectLookup, root OID, path AnchorPath) OID {
 	cur := root

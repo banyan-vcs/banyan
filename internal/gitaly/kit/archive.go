@@ -104,12 +104,10 @@ func (s *Base) CollectArchiveEntries(ctx context.Context, repo string, treeOID m
 	if err := walk(treeOID, ""); err != nil {
 		return nil, err
 	}
-	if !elide {
+	if !elide && base != "" {
 		// Pathspec form keeps the sub-tree's own path in member names.
-		if base != "" {
-			for i := range out {
-				out[i].path = base + strings.TrimPrefix(out[i].path, "")
-			}
+		for i := range out {
+			out[i].path = base + out[i].path
 		}
 	}
 	return out, nil

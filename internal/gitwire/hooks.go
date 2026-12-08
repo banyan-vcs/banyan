@@ -208,7 +208,7 @@ func FireRepoHooks(ctx context.Context, meta meta.MetaStore, runner *WebhookRunn
 	}
 	infos := make([]hookUpdateInfo, len(updates))
 	for i, u := range updates {
-		infos[i] = hookUpdateInfo{Old: u.Old, New: u.New, Ref: u.Ref}
+		infos[i] = hookUpdateInfo(u)
 	}
 	payload := hookPayload{
 		Event:   event,
