@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"strconv"
+	"sync"
 	"testing"
 )
 
@@ -83,6 +85,62 @@ func TestSSHKeyStoreConformance(t *testing.T) {
 			// The fingerprint is free again for anyone now.
 			if err := ks.AddSSHKey(ctx, SSHKey{Fingerprint: "SHA256:one", User: "bob", Type: "ssh-ed25519", Blob: "QUJDRA==", AddedAt: 9}); err != nil {
 				t.Fatalf("re-add after delete: %v", err)
+			}
+		})
+	}
+}
+
+// Many requests register one key at once: one lands and every other answers
+// ErrSSHKeyExists — never the database's own complaint about its primary
+// key, which the caller cannot tell from a fault. A lookup that guards the
+// insert cannot promise that under concurrency; the insert can. The race
+// is not won every time (a third of the rounds, on SQLite), so the test
+// runs several.
+func TestSSHKeyRegistrationRace(t *testing.T) {
+	for name, o := range metaOpeners() {
+		t.Run(name, func(t *testing.T) {
+			ms, done := o(t)
+			defer done()
+			ks := ms.(SSHKeyStore)
+
+			const attempts, rounds = 32, 6
+			for round := 0; round < rounds; round++ {
+				fingerprint := "SHA256:race-" + strconv.Itoa(round)
+				errs := make(chan error, attempts)
+				start := make(chan struct{})
+				var wg sync.WaitGroup
+				for i := 0; i < attempts; i++ {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						<-start
+						errs <- ks.AddSSHKey(t.Context(), SSHKey{
+							Fingerprint: fingerprint, User: "alice", Type: "ssh-ed25519", Blob: "QUJDRA==",
+						})
+					}()
+				}
+				close(start)
+				wg.Wait()
+				close(errs)
+
+				landed, bounced := 0, 0
+				for err := range errs {
+					switch {
+					case err == nil:
+						landed++
+					case errors.Is(err, ErrSSHKeyExists):
+						bounced++
+					default:
+						t.Errorf("a losing registration answered %v, want ErrSSHKeyExists", err)
+					}
+				}
+				if landed != 1 || bounced != attempts-1 {
+					t.Errorf("round %d: landed %d, bounced %d; want 1 and %d", round, landed, bounced, attempts-1)
+				}
+			}
+			keys, err := ks.SSHKeys(t.Context(), "alice")
+			if err != nil || len(keys) != rounds {
+				t.Errorf("after the races: %d keys, %v; want %d", len(keys), err, rounds)
 			}
 		})
 	}

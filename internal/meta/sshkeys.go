@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+
+	"gorm.io/gorm"
 )
 
 // ErrSSHKeyInvalid is the store-level validation refusal (empty
@@ -119,14 +121,16 @@ func (s *SQLMetaStore) AddSSHKey(ctx context.Context, key SSHKey) error {
 	if key.Fingerprint == "" || key.User == "" || key.Blob == "" {
 		return fmt.Errorf("%w: fingerprint, user and blob required", ErrSSHKeyInvalid)
 	}
-	var one sshKeyRow
-	if err := s.orm.WithContext(ctx).Where("fingerprint = ?", key.Fingerprint).Limit(1).Find(&one).Error; err != nil {
-		return err
-	}
-	if one.Fingerprint != "" {
+	// The insert is the arbiter. A lookup before it cannot promise the
+	// fingerprint is still free — two registrations of one key at once both
+	// pass it — while the primary key can; TranslateError maps every
+	// dialect's unique violation to gorm.ErrDuplicatedKey (the CreateGroup
+	// precedent).
+	err := s.orm.WithContext(ctx).Create(&sshKeyRow{SSHKey: key}).Error
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
 		return fmt.Errorf("%w: %s", ErrSSHKeyExists, key.Fingerprint)
 	}
-	return s.orm.WithContext(ctx).Create(&sshKeyRow{SSHKey: key}).Error
+	return err
 }
 
 func (s *SQLMetaStore) SSHKeys(ctx context.Context, user string) ([]SSHKey, error) {
