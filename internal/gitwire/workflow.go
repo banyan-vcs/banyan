@@ -15,7 +15,6 @@ import (
 	"github.com/banyan-vcs/banyan/internal/merge"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
-	"github.com/banyan-vcs/banyan/internal/storage"
 )
 
 // workflow carries the per-gateway queue state (lazily created on the first
@@ -202,7 +201,7 @@ func (s *Server) replayOnto(ctx context.Context, j *subtreeJob, curTip model.OID
 	}
 	merged := s.xviewTree(j.vr, curInfo.Tree)
 
-	store := &mergeStore{TreeStore: s.Objects.TreeStoreFor(j.vr.Repo), objects: s.Objects, repo: j.vr.Repo}
+	store := s.Objects.MergeStoreFor(j.vr.Repo)
 	lookup := s.Objects.Lookup(j.vr.Repo)
 	prev := j.old
 	for _, ci := range chain {
@@ -274,20 +273,6 @@ func (s *Server) clientChain(ctx context.Context, repo string, old, newHead mode
 		chain[i], chain[j] = chain[j], chain[i]
 	}
 	return chain, nil
-}
-
-// mergeStore adapts ObjectService to merge.Store: tree reads/writes through
-// the repo's TreeStore, blob writes land in the synthetic-object layer.
-type mergeStore struct {
-	model.TreeStore
-	objects *storage.ObjectService
-	repo    string
-}
-
-func (m *mergeStore) PutBlob(data []byte) model.OID {
-	oid := (&model.Blob{Content: data}).OID(m.objects.Algo)
-	m.objects.PutSynthetic(m.repo, oid, model.BlobType, data)
-	return oid
 }
 
 func shortOID(oid model.OID) string {

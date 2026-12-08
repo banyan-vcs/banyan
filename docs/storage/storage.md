@@ -376,3 +376,4 @@ rename 移动期间并发 push——字节落旧名、注册/CAS 也落旧名，
 | 元数据远端（refs 角色客户端） | `internal/meta/refsclient.go` |
 | 仓库寻址（named/hashed 映射） | `internal/meta/addressing.go` |
 | repack 骨架 | `internal/storage/repack.go` |
+| merge.Store 适配（对象平面给三方树合并的存取口：树走 TreeStore、blob 落合成对象层，2026-12-09） | `internal/storage/mergestore.go` |

@@ -14,7 +14,6 @@ import (
 	"github.com/banyan-vcs/banyan/internal/gitalypb"
 	"github.com/banyan-vcs/banyan/internal/merge"
 	"github.com/banyan-vcs/banyan/internal/model"
-	"github.com/banyan-vcs/banyan/internal/storage"
 )
 
 // User-facing merge surface (docs/integration/gitaly-compat.md): UserMergeBranch, UserMergeToRef,
@@ -24,21 +23,6 @@ import (
 // the same AnchoredCommit encoding git pushes produce. Renames are not
 // detected (delete+add = conflict), the honest subset git's own merge
 // defaults use when rename detection is off.
-
-// operationMergeStore adapts ObjectService to merge.Store (the same shape
-// as gitwire's convergence adapter): reads through the repo's TreeStore,
-// writes land as synthetic objects.
-type operationMergeStore struct {
-	model.TreeStore
-	objects *storage.ObjectService
-	repo    string
-}
-
-func (m *operationMergeStore) PutBlob(data []byte) model.OID {
-	oid := (&model.Blob{Content: data}).OID(m.objects.Algo)
-	m.objects.PutSynthetic(m.repo, oid, model.BlobType, data)
-	return oid
-}
 
 // mergeBaseOID answers the first common ancestor of two commits in
 // commit-time order (the single-base form the merge surface uses); an
@@ -120,7 +104,7 @@ func (os *operationService) applyMerge(ctx context.Context, repo string, spec me
 	os.Objects.BeginSynthBatch(repo)
 	defer os.Objects.EndSynthBatch(repo)
 
-	store := &operationMergeStore{TreeStore: os.Objects.TreeStoreFor(repo), objects: os.Objects, repo: repo}
+	store := os.Objects.MergeStoreFor(repo)
 	treeOID, conflicts, err := merge.Trees(store, os.Algo, baseTree, oursRec.Tree, theirsTree, "", merge.Options{
 		OursLabel:   spec.oursLabel,
 		TheirsLabel: spec.theirsLabel,

@@ -2,7 +2,7 @@
 // rides (docs/design/merge-requests.md). The merge recipe is the gitaly
 // layer's applyMerge, service-flavored: raw timeline heads as parents
 // (client expectations arrive advertised; the CAS and the parents use the
-// raw head), merge.Trees over the shared syncMergeStore adapter, a
+// raw head), merge.Trees over the object plane's merge store, a
 // two-parent root-anchor AnchoredCommit (author = the merge request's author,
 // committer = the merger), FlushSynthBatch as the durability gate, then the
 // target-timeline CAS. Concurrency is the reserve-land-finalize order: the
@@ -174,7 +174,7 @@ func (s *Service) mergeRequestMerge(ctx context.Context, repo, sourceBranch, tar
 	s.Objects.BeginSynthBatch(repo)
 	defer s.Objects.EndSynthBatch(repo)
 
-	store := &syncMergeStore{TreeStore: s.Objects.TreeStoreFor(repo), objects: s.Objects, repo: repo}
+	store := s.Objects.MergeStoreFor(repo)
 	treeOID, conflicts, err := merge.Trees(store, s.Algo, baseTree, oursInfo.Tree, theirsInfo.Tree, "", merge.Options{
 		OursLabel:   targetBranch,
 		TheirsLabel: sourceBranch,

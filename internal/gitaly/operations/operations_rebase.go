@@ -206,7 +206,7 @@ func (os *operationService) rebaseOnto(ctx context.Context, repo string, upstrea
 
 	os.Objects.BeginSynthBatch(repo)
 	defer os.Objects.EndSynthBatch(repo)
-	store := &operationMergeStore{TreeStore: os.Objects.TreeStoreFor(repo), objects: os.Objects, repo: repo}
+	store := os.Objects.MergeStoreFor(repo)
 
 	oursRec, err := os.CommitRecord(ctx, repo, upstream)
 	if err != nil {
@@ -302,7 +302,7 @@ func (os *operationService) buildRebasePlan(ctx context.Context, repo string, up
 func (os *operationService) replayRebaseCommit(
 	ctx context.Context,
 	repo string,
-	store *operationMergeStore,
+	store merge.Store,
 	oid model.OID,
 	rec *kit.CommitRecord,
 	ours, oursTree model.OID,

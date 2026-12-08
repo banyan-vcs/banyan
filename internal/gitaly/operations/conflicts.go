@@ -69,7 +69,7 @@ func (cf *conflictsService) ListConflictFiles(req *gitalypb.ListConflictFilesReq
 	if err != nil {
 		return status.Error(codes.InvalidArgument, "gitaly: unknown commits")
 	}
-	store := &operationMergeStore{TreeStore: cf.Objects.TreeStoreFor(name), objects: cf.Objects, repo: name}
+	store := cf.Objects.MergeStoreFor(name)
 	_, conflicts, err := merge.Trees(store, cf.Algo, base, ours, theirs, "", merge.Options{})
 	if err != nil {
 		return status.Error(codes.Internal, err.Error())
@@ -160,7 +160,7 @@ func (cf *conflictsService) ResolveConflicts(stream gitalypb.ConflictsService_Re
 	if err != nil {
 		return status.Error(codes.InvalidArgument, "gitaly: unknown commits")
 	}
-	store := &operationMergeStore{TreeStore: cf.Objects.TreeStoreFor(name), objects: cf.Objects, repo: name}
+	store := cf.Objects.MergeStoreFor(name)
 	mergedTree, conflicts, err := merge.Trees(store, cf.Algo, cf.baseTreeOf(ctx, name, ourOID, theirOID), oursTree, cf.treeOf(ctx, name, theirOID), "", merge.Options{})
 	if err != nil {
 		return status.Error(codes.Internal, err.Error())

@@ -18,7 +18,6 @@ import (
 	"github.com/banyan-vcs/banyan/internal/merge"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
-	"github.com/banyan-vcs/banyan/internal/storage"
 )
 
 // ErrSyncConflict is a true content divergence: replaying the local segment
@@ -140,7 +139,7 @@ func (s *Service) syncOnce(ctx context.Context, repo string, sub model.AnchorPat
 	if err != nil {
 		return nil, false, err
 	}
-	store := &syncMergeStore{TreeStore: s.Objects.TreeStoreFor(repo), objects: s.Objects, repo: repo}
+	store := s.Objects.MergeStoreFor(repo)
 	lookup := s.Objects.Lookup(repo)
 	parent := projTip
 	merged := projInfo.Tree // projection commits carry X-scoped trees already
@@ -267,19 +266,4 @@ func shortOID(oid model.OID) string {
 		return string(oid[:8])
 	}
 	return string(oid)
-}
-
-// syncMergeStore adapts the object plane to merge.Store (gitwire's
-// convergence adapter shape): tree reads/writes through the repo's TreeStore,
-// blob writes land in the synthetic-object layer.
-type syncMergeStore struct {
-	model.TreeStore
-	objects *storage.ObjectService
-	repo    string
-}
-
-func (m *syncMergeStore) PutBlob(data []byte) model.OID {
-	oid := (&model.Blob{Content: data}).OID(m.objects.Algo)
-	m.objects.PutSynthetic(m.repo, oid, model.BlobType, data)
-	return oid
 }
