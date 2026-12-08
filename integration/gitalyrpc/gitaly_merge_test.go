@@ -224,7 +224,7 @@ func TestT65GitalyMergeSurface(t *testing.T) {
 		// Picking the same change again is a no-op.
 		_, err = op.UserCherryPick(ctx, &gitalypb.UserCherryPickRequest{
 			Repository: repo, User: user, BranchName: []byte("main"),
-			Commit: &gitalypb.GitCommit{Id: picked},
+			Commit:  &gitalypb.GitCommit{Id: picked},
 			Message: []byte("cherry: again\n"), Timestamp: ts,
 		})
 		require.Error(t, err)

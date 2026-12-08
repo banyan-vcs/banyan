@@ -13,9 +13,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"github.com/stretchr/testify/require"
 
 	"github.com/banyan-vcs/banyan/integration/support"
 	"github.com/banyan-vcs/banyan/internal/gitaly"
@@ -192,4 +192,3 @@ func splitLines(s string) []string {
 	}
 	return out
 }
-

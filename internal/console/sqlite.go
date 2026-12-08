@@ -64,7 +64,7 @@ func (tokenRow) TableName() string { return "tokens" }
 type nodeRow struct {
 	ID         int64 `gorm:"column:id;primaryKey"`
 	Kind       Kind
-	ParentID   int64  `gorm:"column:parent_id"`
+	ParentID   int64 `gorm:"column:parent_id"`
 	Segment    string
 	RepoUID    string `gorm:"column:repo_uid"`
 	Visibility string

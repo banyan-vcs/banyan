@@ -16,8 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/banyan-vcs/banyan/integration/support"
-	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/meta"
+	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 // --- T20 tags and other ref namespaces ---
@@ -78,7 +78,6 @@ func TestTagsAndAuxRefs(t *testing.T) {
 	require.Error(t, err, "陈旧 tag 更新未被拒:\n%s", outTry)
 	require.Contains(t, outTry, "rejected")
 }
-
 
 // --- T21 repack: fragment merge + delta + object preservation + restart ---
 func TestRepackFragmentMerge(t *testing.T) {

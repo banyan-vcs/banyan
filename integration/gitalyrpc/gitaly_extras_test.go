@@ -7,9 +7,9 @@ package gitalyrpc
 import (
 	"bytes"
 	"context"
-	"os/exec"
 	"io"
 	"net"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -62,9 +62,9 @@ func TestT70GitalyClosingSurfaces(t *testing.T) {
 
 	t.Run("list conflicts carries markers", func(t *testing.T) {
 		stream, err := cs.ListConflictFiles(ctx, &gitalypb.ListConflictFilesRequest{
-			Repository:      repo,
-			OurCommitOid:    mainTip,
-			TheirCommitOid:  featureTip,
+			Repository:     repo,
+			OurCommitOid:   mainTip,
+			TheirCommitOid: featureTip,
 		})
 		require.NoError(t, err)
 		var path string
@@ -174,7 +174,7 @@ func TestT70GitalyClosingSurfaces(t *testing.T) {
 
 	t.Run("create fork clones every ref", func(t *testing.T) {
 		_, err := rs.CreateFork(ctx, &gitalypb.CreateForkRequest{
-			Repository:      &gitalypb.Repository{StorageName: "default", RelativePath: "t70-fork"},
+			Repository:       &gitalypb.Repository{StorageName: "default", RelativePath: "t70-fork"},
 			SourceRepository: repo,
 		})
 		require.NoError(t, err)

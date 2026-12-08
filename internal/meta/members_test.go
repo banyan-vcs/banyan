@@ -98,10 +98,10 @@ func TestMemberStoreConformance(t *testing.T) {
 
 			// --- MemberRank: resolution, inheritance max, unmanaged ---
 			for _, tc := range []struct{ user, want string }{
-				{"alice", RankOwner},   // inherited only
-				{"bob", RankOwner},     // direct (the strictly-above grant)
-				{"carol", RankViewer},  // direct only
-				{"stranger", ""},       // managed repo, not a member
+				{"alice", RankOwner},  // inherited only
+				{"bob", RankOwner},    // direct (the strictly-above grant)
+				{"carol", RankViewer}, // direct only
+				{"stranger", ""},      // managed repo, not a member
 			} {
 				got, managed, err := ms2.MemberRank(ctx, tc.user, "demo")
 				if err != nil || !managed || got != tc.want {

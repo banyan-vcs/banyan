@@ -109,7 +109,7 @@ func (brokenRules) SubtreeRules(context.Context, string) ([]meta.SubtreeRule, er
 	return nil, errors.New("meta down")
 }
 func (brokenRules) SetSubtreeRule(context.Context, string, meta.SubtreeRule) error { return nil }
-func (brokenRules) DeleteSubtreeRule(context.Context, string, string) error           { return nil }
+func (brokenRules) DeleteSubtreeRule(context.Context, string, string) error        { return nil }
 
 // A rule plane that cannot answer denies: never fall open (fail-closed).
 func TestSubtreeRuleStoreDownFailsClosed(t *testing.T) {

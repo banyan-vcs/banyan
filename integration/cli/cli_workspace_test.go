@@ -232,13 +232,13 @@ func TestFetchTreesBinary(t *testing.T) {
 	require.NoError(t, perr)
 
 	var jr struct {
-		Branch string            `json:"branch"`
-		Head   string            `json:"head"`
-		Tree   string            `json:"tree"`
-		Full   bool              `json:"full"`
-		Trees  map[string][]byte `json:"trees"`
-		Blobs  map[string][]byte `json:"blobs"`
-		Pending []string         `json:"pending"`
+		Branch  string            `json:"branch"`
+		Head    string            `json:"head"`
+		Tree    string            `json:"tree"`
+		Full    bool              `json:"full"`
+		Trees   map[string][]byte `json:"trees"`
+		Blobs   map[string][]byte `json:"blobs"`
+		Pending []string          `json:"pending"`
 	}
 	jresp, err := http.Post(s.URL+"/api/v1/fetch-trees", "application/json", strings.NewReader(`{"repo":"t33"}`))
 	require.NoError(t, err)

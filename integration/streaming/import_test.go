@@ -20,9 +20,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/banyan-vcs/banyan/integration/support"
 	"github.com/banyan-vcs/banyan/internal/cli"
-	"github.com/stretchr/testify/require"
 )
 
 func TestImportSegmented(t *testing.T) {

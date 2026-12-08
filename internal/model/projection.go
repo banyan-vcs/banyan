@@ -325,8 +325,8 @@ func ProjectionHeads(lookup ObjectLookup, algo HashAlgo, head OID) (map[string]*
 	// 3. Old→new, every directory's chain advanced in the same pass —
 	// SplitHistory's step 3 per directory, shared reads.
 	type dirState struct {
-		proj    map[OID]OID // changed commit → projected OID (or adoption identity)
-		resolve map[OID]OID // unchanged commit → nearest projected ancestor
+		proj    map[OID]OID       // changed commit → projected OID (or adoption identity)
+		resolve map[OID]OID       // unchanged commit → nearest projected ancestor
 		chain   []*AnchoredCommit // synthesized projections, old→new (adoption links carry no object)
 	}
 	states := make([]dirState, len(dirs))

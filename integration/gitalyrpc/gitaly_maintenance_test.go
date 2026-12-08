@@ -28,7 +28,6 @@ import (
 	"github.com/banyan-vcs/banyan/internal/model"
 )
 
-
 func TestT67GitalyMaintenanceSurface(t *testing.T) {
 	support.NeedGit(t)
 	s, meta, objects := support.NewServerPlane(t)

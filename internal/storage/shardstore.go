@@ -109,11 +109,11 @@ type ObjectService struct {
 	// MemoMaxBytes ceiling still applies on top. 0 = the 200 MiB default;
 	// negative keeps the fixed packMemoMaxBytes cap.
 	FetchMemBudget int64
-	consolMu           sync.Mutex
-	consolIn           map[string]bool
-	consolSched        map[string]bool // a scheduler goroutine is alive for the repo
-	consolAgain        map[string]bool // a flush arrived while it ran → rerun once
-	serveHold          map[string]int  // in-flight clone-shaped serves (consolidate quiescence)
+	consolMu       sync.Mutex
+	consolIn       map[string]bool
+	consolSched    map[string]bool // a scheduler goroutine is alive for the repo
+	consolAgain    map[string]bool // a flush arrived while it ran → rerun once
+	serveHold      map[string]int  // in-flight clone-shaped serves (consolidate quiescence)
 
 	// Clone-shaped response pack cache (docs/operations/performance.md P2-2, B9): a subtree (or
 	// woven-root) clone's closure never equals a stored pack — projection and

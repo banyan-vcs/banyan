@@ -87,11 +87,13 @@ func TestKeyPolicy(t *testing.T) {
 
 type brokenSSHKeyStore struct{}
 
-func (brokenSSHKeyStore) AddSSHKey(context.Context, meta.SSHKey) error  { return errors.New("boom") }
+func (brokenSSHKeyStore) AddSSHKey(context.Context, meta.SSHKey) error { return errors.New("boom") }
 func (brokenSSHKeyStore) SSHKeys(context.Context, string) ([]meta.SSHKey, error) {
 	return nil, errors.New("boom")
 }
-func (brokenSSHKeyStore) DeleteSSHKey(context.Context, string, string) error { return errors.New("boom") }
+func (brokenSSHKeyStore) DeleteSSHKey(context.Context, string, string) error {
+	return errors.New("boom")
+}
 func (brokenSSHKeyStore) IdentifySSHKey(context.Context, []byte) (string, error) {
 	return "", errors.New("boom")
 }

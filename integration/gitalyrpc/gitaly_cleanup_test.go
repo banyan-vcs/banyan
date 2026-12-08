@@ -53,9 +53,9 @@ func TestT71GitalyHistoryRewrite(t *testing.T) {
 	stream, err := cl.RewriteHistory(ctx)
 	require.NoError(t, err)
 	require.NoError(t, stream.Send(&gitalypb.RewriteHistoryRequest{
-		Repository:  &gitalypb.Repository{StorageName: "default", RelativePath: "t71"},
-		Blobs:       []string{bigOID},
-		Redactions:  [][]byte{[]byte("literal:AKIA-SECRET-123-v2"), []byte("regex:AKIA-SECRET-[0-9]+")},
+		Repository: &gitalypb.Repository{StorageName: "default", RelativePath: "t71"},
+		Blobs:      []string{bigOID},
+		Redactions: [][]byte{[]byte("literal:AKIA-SECRET-123-v2"), []byte("regex:AKIA-SECRET-[0-9]+")},
 	}))
 	_, err = stream.CloseAndRecv()
 	require.NoError(t, err)

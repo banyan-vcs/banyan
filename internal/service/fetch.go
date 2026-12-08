@@ -48,14 +48,14 @@ type DeltaRecord struct {
 }
 
 type FetchResult struct {
-	Branch  string                    `json:"branch"`
-	Head    model.OID                 `json:"head"`
-	Tree    model.OID                 `json:"tree"` // the view's root tree (manifest anchor)
-	Full    bool                      `json:"full"` // true when the diff degraded to a full walk
-	Trees   map[string][]byte         `json:"trees"`
-	Blobs   map[string][]byte         `json:"blobs"`
-	Deltas  map[string]DeltaRecord    `json:"deltas,omitempty"` // format "binz" only
-	Pending []string                  `json:"pending"`
+	Branch  string                 `json:"branch"`
+	Head    model.OID              `json:"head"`
+	Tree    model.OID              `json:"tree"` // the view's root tree (manifest anchor)
+	Full    bool                   `json:"full"` // true when the diff degraded to a full walk
+	Trees   map[string][]byte      `json:"trees"`
+	Blobs   map[string][]byte      `json:"blobs"`
+	Deltas  map[string]DeltaRecord `json:"deltas,omitempty"` // format "binz" only
+	Pending []string               `json:"pending"`
 }
 
 func (s *Service) FetchTrees(ctx context.Context, req FetchRequest) (*FetchResult, error) {

@@ -32,29 +32,29 @@ import (
 // demo posture as the static policy's plaintext YAML — an at-rest-encrypted
 // column is the registered follow-up (docs/web/web-layer.md §1).
 type Session struct {
-	ID            string
-	Username      string
-	Credential    string
-	ProviderID    string // "" = local login
-	ProviderKind  string // "" | gitlab | github
+	ID           string
+	Username     string
+	Credential   string
+	ProviderID   string // "" = local login
+	ProviderKind string // "" | gitlab | github
 }
 
 // DB is the web tier's database handle.
 type DB struct {
-	db  *sql.DB   // the shared pool: schema DDL + Close
-	orm *gorm.DB  // every data operation (same mount as the metadata plane)
+	db  *sql.DB  // the shared pool: schema DDL + Close
+	orm *gorm.DB // every data operation (same mount as the metadata plane)
 }
 
 // --- row models (mirror of the DDL below; table names are the historical ones) ---
 
 type webSessionRow struct {
-	ID            string `gorm:"column:id;primaryKey"`
-	Username      string `gorm:"column:username"`
-	Credential    string `gorm:"column:credential"`
-	ProviderID    string `gorm:"column:provider_id"`
-	ProviderKind  string `gorm:"column:provider_kind"`
-	CreatedAt     int64  `gorm:"column:created_at"`
-	ExpiresAt     int64  `gorm:"column:expires_at"`
+	ID           string `gorm:"column:id;primaryKey"`
+	Username     string `gorm:"column:username"`
+	Credential   string `gorm:"column:credential"`
+	ProviderID   string `gorm:"column:provider_id"`
+	ProviderKind string `gorm:"column:provider_kind"`
+	CreatedAt    int64  `gorm:"column:created_at"`
+	ExpiresAt    int64  `gorm:"column:expires_at"`
 }
 
 func (webSessionRow) TableName() string { return "web_sessions" }
@@ -306,9 +306,9 @@ func (w *DB) SweepOAuthStates() error {
 func (s Session) Basic() string {
 	switch s.ProviderKind {
 	case "github":
-		return "Basic " + base64Of("x-access-token:" + s.Credential)
+		return "Basic " + base64Of("x-access-token:"+s.Credential)
 	case "gitlab":
-		return "Basic " + base64Of("oauth2:" + s.Credential)
+		return "Basic " + base64Of("oauth2:"+s.Credential)
 	default:
 		return "Basic " + base64Of(s.Username+":"+s.Credential)
 	}

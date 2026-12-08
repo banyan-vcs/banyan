@@ -24,9 +24,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/banyan-vcs/banyan/integration/support"
 	"github.com/banyan-vcs/banyan/internal/debug"
-	"github.com/stretchr/testify/require"
 )
 
 func TestStreamingUnshallowMultiPack(t *testing.T) {

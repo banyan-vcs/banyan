@@ -260,8 +260,8 @@ func TestT64GitalyOperationsSurface(t *testing.T) {
 			strings.TrimRight(support.Git(t, src, "show", "-s", "--format=%B", commitID), "\n")+"\n")
 
 		for path, want := range map[string]string{
-			"web/added.txt":     "added via stream\n",
-			"readme.md":         "project v2\n",
+			"web/added.txt":      "added via stream\n",
+			"readme.md":          "project v2\n",
 			"assets/renamed.png": "version https://git-lfs.github.com/spec/v1\noid sha256:" + lfsOID + "\nsize 524288\n",
 		} {
 			got := support.Git(t, src, "show", commitID+":"+path)

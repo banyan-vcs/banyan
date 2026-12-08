@@ -46,9 +46,9 @@ func TestForcePushRevivalRejected(t *testing.T) {
 	support.NeedGit(t)
 
 	for _, tc := range []struct {
-		name    string
+		name     string
 		converge bool
-		addOwn  bool
+		addOwn   bool
 	}{
 		{"adopt-plain-rewind", false, false},
 		{"adopt-rewind-plus-own", false, true},

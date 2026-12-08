@@ -26,9 +26,9 @@ type SubtreeBranch struct {
 // SubtreeSummary aggregates one subtree anchor. Projected marks the
 // top-level directories the ref-space projection serves (refs/banyan/tree/).
 type SubtreeSummary struct {
-	Path      string           `json:"path"`
-	Branches  []SubtreeBranch  `json:"branches"`
-	Projected bool             `json:"projected"`
+	Path      string          `json:"path"`
+	Branches  []SubtreeBranch `json:"branches"`
+	Projected bool            `json:"projected"`
 }
 
 // Subtrees answers the repo's directory timelines grouped by anchor, sorted

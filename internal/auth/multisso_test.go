@@ -124,7 +124,7 @@ func TestMultiSSOAdmins(t *testing.T) {
 		Providers: []SSOProvider{
 			{ID: "gh", Kind: SSOKindGitHub, URL: gh.URL, Admins: []string{"octocat"}},
 		},
-		Admins:  []string{"root"},
+		Admins:   []string{"root"},
 		CacheTTL: 10 * time.Minute,
 	}
 	if id := p2.Identify(bearerReq("octo-token")); !p2.CanAdmin(id, "") {

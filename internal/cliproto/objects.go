@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	MagicObjectsV1    = "banyan-objects-1"
+	MagicObjectsV1     = "banyan-objects-1"
 	ContentTypeObjects = "application/x-banyan-objects-1"
 )
 

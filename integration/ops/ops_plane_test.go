@@ -16,9 +16,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/banyan-vcs/banyan/integration/support"
 	"github.com/banyan-vcs/banyan/internal/debug"
-	"github.com/stretchr/testify/require"
 )
 
 func TestOpsPlaneObservesServing(t *testing.T) {

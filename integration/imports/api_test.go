@@ -33,8 +33,8 @@ import (
 func newAuthImportServer(t *testing.T) (*support.Server, *meta.MemoryMetaStore) {
 	t.Helper()
 	policy := &auth.StaticPolicy{
-		Users:   map[string]string{"alice": "a", "bob": "b"},
-		Admins:  []string{"admin"},
+		Users:  map[string]string{"alice": "a", "bob": "b"},
+		Admins: []string{"admin"},
 	}
 	ms := meta.NewMemoryMetaStore()
 	local := storage.NewLocalShardStore(support.TempDirQuiet(t))
@@ -136,4 +136,3 @@ func TestT95ImportAPI(t *testing.T) {
 	code, _ = callImport(t, dst, "alice", "a", map[string]any{"url": src.RepoURL("t92-src"), "name": "t92-dead"})
 	assert.Equal(t, http.StatusOK, code, "the rolled-back name is free again")
 }
-

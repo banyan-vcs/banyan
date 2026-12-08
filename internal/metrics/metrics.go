@@ -86,29 +86,29 @@ func (h *histogram) Observe(v float64) {
 // collector is one named metric (its label dimensionality is fixed at
 // declaration; each distinct label combination is a series).
 type collector struct {
-	name    string
-	help    string
-	typ     metricType
-	bounds  []float64 // histograms only
-	labels  []string  // declared label keys, sorted
+	name   string
+	help   string
+	typ    metricType
+	bounds []float64 // histograms only
+	labels []string  // declared label keys, sorted
 
-	mu      sync.Mutex
-	series  map[string]*seriesData
+	mu     sync.Mutex
+	series map[string]*seriesData
 }
 
 type seriesData struct {
-	labels   []string // key,value,... aligned with collector.labels
-	c        *counter
-	g        *gauge
-	h        *histogram
+	labels []string // key,value,... aligned with collector.labels
+	c      *counter
+	g      *gauge
+	h      *histogram
 }
 
 // --- registry ---
 
 var (
-	regMu      sync.Mutex
-	registry   = map[string]*collector{}
-	order      []string // stable render order
+	regMu    sync.Mutex
+	registry = map[string]*collector{}
+	order    []string // stable render order
 )
 
 func declare(name, help string, typ metricType, labelKeys []string, bounds []float64) *collector {

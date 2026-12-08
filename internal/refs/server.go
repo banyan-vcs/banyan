@@ -9,21 +9,21 @@ import (
 	"time"
 
 	"github.com/banyan-vcs/banyan/internal/auth"
+	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/metrics"
 	"github.com/banyan-vcs/banyan/internal/model"
-	"github.com/banyan-vcs/banyan/internal/meta"
 )
 
 // The refs role's own telemetry plane (served at /metrics): reconciler and
 // sweep progress — CAS contention is counted at the CAS implementations
 // themselves (internal/storage), so every topology reports it.
 var (
-	mReconUnder = metrics.GetGauge("banyan_reconciler_under_replicated", "packs below replica target at the last pass")
-	mReconFailed = metrics.GetGauge("banyan_reconciler_failed", "packs that could not converge at the last pass")
-	mReconCopied = metrics.GetCounter("banyan_reconciler_copied_total", "packs re-replicated by the reconciler")
+	mReconUnder   = metrics.GetGauge("banyan_reconciler_under_replicated", "packs below replica target at the last pass")
+	mReconFailed  = metrics.GetGauge("banyan_reconciler_failed", "packs that could not converge at the last pass")
+	mReconCopied  = metrics.GetCounter("banyan_reconciler_copied_total", "packs re-replicated by the reconciler")
 	mReconTrimmed = metrics.GetCounter("banyan_reconciler_trimmed_total", "over-replicated packs trimmed")
-	mSweepKeys  = metrics.GetCounter("banyan_sweep_keys_reclaimed_total", "storage keys reclaimed by fleet sweeps")
-	mSweepPacks = metrics.GetCounter("banyan_sweep_packs_reclaimed_total", "packs reclaimed by fleet sweeps")
+	mSweepKeys    = metrics.GetCounter("banyan_sweep_keys_reclaimed_total", "storage keys reclaimed by fleet sweeps")
+	mSweepPacks   = metrics.GetCounter("banyan_sweep_packs_reclaimed_total", "packs reclaimed by fleet sweeps")
 )
 
 // observeRecon records one convergence pass's outcome.
@@ -202,14 +202,14 @@ func (s *Server) RunBackground(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 				return
-		case <-t.C:
-			res := s.Recon.RunOnce(ctx)
-			observeRecon(res)
-			if res.UnderReplicated > 0 || res.Trimmed > 0 || res.Failed > 0 {
-				log.Printf("reconciler: under=%d copied=%d trimmed=%d failed=%d",
-					res.UnderReplicated, res.Copied, res.Trimmed, res.Failed)
+			case <-t.C:
+				res := s.Recon.RunOnce(ctx)
+				observeRecon(res)
+				if res.UnderReplicated > 0 || res.Trimmed > 0 || res.Failed > 0 {
+					log.Printf("reconciler: under=%d copied=%d trimmed=%d failed=%d",
+						res.UnderReplicated, res.Copied, res.Trimmed, res.Failed)
+				}
 			}
-		}
 		}
 	}()
 }
@@ -578,7 +578,7 @@ func (s *Server) hSetDefaultBranch(w http.ResponseWriter, r *http.Request) {
 // hook upserts it; without one it lists (the gateway's per-push lookup).
 func (s *Server) hHooks(w http.ResponseWriter, r *http.Request) {
 	req, ok := decode[struct {
-		Repo string           `json:"repo"`
+		Repo string         `json:"repo"`
 		Hook *meta.HookInfo `json:"hook"`
 	}](w, r)
 	if !ok {

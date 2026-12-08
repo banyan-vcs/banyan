@@ -224,7 +224,7 @@ func (s *Server) resolveSubtreeRefs(ctx context.Context, vr VirtualRepo, default
 // whose stream broke mid-copy uses it to kill the connection instead of
 // ending the response short (see abortStream).
 type bufWriter struct {
-	bw   *bufio.Writer
+	bw    *bufio.Writer
 	abort func()
 }
 

@@ -21,7 +21,7 @@ func TestRenderPrometheusText(t *testing.T) {
 
 	lat := GetHistogram("banyan_test_seconds", "request latency", "op")
 	lat.With("op", "fetch").Observe(0.03) // lands in 0.05 bucket
-	lat.With("op", "fetch").Observe(7)     // lands in 10 bucket and +Inf
+	lat.With("op", "fetch").Observe(7)    // lands in 10 bucket and +Inf
 
 	out := Render()
 	for _, want := range []string{

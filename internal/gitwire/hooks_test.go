@@ -3,8 +3,8 @@ package gitwire
 import (
 	"testing"
 
-	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/meta"
+	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 func hook(id, dir string, events ...string) meta.HookInfo {

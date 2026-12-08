@@ -102,8 +102,8 @@ func (s *Server) hCleanTmp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Repo     string `json:"repo"`
-		MinAgeSec int   `json:"min_age_sec"`
+		Repo      string `json:"repo"`
+		MinAgeSec int    `json:"min_age_sec"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Repo == "" {
 		http.Error(w, "repo required", http.StatusBadRequest)

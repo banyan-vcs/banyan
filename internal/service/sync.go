@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/banyan-vcs/banyan/internal/merge"
-	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/meta"
+	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/storage"
 )
 

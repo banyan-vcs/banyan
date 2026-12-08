@@ -66,7 +66,7 @@ func TestT69GitalyFetchSurface(t *testing.T) {
 		dest := &gitalypb.Repository{StorageName: "default", RelativePath: "t69-remote"}
 		_ = support.SeedRepo(t, s, "t69-remote")
 		_, err := rs.FetchRemote(ctx, &gitalypb.FetchRemoteRequest{
-			Repository: dest,
+			Repository:   dest,
 			RemoteParams: &gitalypb.Remote{Url: s.RepoURL("t69")},
 		})
 		require.NoError(t, err)

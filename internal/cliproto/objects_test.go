@@ -31,8 +31,8 @@ func TestObjectsFrameRejectsBadInput(t *testing.T) {
 	// A hand-crafted frame with an unknown record kind: the writer would
 	// never produce it, the parser must still refuse it.
 	_, _, err = ParseObjectsFrame(bytes.NewReader([]byte(
-		MagicObjectsV1+"\n"+`{"repo":"r","algo":"sha1"}`+"\n"+
-			"x"+strings.Repeat("d", 40))))
+		MagicObjectsV1 + "\n" + `{"repo":"r","algo":"sha1"}` + "\n" +
+			"x" + strings.Repeat("d", 40))))
 	require.Error(t, err, "unknown record kinds fail loudly")
 	// And the writer side validates types up front.
 	var buf bytes.Buffer

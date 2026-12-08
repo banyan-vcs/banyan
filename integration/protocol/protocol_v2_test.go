@@ -113,7 +113,6 @@ func v2PackAfter(t *testing.T, raw []byte) []byte {
 	return pack
 }
 
-
 // --- T30: raw wire format ---
 
 func TestV2Advertisement(t *testing.T) {

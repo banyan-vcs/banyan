@@ -35,8 +35,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/meta"
+	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/storage"
 )
 
@@ -189,9 +189,9 @@ func (s *Server) hooksClient() *WebhookRunner {
 // (the gitaly HookService bridge, docs/integration/gitaly-compat.md): OIDs render through the same
 // zero-OID rule the gateway plane uses.
 type HookUpdate struct {
-	Old  string
-	New  string
-	Ref  string
+	Old string
+	New string
+	Ref string
 }
 
 // FireRepoHooks evaluates one hook event for a whole repository (no

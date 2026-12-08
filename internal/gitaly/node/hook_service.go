@@ -1,15 +1,15 @@
 package node
 
-import "context"
-
 import (
+	"context"
 	"strings"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/banyan-vcs/banyan/internal/gitaly/kit"
 	"github.com/banyan-vcs/banyan/internal/gitalypb"
 	"github.com/banyan-vcs/banyan/internal/gitwire"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 // HookService (docs/integration/gitaly-compat.md). Upstream's hook RPCs are the loop gitaly-hooks

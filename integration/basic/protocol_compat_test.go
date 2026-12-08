@@ -89,7 +89,8 @@ func TestPartialCloneFilter(t *testing.T) {
 	// An unsupported filter is answered with ERR, mirroring upload-pack.c.
 	dst3 := t.TempDir()
 	out, _ = support.GitTry("", "clone", "-q", "--filter=blob:limit=1k", s.RepoURL("t14"), dst3)
-	require.Contains(t, out, "unsupported spec", "不支持的 filter 应以 ERR 拒绝")}
+	require.Contains(t, out, "unsupported spec", "不支持的 filter 应以 ERR 拒绝")
+}
 
 // --- T15 shallow clone (--depth): server-side shallowing (upload-pack deepen protocol) ---
 // Reference-traffic parity (git 2.50 http-backend, docs/gateway/git-compat.md §9): every response

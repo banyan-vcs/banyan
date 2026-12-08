@@ -25,10 +25,10 @@ import (
 
 	"github.com/banyan-vcs/banyan/integration/support"
 	"github.com/banyan-vcs/banyan/internal/gitwire"
+	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/refs"
 	"github.com/banyan-vcs/banyan/internal/rpc"
-	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/storage"
 	"github.com/banyan-vcs/banyan/internal/storenode"
 )
@@ -44,8 +44,8 @@ type haCluster struct {
 	refsAddr string // host:port, reused across refs restarts (T26)
 	refsHTTP *http.Server
 	RefsURL  string
-	Storage  map[string]*httptest.Server // nodeID → server (nil after kill)
-	Roots    map[string]string           // nodeID → shard root (T40 disk assertions)
+	Storage  map[string]*httptest.Server   // nodeID → server (nil after kill)
+	Roots    map[string]string             // nodeID → shard root (T40 disk assertions)
 	beats    map[string]context.CancelFunc // nodeID → heartbeat loop cancel
 	GW       *httptest.Server
 	cancel   context.CancelFunc
@@ -316,7 +316,7 @@ func TestHAClusterScatteredPlacement(t *testing.T) {
 		assert.Len(t, dedup(holders), 3, "持有集应无重复")
 		for _, id := range holders {
 			addr := c.addrOf(id)
-			raw, err := storage.NewNodeClient("http://" + addr).GetPack(context.Background(), "ha1", model.OID(packOID))
+			raw, err := storage.NewNodeClient("http://"+addr).GetPack(context.Background(), "ha1", model.OID(packOID))
 			require.NoError(t, err, "任一持有节点应能服务 pack %s（节点 %s）", packOID, id)
 			assert.True(t, storage.VerifyPackChecksum(model.OID(packOID), raw), "pack 校验和应通过")
 		}

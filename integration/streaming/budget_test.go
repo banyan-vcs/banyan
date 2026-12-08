@@ -31,11 +31,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/banyan-vcs/banyan/integration/support"
 	"github.com/banyan-vcs/banyan/internal/debug"
 	"github.com/banyan-vcs/banyan/internal/gitwire"
 	"github.com/banyan-vcs/banyan/internal/storage"
-	"github.com/stretchr/testify/require"
 )
 
 func TestFetchMemBudget(t *testing.T) {

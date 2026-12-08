@@ -241,10 +241,10 @@ func TestModeAdvertisesProvidersAndCapabilities(t *testing.T) {
 		t.Fatal(err)
 	}
 	var mode struct {
-		Profile      string         `json:"profile"`
-		SSO          bool           `json:"sso"`
+		Profile      string           `json:"profile"`
+		SSO          bool             `json:"sso"`
 		Providers    []map[string]any `json:"providers"`
-		Capabilities map[string]bool `json:"capabilities"`
+		Capabilities map[string]bool  `json:"capabilities"`
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&mode)
 	resp.Body.Close()
@@ -390,7 +390,9 @@ func TestImportOrchestration(t *testing.T) {
 	resp = postJSONCookie(t, stack.URL+"/api/imports", cookie, map[string]any{
 		"url": "https://gitlab.com/grp/repo.git", "name": "repo",
 		"auth": map[string]string{"mode": "token", "token": "glpat-1"}})
-	var created struct{ ID string `json:"id"` }
+	var created struct {
+		ID string `json:"id"`
+	}
 	_ = json.NewDecoder(resp.Body).Decode(&created)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusAccepted || created.ID == "" {
