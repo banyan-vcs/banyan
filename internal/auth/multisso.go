@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -72,9 +71,9 @@ type MultiSSO struct {
 	// Now overrides the clock (tests).
 	Now func() time.Time
 
-	mu     sync.Mutex
-	cache  map[string]ssoEntry  // "<provider>/<sha256(token)>" → validation
-	admins map[string]time.Time // username → admin until
+	// sessions holds the validations and the admin flags they carry — the
+	// shared, bounded cache (ssocache.go), keyed "<provider>/<hash(token)>".
+	sessions ssoCache
 }
 
 func (p *MultiSSO) ttl() time.Duration {
@@ -116,32 +115,12 @@ func (p *MultiSSO) Identify(h *http.Request) Identity {
 
 func (p *MultiSSO) validate(prov SSOProvider, token, sum string) ssoEntry {
 	key := prov.ID + "/" + sum
-	p.mu.Lock()
-	if e, ok := p.cache[key]; ok && p.now().Before(e.expires) {
-		p.mu.Unlock()
+	if e, ok := p.sessions.get(key, p.now()); ok {
 		return e
 	}
-	p.mu.Unlock()
-
 	e := p.call(prov, token)
 	e.expires = p.now().Add(p.ttl())
-
-	p.mu.Lock()
-	if p.cache == nil {
-		p.cache = map[string]ssoEntry{}
-	}
-	p.cache[key] = e
-	if e.ok {
-		if p.admins == nil {
-			p.admins = map[string]time.Time{}
-		}
-		if e.admin {
-			p.admins[e.id.User] = e.expires
-		} else {
-			delete(p.admins, e.id.User)
-		}
-	}
-	p.mu.Unlock()
+	p.sessions.put(key, e)
 	return e
 }
 
@@ -210,7 +189,5 @@ func (p *MultiSSO) CanAdmin(id Identity, _ string) bool {
 	if id.Anonymous() {
 		return false
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.now().Before(p.admins[id.User])
+	return p.now().Before(p.sessions.adminUntil(id.User))
 }

@@ -72,9 +72,11 @@ func (p *RemotePolicy) VisibleRefs(id Identity, repo string, refs []Ref) []Ref {
 }
 
 func (p *RemotePolicy) CanFetch(id Identity, repo, sub string) bool {
-	return p.snapshot() != nil && p.snapshot().CanFetch(id, repo, sub)
+	snap := p.snapshot()
+	return snap != nil && snap.CanFetch(id, repo, sub)
 }
 
 func (p *RemotePolicy) CanPush(id Identity, repo, sub, branch string) bool {
-	return p.snapshot() != nil && p.snapshot().CanPush(id, repo, sub, branch)
+	snap := p.snapshot()
+	return snap != nil && snap.CanPush(id, repo, sub, branch)
 }

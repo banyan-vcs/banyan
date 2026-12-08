@@ -26,7 +26,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -43,16 +42,9 @@ type GitLabSSO struct {
 	// Now overrides the clock (tests).
 	Now func() time.Time
 
-	mu      sync.Mutex
-	byToken map[string]ssoEntry  // sha256(token) → validation
-	admins  map[string]time.Time // username → admin until (drives CanAdmin)
-}
-
-type ssoEntry struct {
-	id      Identity
-	admin   bool
-	ok      bool
-	expires time.Time
+	// sessions holds the validations and the admin flags they carry — the
+	// shared, bounded cache (ssocache.go), the same store MultiSSO runs.
+	sessions ssoCache
 }
 
 // NewGitLabSSO builds the policy around a GitLab base URL.
@@ -106,33 +98,12 @@ func (p *GitLabSSO) Identify(h *http.Request) Identity {
 
 func (p *GitLabSSO) validate(token string) Identity {
 	key := fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
-
-	p.mu.Lock()
-	if e, ok := p.byToken[key]; ok && p.now().Before(e.expires) {
-		p.mu.Unlock()
+	if e, ok := p.sessions.get(key, p.now()); ok {
 		return e.id
 	}
-	p.mu.Unlock()
-
 	e := p.callGitLab(token)
 	e.expires = p.now().Add(p.ttl())
-
-	p.mu.Lock()
-	if p.byToken == nil {
-		p.byToken = map[string]ssoEntry{}
-	}
-	p.byToken[key] = e
-	if e.ok {
-		if p.admins == nil {
-			p.admins = map[string]time.Time{}
-		}
-		if e.admin {
-			p.admins[e.id.User] = e.expires
-		} else {
-			delete(p.admins, e.id.User)
-		}
-	}
-	p.mu.Unlock()
+	p.sessions.put(key, e)
 	return e.id
 }
 
@@ -190,7 +161,5 @@ func (p *GitLabSSO) CanAdmin(id Identity, _ string) bool {
 	if id.Anonymous() {
 		return false
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.now().Before(p.admins[id.User])
+	return p.now().Before(p.sessions.adminUntil(id.User))
 }
