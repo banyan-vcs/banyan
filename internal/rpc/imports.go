@@ -39,7 +39,7 @@ type importResponse struct {
 
 func (s *Server) handleImports(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "POST"}})
+		methodNotAllowed(w, "POST")
 		return
 	}
 	var req importRequest
@@ -67,7 +67,7 @@ func (s *Server) handleImports(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := s.Meta.GetRepo(r.Context(), name); err == nil {
-		writeJSON(w, http.StatusConflict, errEnvelope{Error: errBody{Code: "CONFLICT_REF_CAS", Message: "repository already exists — imports land on fresh names only"}})
+		writeErr(w, http.StatusConflict, "CONFLICT_REF_CAS", "repository already exists — imports land on fresh names only")
 		return
 	}
 	if err := s.Meta.CreateRepo(r.Context(), name, s.Algo); err != nil {
@@ -92,7 +92,7 @@ func (s *Server) handleImports(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		_ = s.Objects.DeleteRepo(context.Background(), name)
 		code, status := importErrStatus(err)
-		writeJSON(w, status, errEnvelope{Error: errBody{Code: code, Message: "import failed: " + err.Error()}})
+		writeErr(w, status, code, "import failed: "+err.Error())
 		return
 	}
 	if res.DefaultBranch != "" && res.DefaultBranch != "main" {

@@ -18,7 +18,7 @@ const minPasswordLen = 8
 
 func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "POST"}})
+		methodNotAllowed(w, "POST")
 		return
 	}
 	id, ok := s.requireIdentity(w, r)
@@ -27,7 +27,7 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	us, ok := s.Meta.(meta.UserStore)
 	if !ok {
-		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "password self-service not available (this deployment fronts another authenticator)"}})
+		writeErr(w, http.StatusNotFound, "NOT_FOUND", "password self-service not available (this deployment fronts another authenticator)")
 		return
 	}
 	var req struct {
@@ -39,20 +39,20 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := us.UserByName(r.Context(), id.User)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "this account's password is not managed here (it lives in the deployment's config file)"}})
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "this account's password is not managed here (it lives in the deployment's config file)")
 		return
 	}
 	if !auth.CheckPassword(u.Password, req.Current) {
-		writeJSON(w, http.StatusForbidden, errEnvelope{Error: errBody{Code: "INVALID_CREDENTIALS", Message: "wrong current password"}})
+		writeErr(w, http.StatusForbidden, "INVALID_CREDENTIALS", "wrong current password")
 		return
 	}
 	if len(req.Next) < minPasswordLen {
-		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "the new password wants at least 8 characters"}})
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "the new password wants at least 8 characters")
 		return
 	}
 	hash, err := auth.HashPassword(req.Next)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, errEnvelope{Error: errBody{Code: "INTERNAL", Message: err.Error()}})
+		writeInternalErr(w, err)
 		return
 	}
 	u.Password = hash

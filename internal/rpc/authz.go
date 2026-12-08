@@ -30,7 +30,7 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request, repo strin
 	}
 	id := s.Auth.Identify(r)
 	if id.Anonymous() || !ac.CanAdmin(id, repo) {
-		writeJSON(w, http.StatusForbidden, errEnvelope{Error: errBody{Code: "FORBIDDEN", Message: "management requires admin"}})
+		writeErr(w, http.StatusForbidden, "FORBIDDEN", "management requires admin")
 		return false
 	}
 	return true
@@ -44,7 +44,7 @@ func (s *Server) requirePush(w http.ResponseWriter, r *http.Request, repo, sub, 
 	}
 	id := s.Auth.Identify(r)
 	if id.Anonymous() || !s.Auth.CanPush(id, repo, sub, branch) {
-		writeJSON(w, http.StatusForbidden, errEnvelope{Error: errBody{Code: "FORBIDDEN", Message: "push permission required"}})
+		writeErr(w, http.StatusForbidden, "FORBIDDEN", "push permission required")
 		return false
 	}
 	return true
@@ -62,7 +62,7 @@ func (s *Server) requireWriteRank(w http.ResponseWriter, r *http.Request) bool {
 	}
 	id := s.Auth.Identify(r)
 	if id.Anonymous() || (id.Scope != "" && meta.ScopeRank(id.Scope) < meta.ScopeRank(meta.ScopeWrite)) {
-		writeJSON(w, http.StatusForbidden, errEnvelope{Error: errBody{Code: "FORBIDDEN", Message: "write-rank credential required"}})
+		writeErr(w, http.StatusForbidden, "FORBIDDEN", "write-rank credential required")
 		return false
 	}
 	return true
@@ -148,13 +148,13 @@ func (s *Server) requireGroupOwner(w http.ResponseWriter, r *http.Request, group
 // credential there — the 501 of login, not a nil dereference.
 func (s *Server) requireIdentity(w http.ResponseWriter, r *http.Request) (auth.Identity, bool) {
 	if s.Auth == nil {
-		writeJSON(w, http.StatusNotImplemented, errEnvelope{Error: errBody{Code: "AUTH_DISABLED", Message: "authorization is off"}})
+		writeErr(w, http.StatusNotImplemented, "AUTH_DISABLED", "authorization is off")
 		return auth.Identity{}, false
 	}
 	id := s.Auth.Identify(r)
 	if id.Anonymous() {
 		w.Header().Set("WWW-Authenticate", `Basic realm="banyan"`)
-		writeJSON(w, http.StatusUnauthorized, errEnvelope{Error: errBody{Code: "UNAUTHORIZED", Message: "authentication required"}})
+		writeErr(w, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
 		return auth.Identity{}, false
 	}
 	return id, true
@@ -174,7 +174,7 @@ func (s *Server) tokenRegistry() meta.TokenRegistry {
 func (s *Server) handleTokens(w http.ResponseWriter, r *http.Request) {
 	tr := s.tokenRegistry()
 	if tr == nil {
-		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "token layer not available (this deployment fronts another authenticator)"}})
+		writeErr(w, http.StatusNotFound, "NOT_FOUND", "token layer not available (this deployment fronts another authenticator)")
 		return
 	}
 	id, ok := s.requireIdentity(w, r)
@@ -217,16 +217,16 @@ func (s *Server) handleTokens(w http.ResponseWriter, r *http.Request) {
 		}
 		plaintext, err := meta.NewTokenPlaintext()
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, errEnvelope{Error: errBody{Code: "INTERNAL", Message: err.Error()}})
+			writeInternalErr(w, err)
 			return
 		}
 		info.Hash = tokenid.Hash(plaintext)
 		if err := info.Valid(); err != nil {
-			writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: err.Error()}})
+			writeErr(w, http.StatusBadRequest, "INVALID_ARG", err.Error())
 			return
 		}
 		if err := tr.PutToken(r.Context(), info); err != nil {
-			writeJSON(w, http.StatusInternalServerError, errEnvelope{Error: errBody{Code: "INTERNAL", Message: err.Error()}})
+			writeInternalErr(w, err)
 			return
 		}
 		_, _ = tr.DeleteExpiredTokens(r.Context(), time.Now().Unix()) // lazy hygiene: sessions mint on every re-auth
@@ -242,7 +242,7 @@ func (s *Server) handleTokens(w http.ResponseWriter, r *http.Request) {
 		}
 		toks, err := tr.ListTokens(r.Context(), user)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, errEnvelope{Error: errBody{Code: "INTERNAL", Message: err.Error()}})
+			writeInternalErr(w, err)
 			return
 		}
 		if toks == nil {
@@ -260,11 +260,11 @@ func (s *Server) handleTokens(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := tr.RevokeToken(r.Context(), hash); err != nil {
-			writeJSON(w, http.StatusInternalServerError, errEnvelope{Error: errBody{Code: "INTERNAL", Message: err.Error()}})
+			writeInternalErr(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"revoked": true})
 	default:
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "POST list, GET list, DELETE /<hash>"}})
+		methodNotAllowed(w, "POST list, GET list, DELETE /<hash>")
 	}
 }

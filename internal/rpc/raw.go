@@ -19,7 +19,7 @@ import (
 // the web origin (as an <img> it never runs scripts either way).
 func (s *Server) handleRaw(w http.ResponseWriter, r *http.Request, parts []string) {
 	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "GET only"}})
+		methodNotAllowed(w, "GET only")
 		return
 	}
 	q := r.URL.Query()
@@ -32,7 +32,7 @@ func (s *Server) handleRaw(w http.ResponseWriter, r *http.Request, parts []strin
 		return
 	}
 	if res.Type != "blob" {
-		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: file + " is not a file"}})
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", file+" is not a file")
 		return
 	}
 	_, data, err := s.Svc.GetObject(r.Context(), parts[0], res.OID)

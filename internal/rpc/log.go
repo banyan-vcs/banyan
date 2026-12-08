@@ -5,7 +5,6 @@ import (
 	"strconv"
 
 	"github.com/banyan-vcs/banyan/internal/model"
-	"github.com/banyan-vcs/banyan/internal/service"
 )
 
 // handleLog: GET /api/v1/log?repo=<r>&rev=<branch>&path=/a/b&limit=20[&from=<oid>]
@@ -14,7 +13,7 @@ import (
 func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 	repo := r.URL.Query().Get("repo")
 	if repo == "" {
-		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "repo required"}})
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "repo required")
 		return
 	}
 	limit := 20
@@ -32,9 +31,7 @@ func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 		writeServiceErr(w, err)
 		return
 	}
-	if entries == nil {
-		entries = []service.LogEntry{}
-	}
+	entries = nonNil(entries)
 	le := make([]logEntry, len(entries))
 	for i, e := range entries {
 		le[i] = logEntry(e)

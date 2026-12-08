@@ -35,7 +35,7 @@ func (s *Server) actingUser(w http.ResponseWriter, r *http.Request) (string, boo
 	}
 	id := s.Auth.Identify(r)
 	if id.Anonymous() {
-		writeJSON(w, http.StatusUnauthorized, errEnvelope{Error: errBody{Code: "UNAUTHENTICATED", Message: "login first"}})
+		writeErr(w, http.StatusUnauthorized, "UNAUTHENTICATED", "login first")
 		return "", false
 	}
 	return id.User, true
@@ -120,12 +120,12 @@ func (s *Server) refuseRule(w http.ResponseWriter, repo, ref string, anchor mode
 // base + tree merge) and stays on the detail page.
 func (s *Server) handleMergeRequestsAll(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "GET"}})
+		methodNotAllowed(w, "GET")
 		return
 	}
 	st, ok := s.Meta.(meta.MergeRequestStore)
 	if !ok {
-		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "merge requests not available on this deployment's metadata plane"}})
+		writeErr(w, http.StatusNotFound, "NOT_FOUND", "merge requests not available on this deployment's metadata plane")
 		return
 	}
 	repos, err := s.Svc.ListRepos(r.Context())
@@ -237,9 +237,7 @@ func (s *Server) handleMergeRequests(w http.ResponseWriter, r *http.Request, par
 				writeServiceErr(w, err)
 				return
 			}
-			if comments == nil {
-				comments = []meta.MergeRequestComment{}
-			}
+			comments = nonNil(comments)
 			writeJSON(w, http.StatusOK, map[string]any{"comments": comments, "approval_events": approvals})
 			return
 		}
@@ -282,7 +280,7 @@ func (s *Server) handleMergeRequests(w http.ResponseWriter, r *http.Request, par
 		}
 		id, err := strconv.ParseInt(rest[2], 10, 64)
 		if err != nil || id <= 0 {
-			writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "comment id must be a positive integer"}})
+			writeErr(w, http.StatusBadRequest, "INVALID_ARG", "comment id must be a positive integer")
 			return
 		}
 		var req struct {
@@ -398,8 +396,7 @@ func (s *Server) handleMergeRequests(w http.ResponseWriter, r *http.Request, par
 		writeJSON(w, http.StatusOK, mergeRequest)
 
 	default:
-		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND",
-			Message: "want /repos/<repo>/merge-requests[/<iid>[/approve|merge|close|reopen|comments[/<id>/resolve]|review]]"}})
+		writeErr(w, http.StatusNotFound, "NOT_FOUND", "want /repos/<repo>/merge-requests[/<iid>[/approve|merge|close|reopen|comments[/<id>/resolve]|review]]")
 	}
 }
 
@@ -423,7 +420,7 @@ func (s *Server) handleBranchRules(w http.ResponseWriter, r *http.Request, parts
 	repo := parts[0]
 	rs, ok := s.Meta.(meta.BranchRuleStore)
 	if !ok {
-		writeJSON(w, http.StatusNotImplemented, errEnvelope{Error: errBody{Code: "NO_STORE", Message: "branch rules not available"}})
+		writeErr(w, http.StatusNotImplemented, "NO_STORE", "branch rules not available")
 		return
 	}
 	if _, err := s.Meta.GetRepo(r.Context(), repo); err != nil {
@@ -435,7 +432,7 @@ func (s *Server) handleBranchRules(w http.ResponseWriter, r *http.Request, parts
 	}
 	anchor, ok := subAnchor(r.URL.Query().Get("sub"))
 	if !ok {
-		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "sub: want a directory path such as /lib"}})
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "sub: want a directory path such as /lib")
 		return
 	}
 	branch := ""
@@ -458,9 +455,7 @@ func (s *Server) handleBranchRules(w http.ResponseWriter, r *http.Request, parts
 			}
 			rules = own
 		}
-		if rules == nil {
-			rules = []meta.BranchRule{}
-		}
+		rules = nonNil(rules)
 		writeJSON(w, http.StatusOK, map[string]any{"repo": repo, "rules": rules})
 
 	case branch != "" && r.Method == http.MethodPut:
@@ -501,13 +496,11 @@ func (s *Server) handleBranchRules(w http.ResponseWriter, r *http.Request, parts
 			return
 		}
 		if req.Level != nil {
-			writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG",
-				Message: "level is read off direct_push: name direct_push, delete, force_push or approvals"}})
+			writeErr(w, http.StatusBadRequest, "INVALID_ARG", "level is read off direct_push: name direct_push, delete, force_push or approvals")
 			return
 		}
 		if req.DirectPush == nil && req.Delete == nil && req.ForcePush == nil && req.Approvals == nil {
-			writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG",
-				Message: "name a setting to change: direct_push, delete, force_push or approvals"}})
+			writeErr(w, http.StatusBadRequest, "INVALID_ARG", "name a setting to change: direct_push, delete, force_push or approvals")
 			return
 		}
 		// Only a rule that exists: one that does not answers 404, and PUT
@@ -522,7 +515,7 @@ func (s *Server) handleBranchRules(w http.ResponseWriter, r *http.Request, parts
 			if anchor.IsRoot() {
 				where = ""
 			}
-			writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "no rule on " + branch + where}})
+			writeErr(w, http.StatusNotFound, "NOT_FOUND", "no rule on "+branch+where)
 			return
 		}
 		if req.DirectPush != nil {
@@ -549,7 +542,7 @@ func (s *Server) handleBranchRules(w http.ResponseWriter, r *http.Request, parts
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	default:
-		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "want /repos/<repo>/branch-rules[/<branch>]"}})
+		writeErr(w, http.StatusNotFound, "NOT_FOUND", "want /repos/<repo>/branch-rules[/<branch>]")
 	}
 }
 
@@ -591,7 +584,7 @@ func (s *Server) actingRead(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	if s.Auth.Identify(r).Anonymous() {
-		writeJSON(w, http.StatusUnauthorized, errEnvelope{Error: errBody{Code: "UNAUTHENTICATED", Message: "login first"}})
+		writeErr(w, http.StatusUnauthorized, "UNAUTHENTICATED", "login first")
 		return false
 	}
 	return true
@@ -600,7 +593,7 @@ func (s *Server) actingRead(w http.ResponseWriter, r *http.Request) bool {
 func parseIid(w http.ResponseWriter, s string) (int64, bool) {
 	iid, err := strconv.ParseInt(s, 10, 64)
 	if err != nil || iid <= 0 {
-		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "merge request id must be a positive integer"}})
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "merge request id must be a positive integer")
 		return 0, false
 	}
 	return iid, true

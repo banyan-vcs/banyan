@@ -21,11 +21,11 @@ func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	repo, from, to := q.Get("repo"), q.Get("from"), q.Get("to")
 	if repo == "" || from == "" || to == "" {
-		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "repo, from and to required"}})
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "repo, from and to required")
 		return
 	}
 	if s.DiffBlame == nil {
-		writeJSON(w, http.StatusNotImplemented, errEnvelope{Error: errBody{Code: "NOT_IMPLEMENTED", Message: "diff/blame engine not configured"}})
+		writeErr(w, http.StatusNotImplemented, "NOT_IMPLEMENTED", "diff/blame engine not configured")
 		return
 	}
 	text, err := s.DiffBlame.DiffText(r.Context(), repo, from, to, q.Get("path"))
@@ -43,11 +43,11 @@ func (s *Server) handleBlame(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	repo, rev, path := q.Get("repo"), q.Get("rev"), q.Get("path")
 	if repo == "" || rev == "" || path == "" {
-		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "repo, rev and path required"}})
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "repo, rev and path required")
 		return
 	}
 	if s.DiffBlame == nil {
-		writeJSON(w, http.StatusNotImplemented, errEnvelope{Error: errBody{Code: "NOT_IMPLEMENTED", Message: "diff/blame engine not configured"}})
+		writeErr(w, http.StatusNotImplemented, "NOT_IMPLEMENTED", "diff/blame engine not configured")
 		return
 	}
 	text, err := s.DiffBlame.BlameText(r.Context(), repo, rev, path)

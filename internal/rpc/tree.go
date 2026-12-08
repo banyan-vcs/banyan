@@ -13,7 +13,7 @@ func (s *Server) handleTree(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	repo := q.Get("repo")
 	if repo == "" {
-		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "repo required"}})
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "repo required")
 		return
 	}
 	entries, err := s.Svc.ListTreeEntries(r.Context(), service.ResolveRequest{
@@ -26,9 +26,7 @@ func (s *Server) handleTree(w http.ResponseWriter, r *http.Request) {
 		writeServiceErr(w, err)
 		return
 	}
-	if entries == nil {
-		entries = []service.TreeEntryItem{}
-	}
+	entries = nonNil(entries)
 	writeJSON(w, http.StatusOK, treeResponse{
 		Repo: repo, Rev: q.Get("rev"), Path: q.Get("path"),
 		Count: len(entries), Entries: entries,

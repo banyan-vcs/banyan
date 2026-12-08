@@ -17,7 +17,7 @@ import (
 
 func (s *Server) handleMyAvatar(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPut {
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "PUT"}})
+		methodNotAllowed(w, "PUT")
 		return
 	}
 	user, ok := s.actingUser(w, r)
@@ -33,16 +33,16 @@ func (s *Server) handleMyAvatar(w http.ResponseWriter, r *http.Request) {
 	// Shape-check before the store round-trip so a bogus scheme answers
 	// INVALID_ARG, not the users seam's generic refusal.
 	if req.AvatarURL != "" && !strings.HasPrefix(req.AvatarURL, "data:image/") && !strings.HasPrefix(req.AvatarURL, "https://") {
-		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "avatar must be a data:image/ or https:// URL (or empty to clear)"}})
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "avatar must be a data:image/ or https:// URL (or empty to clear)")
 		return
 	}
 	if len(req.AvatarURL) > meta.MaxAvatarURL {
-		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "avatar too large — resize it smaller (a 64px round-trip is plenty)"}})
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "avatar too large — resize it smaller (a 64px round-trip is plenty)")
 		return
 	}
 	us, ok := s.Meta.(meta.UserStore)
 	if !ok {
-		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NO_STORE", Message: "accounts not available on this deployment's metadata plane"}})
+		writeErr(w, http.StatusNotFound, "NO_STORE", "accounts not available on this deployment's metadata plane")
 		return
 	}
 	u, err := us.UserByName(r.Context(), user)
@@ -63,7 +63,7 @@ func (s *Server) handleMyAvatar(w http.ResponseWriter, r *http.Request) {
 // name-initial default — not a server fault.
 func writeUserUnknown(w http.ResponseWriter, err error) {
 	if errors.Is(err, meta.ErrUserUnknown) {
-		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "no account row for this user — config-file accounts keep the name-initial default"}})
+		writeErr(w, http.StatusNotFound, "NOT_FOUND", "no account row for this user — config-file accounts keep the name-initial default")
 		return
 	}
 	writeServiceErr(w, err)
@@ -73,7 +73,7 @@ func writeUserUnknown(w http.ResponseWriter, err error) {
 // posture the other listings keep (authenticated on an authed plane).
 func (s *Server) handleUserAvatar(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "GET"}})
+		methodNotAllowed(w, "GET")
 		return
 	}
 	if !s.actingRead(w, r) {
@@ -82,12 +82,12 @@ func (s *Server) handleUserAvatar(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/api/v1/users/")
 	name = strings.TrimSuffix(name, "/avatar")
 	if name == "" || strings.Contains(name, "/") {
-		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "want /api/v1/users/<name>/avatar"}})
+		writeErr(w, http.StatusNotFound, "NOT_FOUND", "want /api/v1/users/<name>/avatar")
 		return
 	}
 	us, ok := s.Meta.(meta.UserStore)
 	if !ok {
-		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NO_STORE", Message: "accounts not available on this deployment's metadata plane"}})
+		writeErr(w, http.StatusNotFound, "NO_STORE", "accounts not available on this deployment's metadata plane")
 		return
 	}
 	u, err := us.UserByName(r.Context(), name)

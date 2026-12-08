@@ -27,7 +27,7 @@ func (s *Server) groupStore() meta.GroupStore {
 func (s *Server) handleGroups(w http.ResponseWriter, r *http.Request) {
 	gs := s.groupStore()
 	if gs == nil {
-		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "groups not available on this deployment's metadata plane"}})
+		writeErr(w, http.StatusNotFound, "NOT_FOUND", "groups not available on this deployment's metadata plane")
 		return
 	}
 	switch r.Method {
@@ -81,7 +81,7 @@ func (s *Server) handleGroups(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleRepoGroup(w http.ResponseWriter, r *http.Request, repo string) {
 	gs := s.groupStore()
 	if gs == nil {
-		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "groups not available on this deployment's metadata plane"}})
+		writeErr(w, http.StatusNotFound, "NOT_FOUND", "groups not available on this deployment's metadata plane")
 		return
 	}
 	switch r.Method {
@@ -116,7 +116,7 @@ func (s *Server) handleRepoGroup(w http.ResponseWriter, r *http.Request, repo st
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"repo": repo, "group": req.Group})
 	default:
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "GET or PUT"}})
+		methodNotAllowed(w, "GET or PUT")
 	}
 }
 
@@ -124,21 +124,21 @@ func (s *Server) handleRepoGroup(w http.ResponseWriter, r *http.Request, repo st
 func (s *Server) handleGroupSub(w http.ResponseWriter, r *http.Request) {
 	gs := s.groupStore()
 	if gs == nil {
-		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "groups not available on this deployment's metadata plane"}})
+		writeErr(w, http.StatusNotFound, "NOT_FOUND", "groups not available on this deployment's metadata plane")
 		return
 	}
 	name := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/groups/"), "/")
 	// The member table rides one segment deeper: /api/v1/groups/<name>/members.
 	if rest, ok := strings.CutSuffix(name, "/members"); ok {
 		if rest == "" || strings.Contains(rest, "/") {
-			writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "want /api/v1/groups/<name>/members"}})
+			writeErr(w, http.StatusNotFound, "NOT_FOUND", "want /api/v1/groups/<name>/members")
 			return
 		}
 		s.handleGroupMembers(w, r, rest)
 		return
 	}
 	if name == "" || strings.Contains(name, "/") {
-		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "want /api/v1/groups/<name>"}})
+		writeErr(w, http.StatusNotFound, "NOT_FOUND", "want /api/v1/groups/<name>")
 		return
 	}
 	switch r.Method {
@@ -152,6 +152,6 @@ func (s *Server) handleGroupSub(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	default:
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "DELETE"}})
+		methodNotAllowed(w, "DELETE")
 	}
 }

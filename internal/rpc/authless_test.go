@@ -31,10 +31,10 @@ func TestSelfServiceWithoutAuth(t *testing.T) {
 		{http.MethodDelete, "/api/v1/auth/tokens/abc"},
 		{http.MethodGet, "/api/v1/auth/ssh-keys"},
 		{http.MethodPost, "/api/v1/auth/ssh-keys"},
-			{http.MethodDelete, "/api/v1/auth/ssh-keys?fingerprint=abc"},
-			{http.MethodPost, "/api/v1/auth/password"},
-			{http.MethodPost, "/api/v1/auth/cli-session"},
-		} {
+		{http.MethodDelete, "/api/v1/auth/ssh-keys?fingerprint=abc"},
+		{http.MethodPost, "/api/v1/auth/password"},
+		{http.MethodPost, "/api/v1/auth/cli-session"},
+	} {
 		rec := httptest.NewRecorder()
 		require.NotPanics(t, func() { mux.ServeHTTP(rec, httptest.NewRequest(probe[0], probe[1], nil)) }, probe)
 		assert.Equal(t, http.StatusNotImplemented, rec.Code, probe)

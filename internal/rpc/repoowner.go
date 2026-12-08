@@ -42,7 +42,7 @@ func (s *Server) handleRepoOwner(w http.ResponseWriter, r *http.Request, repo st
 		// check it against the deployment's users — which names can log in
 		// is the policy stack's affair, and not every stack can say.
 		if strings.ContainsAny(req.Owner, " \t\r\n") {
-			writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "owner: a user name, no whitespace; empty clears it"}})
+			writeErr(w, http.StatusBadRequest, "INVALID_ARG", "owner: a user name, no whitespace; empty clears it")
 			return
 		}
 		if info.Owner == "" {
@@ -69,7 +69,7 @@ func (s *Server) handleRepoOwner(w http.ResponseWriter, r *http.Request, repo st
 		info.Owner = req.Owner
 		s.writeRepoOwner(w, r, info)
 	default:
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "GET or PUT"}})
+		methodNotAllowed(w, "GET or PUT")
 	}
 }
 

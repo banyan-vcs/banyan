@@ -19,7 +19,7 @@ import (
 
 func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "POST"}})
+		methodNotAllowed(w, "POST")
 		return
 	}
 	if !s.requireAdmin(w, r, "") {
@@ -27,7 +27,7 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	us, ok := s.Meta.(meta.UserStore)
 	if !ok {
-		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "the account table is not available (this deployment fronts another authenticator)"}})
+		writeErr(w, http.StatusNotFound, "NOT_FOUND", "the account table is not available (this deployment fronts another authenticator)")
 		return
 	}
 	var req struct {
@@ -37,20 +37,20 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(req.User) == "" {
-		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "user required"}})
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "user required")
 		return
 	}
 	u, err := us.UserByName(r.Context(), req.User)
 	if err != nil {
 		// Config-file accounts and unknown names are both "not in the
 		// table" — the admin cannot reset what this server does not own.
-		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "no server-managed account named " + req.User}})
+		writeErr(w, http.StatusNotFound, "NOT_FOUND", "no server-managed account named "+req.User)
 		return
 	}
 	plain := auth.RandomPassword()
 	hash, err := auth.HashPassword(plain)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, errEnvelope{Error: errBody{Code: "INTERNAL", Message: err.Error()}})
+		writeInternalErr(w, err)
 		return
 	}
 	u.Password = hash
@@ -72,7 +72,7 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 // the console can force the password page).
 func (s *Server) handleWhoami(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "GET"}})
+		methodNotAllowed(w, "GET")
 		return
 	}
 	// Without an auth service nobody is behind any credential. The CLI
@@ -110,6 +110,6 @@ func (s *Server) requireNoPasswordReset(w http.ResponseWriter, r *http.Request) 
 	if id.Anonymous() || !s.mustChangeOf(r, id.User) {
 		return true
 	}
-	writeJSON(w, http.StatusForbidden, errEnvelope{Error: errBody{Code: "PASSWORD_CHANGE_REQUIRED", Message: "your password was reset by an administrator — choose a new one (Settings → Profile) before minting credentials"}})
+	writeErr(w, http.StatusForbidden, "PASSWORD_CHANGE_REQUIRED", "your password was reset by an administrator — choose a new one (Settings → Profile) before minting credentials")
 	return false
 }

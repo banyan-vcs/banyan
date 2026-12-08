@@ -22,7 +22,7 @@ func (s *Server) memberStore() meta.MemberStore {
 }
 
 func membersUnavailable(w http.ResponseWriter) {
-	writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "member management not available on this deployment's metadata plane"}})
+	writeErr(w, http.StatusNotFound, "NOT_FOUND", "member management not available on this deployment's metadata plane")
 }
 
 // memberBody is the PUT shape for both tables: rank "" removes the member.
@@ -46,9 +46,7 @@ func (s *Server) handleGroupMembers(w http.ResponseWriter, r *http.Request, grou
 			writeServiceErr(w, err)
 			return
 		}
-		if members == nil {
-			members = []meta.Member{}
-		}
+		members = nonNil(members)
 		writeJSON(w, http.StatusOK, map[string]any{"group": group, "members": members})
 	case http.MethodPut:
 		var req memberBody
@@ -70,7 +68,7 @@ func (s *Server) handleGroupMembers(w http.ResponseWriter, r *http.Request, grou
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"group": group, "user": req.User, "rank": req.Rank})
 	default:
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "GET or PUT"}})
+		methodNotAllowed(w, "GET or PUT")
 	}
 }
 
@@ -101,12 +99,8 @@ func (s *Server) handleRepoMembers(w http.ResponseWriter, r *http.Request, repo 
 			writeServiceErr(w, err)
 			return
 		}
-		if effective == nil {
-			effective = []meta.EffectiveMember{}
-		}
-		if direct == nil {
-			direct = []meta.Member{}
-		}
+		effective = nonNil(effective)
+		direct = nonNil(direct)
 		writeJSON(w, http.StatusOK, map[string]any{"repo": repo, "members": effective, "direct": direct})
 	case http.MethodPut:
 		var req memberBody
@@ -128,6 +122,6 @@ func (s *Server) handleRepoMembers(w http.ResponseWriter, r *http.Request, repo 
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"repo": repo, "user": req.User, "rank": req.Rank})
 	default:
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "GET or PUT"}})
+		methodNotAllowed(w, "GET or PUT")
 	}
 }

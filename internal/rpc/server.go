@@ -13,9 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-
 	"github.com/banyan-vcs/banyan/internal/auth"
 	"github.com/banyan-vcs/banyan/internal/cliproto"
 	"github.com/banyan-vcs/banyan/internal/meta"
@@ -101,7 +98,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 // notFound is what an unknown API path answers, whatever plane embeds the
 // server: a failure a client can branch on.
 func notFound(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "no such endpoint"}})
+	writeErr(w, http.StatusNotFound, "NOT_FOUND", "no such endpoint")
 }
 
 // authn wraps a handler with the authentication requirement (no-op without
@@ -129,78 +126,17 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.Auth == nil {
-		writeJSON(w, http.StatusNotImplemented, errEnvelope{Error: errBody{Code: "AUTH_DISABLED", Message: "authorization is off"}})
+		writeErr(w, http.StatusNotImplemented, "AUTH_DISABLED", "authorization is off")
 		return
 	}
 	check := r.Clone(r.Context())
 	check.Header.Set("Authorization",
 		"Basic "+base64.StdEncoding.EncodeToString([]byte(req.User+":"+req.Password)))
 	if s.Auth.Identify(check).Anonymous() {
-		writeJSON(w, http.StatusUnauthorized, errEnvelope{Error: errBody{Code: "INVALID_CREDENTIALS", Message: "wrong user or password"}})
+		writeErr(w, http.StatusUnauthorized, "INVALID_CREDENTIALS", "wrong user or password")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"user": req.User, "mustChange": s.mustChangeOf(r, req.User)})
-}
-
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
-// --- error envelope (docs/gateway/service-api.md §3.2): code → HTTP status here, CLI exit code client-side ---
-
-type errBody struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Data    any    `json:"data,omitempty"`
-}
-
-type errEnvelope struct {
-	Error errBody `json:"error"`
-}
-
-func statusFor(code string) int {
-	switch code {
-	case "CONFLICT_BASE_MOVED", "CONFLICT_REF_CAS", "CONFLICT_SYNC_CONFLICT", "CONFLICT_MERGE_REQUEST", "CONFLICT_GROUP", "CONFLICT_REPO_NAME", "CONFLICT_REPO_RENAMING":
-		return http.StatusConflict
-	case "SYNC_UNSUPPORTED", "FORCE_REQUIRED":
-		return http.StatusBadRequest
-	case "NOT_FOUND":
-		return http.StatusNotFound
-	case "INVALID_ARG":
-		return http.StatusBadRequest
-	default:
-		return http.StatusInternalServerError
-	}
-}
-
-// writeServiceErr answers a failed operation with its code. The gitaly
-// engines (diff, blame) speak in gRPC statuses: the status's code is read
-// first, so a revision that is not there is a 404 in the engine's own
-// words rather than a 500 in the status's framing.
-func writeServiceErr(w http.ResponseWriter, err error) {
-	if st, ok := status.FromError(err); ok && st.Code() != codes.OK {
-		code := "INTERNAL"
-		switch st.Code() {
-		case codes.NotFound:
-			code = "NOT_FOUND"
-		case codes.InvalidArgument, codes.OutOfRange, codes.FailedPrecondition:
-			code = "INVALID_ARG"
-		}
-		writeJSON(w, statusFor(code), errEnvelope{Error: errBody{Code: code, Message: st.Message()}})
-		return
-	}
-	code, data := service.Translate(err)
-	writeJSON(w, statusFor(code), errEnvelope{Error: errBody{Code: code, Message: err.Error(), Data: data}})
-}
-
-func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<20)).Decode(v); err != nil {
-		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: err.Error()}})
-		return false
-	}
-	return true
 }
 
 // --- POST /api/v1/objects: batch per-object locate (lazy backfill, docs/gateway/git-compat.md §4) ---
@@ -229,7 +165,7 @@ func (s *Server) handleObjects(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		s.objectsLocate(w, r)
 	default:
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "GET or POST"}})
+		methodNotAllowed(w, "GET or POST")
 	}
 }
 
@@ -238,7 +174,7 @@ func (s *Server) handleObjects(w http.ResponseWriter, r *http.Request) {
 func (s *Server) objectsGet(w http.ResponseWriter, r *http.Request) {
 	repo, oid := r.URL.Query().Get("repo"), model.OID(r.URL.Query().Get("oid"))
 	if repo == "" || oid.IsZero() {
-		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "repo and oid required"}})
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "repo and oid required")
 		return
 	}
 	t, data, err := s.Svc.GetObject(r.Context(), repo, oid)
@@ -299,7 +235,7 @@ func (s *Server) handleObjectsContent(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.Header.Get("Content-Type"), cliproto.ContentTypeObjects) {
 		repo, objs, err := cliproto.ParseObjectsFrame(r.Body)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_BODY", Message: err.Error()}})
+			writeErr(w, http.StatusBadRequest, "INVALID_BODY", err.Error())
 			return
 		}
 		if err := s.Svc.PutObjects(r.Context(), repo, putObjectsFromFrame(objs)); err != nil {
@@ -360,13 +296,13 @@ func (s *Server) handleProto(w http.ResponseWriter, r *http.Request) {
 // able to upgrade itself here (credentials only ever narrow).
 func (s *Server) handleCLISession(w http.ResponseWriter, r *http.Request) {
 	if s.Auth == nil {
-		writeJSON(w, http.StatusNotImplemented, errEnvelope{Error: errBody{Code: "AUTH_DISABLED", Message: "authorization is off"}})
+		writeErr(w, http.StatusNotImplemented, "AUTH_DISABLED", "authorization is off")
 		return
 	}
 	id := s.Auth.Identify(r)
 	if id.Anonymous() {
 		w.Header().Set("WWW-Authenticate", `Basic realm="banyan"`)
-		writeJSON(w, http.StatusUnauthorized, errEnvelope{Error: errBody{Code: "UNAUTHENTICATED", Message: "login first"}})
+		writeErr(w, http.StatusUnauthorized, "UNAUTHENTICATED", "login first")
 		return
 	}
 	if !s.requireWriteRank(w, r) {
@@ -374,7 +310,7 @@ func (s *Server) handleCLISession(w http.ResponseWriter, r *http.Request) {
 	}
 	reg, ok := s.Meta.(meta.TokenRegistry)
 	if !ok {
-		writeJSON(w, http.StatusNotImplemented, errEnvelope{Error: errBody{Code: "NO_TOKEN_REGISTRY", Message: "this deployment owns no token registry"}})
+		writeErr(w, http.StatusNotImplemented, "NO_TOKEN_REGISTRY", "this deployment owns no token registry")
 		return
 	}
 	var req struct {
@@ -404,7 +340,7 @@ func (s *Server) handleObjectsBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Repo == "" || len(req.OIDs) == 0 {
-		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "repo and oids required"}})
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "repo and oids required")
 		return
 	}
 	var records []cliproto.ObjectRecord
@@ -427,7 +363,7 @@ func (s *Server) handleObjectsBatch(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleTimelines(w http.ResponseWriter, r *http.Request) {
 	repo := r.URL.Query().Get("repo")
 	if repo == "" {
-		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "repo required"}})
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "repo required")
 		return
 	}
 	tls, err := s.Svc.Timelines(r.Context(), repo)
@@ -446,11 +382,11 @@ func (s *Server) handleTimelines(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSubtrees(w http.ResponseWriter, r *http.Request) {
 	repo := r.URL.Query().Get("repo")
 	if repo == "" {
-		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "repo required"}})
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "repo required")
 		return
 	}
 	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "GET"}})
+		methodNotAllowed(w, "GET")
 		return
 	}
 	subs, err := s.Svc.Subtrees(r.Context(), repo)
@@ -513,9 +449,7 @@ func (s *Server) handleFetchTrees(w http.ResponseWriter, r *http.Request) {
 	if res.Blobs == nil {
 		res.Blobs = map[string][]byte{}
 	}
-	if res.Pending == nil {
-		res.Pending = []string{}
-	}
+	res.Pending = nonNil(res.Pending)
 	// Binary framing on request ("format":"bin") — the thin CLI's dominant
 	// transfer drops JSON's base64 +33% (docs/operations/performance.md P1-2). JSON stays default.
 	// "binz" is the v2 framing: per-record zlib + delta records (§9 A1+C) —
@@ -649,7 +583,7 @@ func (s *Server) handleRefs(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		repo, sub := r.URL.Query().Get("repo"), r.URL.Query().Get("sub")
 		if repo == "" {
-			writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "repo required"}})
+			writeErr(w, http.StatusBadRequest, "INVALID_ARG", "repo required")
 			return
 		}
 		refs, err := s.Svc.ListRefs(r.Context(), repo, sub)
@@ -724,7 +658,7 @@ func (s *Server) handleRefs(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	default:
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "GET or POST"}})
+		methodNotAllowed(w, "GET or POST")
 	}
 }
 
@@ -758,11 +692,11 @@ func (s *Server) handleRepos(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if req.Name == "" || strings.Contains(req.Name, "/") {
-			writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "name required, single path segment"}})
+			writeErr(w, http.StatusBadRequest, "INVALID_ARG", "name required, single path segment")
 			return
 		}
 		if req.Parent == req.Name {
-			writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "a repo cannot be its own parent"}})
+			writeErr(w, http.StatusBadRequest, "INVALID_ARG", "a repo cannot be its own parent")
 			return
 		}
 		// A metadata-plane write: scoped credentials need write rank
@@ -802,7 +736,7 @@ func (s *Server) handleRepos(w http.ResponseWriter, r *http.Request) {
 		if req.Group != "" {
 			if gs := s.groupStore(); gs == nil {
 				_ = s.Meta.DeleteRepo(r.Context(), req.Name)
-				writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "groups not available on this deployment's metadata plane"}})
+				writeErr(w, http.StatusNotFound, "NOT_FOUND", "groups not available on this deployment's metadata plane")
 				return
 			} else if err := gs.SetRepoGroup(r.Context(), req.Name, req.Group); err != nil {
 				_ = s.Meta.DeleteRepo(r.Context(), req.Name)
@@ -839,7 +773,7 @@ func (s *Server) handleRepos(w http.ResponseWriter, r *http.Request) {
 // misspelled the name.
 func (s *Server) handleRepoDelete(w http.ResponseWriter, r *http.Request, repo string) {
 	if r.Method != http.MethodDelete {
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "DELETE"}})
+		methodNotAllowed(w, "DELETE")
 		return
 	}
 	if !s.requireAdmin(w, r, repo) {
@@ -881,7 +815,7 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(parts) != 2 || (parts[1] != "placement" && parts[1] != "rename" && parts[1] != "force-push" && parts[1] != "size" && parts[1] != "hooks" && parts[1] != "subtree-access" && parts[1] != "parent" && parts[1] != "group" && parts[1] != "description" && parts[1] != "owner") {
-		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "want /api/v1/repos/<repo>/(placement|rename|force-push|size|hooks|subtree-access|parent|group|description|owner|members|raw/<path>)"}})
+		writeErr(w, http.StatusNotFound, "NOT_FOUND", "want /api/v1/repos/<repo>/(placement|rename|force-push|size|hooks|subtree-access|parent|group|description|owner|members|raw/<path>)")
 		return
 	}
 	// Repo management is admin territory (docs/gateway/authorization.md §5); size stays a plain
@@ -929,7 +863,7 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, http.StatusOK, map[string]string{"repo": parts[0], "description": req.Description})
 		default:
-			writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "GET or PUT"}})
+			methodNotAllowed(w, "GET or PUT")
 		}
 		return
 	}
@@ -958,7 +892,7 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, http.StatusOK, map[string]string{"repo": parts[0], "parent": req.Parent})
 		default:
-			writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "GET or PUT"}})
+			methodNotAllowed(w, "GET or PUT")
 		}
 		return
 	}
@@ -983,7 +917,7 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 			// Asked here, not left to the store: its refusal is plain
 			// text no table translates, and read as INTERNAL it was.
 			if err := hook.Valid(); err != nil {
-				writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: err.Error()}})
+				writeErr(w, http.StatusBadRequest, "INVALID_ARG", err.Error())
 				return
 			}
 			if err := s.Meta.SetHook(r.Context(), repo, hook); err != nil {
@@ -994,7 +928,7 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 		case http.MethodDelete:
 			id := r.URL.Query().Get("id")
 			if id == "" {
-				writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "id query parameter required"}})
+				writeErr(w, http.StatusBadRequest, "INVALID_ARG", "id query parameter required")
 				return
 			}
 			if err := s.Meta.DeleteHook(r.Context(), repo, id); err != nil {
@@ -1003,7 +937,7 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		default:
-			writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "GET, PUT or DELETE"}})
+			methodNotAllowed(w, "GET, PUT or DELETE")
 		}
 		return
 	}
@@ -1015,7 +949,7 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 		// precedent).
 		rs, ok := s.Meta.(meta.SubtreeRuleStore)
 		if !ok {
-			writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "subtree rules not available on this deployment's metadata plane"}})
+			writeErr(w, http.StatusNotFound, "NOT_FOUND", "subtree rules not available on this deployment's metadata plane")
 			return
 		}
 		repo := parts[0]
@@ -1036,7 +970,7 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if err := rule.Valid(); err != nil {
-				writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: err.Error()}})
+				writeErr(w, http.StatusBadRequest, "INVALID_ARG", err.Error())
 				return
 			}
 			if err := rs.SetSubtreeRule(r.Context(), repo, rule); err != nil {
@@ -1047,7 +981,7 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 		case http.MethodDelete:
 			path := r.URL.Query().Get("path")
 			if !meta.ValidSubtreePath(path) {
-				writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "path query parameter required (anchor form: / or /a/b)"}})
+				writeErr(w, http.StatusBadRequest, "INVALID_ARG", "path query parameter required (anchor form: / or /a/b)")
 				return
 			}
 			if err := rs.DeleteSubtreeRule(r.Context(), repo, path); err != nil {
@@ -1056,7 +990,7 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		default:
-			writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "GET, PUT or DELETE"}})
+			methodNotAllowed(w, "GET, PUT or DELETE")
 		}
 		return
 	}
@@ -1064,7 +998,7 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 		// Repo-scale statistics (docs/operations/performance.md §6): total pack bytes + pack count —
 		// the number the full-clone budget enforces.
 		if r.Method != http.MethodGet {
-			writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "GET"}})
+			methodNotAllowed(w, "GET")
 			return
 		}
 		bytes, packs, err := s.Svc.RepoSize(r.Context(), parts[0])
@@ -1082,7 +1016,7 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 		// first. Same authentication gate as repo creation (docs/gateway/authorization.md §5 —
 		// fine-grained RPC authz is the listed follow-up).
 		if r.Method != http.MethodPost {
-			writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "POST"}})
+			methodNotAllowed(w, "POST")
 			return
 		}
 		var req struct {
@@ -1092,7 +1026,7 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if req.To == "" || strings.Contains(req.To, "/") {
-			writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "to required, single path segment"}})
+			writeErr(w, http.StatusBadRequest, "INVALID_ARG", "to required, single path segment")
 			return
 		}
 		if err := s.Objects.RenameRepo(r.Context(), repo, req.To); err != nil {
@@ -1128,7 +1062,7 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		default:
-			writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "GET or PUT"}})
+			methodNotAllowed(w, "GET or PUT")
 		}
 		return
 	}
@@ -1153,7 +1087,7 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	default:
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "GET or PUT"}})
+		methodNotAllowed(w, "GET or PUT")
 	}
 }
 
@@ -1172,9 +1106,7 @@ func (s *Server) handleClusterNodes(w http.ResponseWriter, r *http.Request) {
 		writeServiceErr(w, err)
 		return
 	}
-	if nodes == nil {
-		nodes = []meta.NodeInfo{}
-	}
+	nodes = nonNil(nodes)
 	writeJSON(w, http.StatusOK, map[string]any{"cluster": true, "nodes": nodes})
 }
 
@@ -1202,7 +1134,7 @@ func (s *Server) handleMetaBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "POST only"}})
+		methodNotAllowed(w, "POST only")
 		return
 	}
 	var req struct {
@@ -1212,16 +1144,16 @@ func (s *Server) handleMetaBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Path == "" {
-		writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "path required"}})
+		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "path required")
 		return
 	}
 	sql, ok := s.Meta.(*meta.SQLMetaStore)
 	if !ok {
-		writeJSON(w, http.StatusConflict, errEnvelope{Error: errBody{Code: "CONFLICT", Message: "metadata backend does not support in-process backup"}})
+		writeErr(w, http.StatusConflict, "CONFLICT", "metadata backend does not support in-process backup")
 		return
 	}
 	if err := sql.Backup(req.Path); err != nil {
-		writeJSON(w, http.StatusInternalServerError, errEnvelope{Error: errBody{Code: "INTERNAL", Message: err.Error()}})
+		writeInternalErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "path": req.Path})

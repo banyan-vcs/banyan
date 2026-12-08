@@ -32,7 +32,7 @@ func (s *Server) sshKeyStore() meta.SSHKeyStore {
 func (s *Server) handleSSHKeys(w http.ResponseWriter, r *http.Request) {
 	ks := s.sshKeyStore()
 	if ks == nil {
-		writeJSON(w, http.StatusNotFound, errEnvelope{Error: errBody{Code: "NOT_FOUND", Message: "ssh key layer not available (this deployment fronts another authenticator)"}})
+		writeErr(w, http.StatusNotFound, "NOT_FOUND", "ssh key layer not available (this deployment fronts another authenticator)")
 		return
 	}
 	id, ok := s.requireIdentity(w, r)
@@ -43,7 +43,7 @@ func (s *Server) handleSSHKeys(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		keys, err := ks.SSHKeys(r.Context(), id.User)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, errEnvelope{Error: errBody{Code: "INTERNAL", Message: err.Error()}})
+			writeInternalErr(w, err)
 			return
 		}
 		if keys == nil {
@@ -70,7 +70,7 @@ func (s *Server) handleSSHKeys(w http.ResponseWriter, r *http.Request) {
 		}
 		pub, comment, _, rest, err := ssh.ParseAuthorizedKey([]byte(strings.TrimSpace(req.Key)))
 		if err != nil || len(bytes.TrimSpace(rest)) != 0 {
-			writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "not a valid public key — paste exactly one authorized_keys line (algo base64 comment)"}})
+			writeErr(w, http.StatusBadRequest, "INVALID_ARG", "not a valid public key — paste exactly one authorized_keys line (algo base64 comment)")
 			return
 		}
 		key := meta.SSHKey{
@@ -89,7 +89,7 @@ func (s *Server) handleSSHKeys(w http.ResponseWriter, r *http.Request) {
 	case http.MethodDelete:
 		fp := r.URL.Query().Get("fingerprint")
 		if fp == "" {
-			writeJSON(w, http.StatusBadRequest, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "fingerprint query parameter required"}})
+			writeErr(w, http.StatusBadRequest, "INVALID_ARG", "fingerprint query parameter required")
 			return
 		}
 		if err := ks.DeleteSSHKey(r.Context(), id.User, fp); err != nil {
@@ -98,6 +98,6 @@ func (s *Server) handleSSHKeys(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 	default:
-		writeJSON(w, http.StatusMethodNotAllowed, errEnvelope{Error: errBody{Code: "INVALID_ARG", Message: "GET list, POST add, DELETE ?fingerprint="}})
+		methodNotAllowed(w, "GET list, POST add, DELETE ?fingerprint=")
 	}
 }
