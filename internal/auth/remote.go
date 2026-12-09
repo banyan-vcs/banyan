@@ -31,6 +31,9 @@ func NewRemotePolicy(refsURL string) *RemotePolicy {
 func (p *RemotePolicy) snapshot() *StaticPolicy {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.HTTP == nil {
+		return p.snap // nothing to ask: the last known policy, or none
+	}
 	if p.snap != nil && time.Since(p.at) < policySyncTTL {
 		return p.snap
 	}
@@ -79,4 +82,18 @@ func (p *RemotePolicy) CanFetch(id Identity, repo, sub string) bool {
 func (p *RemotePolicy) CanPush(id Identity, repo, sub, branch string) bool {
 	snap := p.snapshot()
 	return snap != nil && snap.CanPush(id, repo, sub, branch)
+}
+
+// CanAdmin (auth.AdminChecker): the snapshot's administrators. The snapshot
+// is the whole static policy — the config table's admins ride it from the
+// refs service — so the gateway answers the management question the way the
+// all-in-one does, and the administrator's gates (repo management, the
+// owner's tables, the first owner of a repository) hold there as they do
+// everywhere. A gateway that has synced nothing admits no administrator:
+// with no snapshot every decision fails closed. Until this answered, the
+// gates saw a policy with no administrator question and let every
+// authenticated writer through (docs/gateway/authorization.md §8e).
+func (p *RemotePolicy) CanAdmin(id Identity, repo string) bool {
+	snap := p.snapshot()
+	return snap != nil && snap.CanAdmin(id, repo)
 }

@@ -2,9 +2,11 @@
 // its authentication gate on every /api/v1 route, and management/write
 // operations additionally consult the policy — repo/cluster management
 // through the optional auth.AdminChecker extension, content writes (commit,
-// ref CAS) through the same CanPush the git wire enforces. Policies without
-// AdminChecker (the remote snapshot, gateway deployments) keep the plain
-// authenticated behavior; the token management endpoints live here too.
+// ref CAS) through the same CanPush the git wire enforces. Every policy the
+// daemon wires answers the administrator question, and a gate that finds no
+// answer admits nobody: a policy that cannot say who is an administrator
+// cannot hold an administrator's gate. The dev plane (no Auth service) has
+// no gates at all. The token management endpoints live here too.
 package rpc
 
 import (
@@ -18,18 +20,15 @@ import (
 )
 
 // requireAdmin answers whether the caller may manage repo ("" = global:
-// cluster and metadata-plane operations). Without the AdminChecker
-// extension the authenticated-only behavior stands (docs/gateway/authorization.md §5).
+// cluster and metadata-plane operations). A policy that does not answer the
+// administrator question admits nobody here (docs/gateway/authorization.md §5).
 func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request, repo string) bool {
 	if s.Auth == nil {
 		return true
 	}
 	ac, ok := s.Auth.(auth.AdminChecker)
-	if !ok {
-		return true
-	}
 	id := s.Auth.Identify(r)
-	if id.Anonymous() || !ac.CanAdmin(id, repo) {
+	if !ok || id.Anonymous() || !ac.CanAdmin(id, repo) {
 		writeErr(w, http.StatusForbidden, "FORBIDDEN", "management requires admin")
 		return false
 	}
@@ -78,22 +77,25 @@ func (s *Server) requireWriteRank(w http.ResponseWriter, r *http.Request) bool {
 // administrators' alone. what names the thing managed in the refusal. The
 // credential's write-scope ceiling applies in front of it.
 //
-// The gate needs both optional questions. A policy that answers only the
-// admin one admits nobody but administrators — owners cannot be told apart
-// — and one that answers only the owner question (the cluster gateway's
-// RemotePolicy) has no way to admit an administrator, so there the
-// authenticated behavior stands, as it does behind a policy with neither.
+// The gate asks both optional questions and admits on either answer. A
+// policy that answers only the admin one admits nobody but administrators —
+// owners cannot be told apart — and one that answers only the owner
+// question admits owners alone: it has no way to recognize an administrator,
+// so the writers it cannot place are refused, not waved through. That was
+// the cluster gateway's RemotePolicy until it answered the admin question
+// from its snapshot (docs/gateway/authorization.md §8e).
 func (s *Server) requireRepoOwner(w http.ResponseWriter, r *http.Request, repo, what string) bool {
 	if !s.requireWriteRank(w, r) {
 		return false
 	}
-	ac, _ := s.Auth.(auth.AdminChecker)
-	oc, _ := s.Auth.(auth.OwnerChecker)
-	if ac == nil {
+	if s.Auth == nil {
 		return true
 	}
 	id := s.Auth.Identify(r)
-	if ac.CanAdmin(id, repo) || (oc != nil && oc.RepoOwner(id, repo)) {
+	if ac, ok := s.Auth.(auth.AdminChecker); ok && ac.CanAdmin(id, repo) {
+		return true
+	}
+	if oc, ok := s.Auth.(auth.OwnerChecker); ok && oc.RepoOwner(id, repo) {
 		return true
 	}
 	writeJSON(w, http.StatusForbidden, errEnvelope{Error: errBody{
@@ -106,17 +108,18 @@ func (s *Server) requireRepoOwner(w http.ResponseWriter, r *http.Request, repo, 
 // holds theirs, and the service administrators stand above. A group whose
 // record names no creator — made on the dev plane, or by a forwarding
 // service — is the administrators' alone. A group that is not there passes
-// on to the store, which answers NOT_FOUND.
+// on to the store, which answers NOT_FOUND. A policy that cannot say who is
+// an administrator still knows the creator — that is on the group's record —
+// and admits nobody else.
 func (s *Server) requireGroupOwner(w http.ResponseWriter, r *http.Request, group string) bool {
 	if !s.requireWriteRank(w, r) {
 		return false
 	}
-	ac, _ := s.Auth.(auth.AdminChecker)
-	if ac == nil {
+	if s.Auth == nil {
 		return true
 	}
 	id := s.Auth.Identify(r)
-	if ac.CanAdmin(id, "") {
+	if ac, ok := s.Auth.(auth.AdminChecker); ok && ac.CanAdmin(id, "") {
 		return true
 	}
 	if gs := s.groupStore(); gs != nil {
