@@ -392,3 +392,116 @@ func TestBranchRuleDirectoryTimelines(t *testing.T) {
 	everyDoor("bob", "b", askMR, "the directory's circle is the narrower one")
 	everyDoor("alice", "a", "", "the owner")
 }
+
+// TestADeveloperDoesNotDeleteWhatTheyCouldRebuild — T220
+// (docs/design/branch-protection.md §4): a branch once deleted is created
+// again from any history, so a deletion and a push together are a rewind in
+// two steps. Where the rule allows no rewind, a developer who may delete
+// the branch and push it directly may not delete it — over git and over the
+// ref API, which ask the same table. The owner and an administrator delete
+// as the rule says, so does a developer who could not rebuild the branch,
+// and with the rewind allowed the deletion is the smaller of what the rule
+// already permits.
+func TestADeveloperDoesNotDeleteWhatTheyCouldRebuild(t *testing.T) {
+	support.NeedGit(t)
+	s, _ := newRuleServer(t)
+	const repo = "rebuild"
+	url := func(user, pass string) string { return credURL(s, user, pass, "/r/rebuild.git") }
+	owner, dev := url("alice", "a"), url("bob", "b")
+	api := func(user, pass, method, path string, body any) (int, map[string]any) {
+		t.Helper()
+		return mergeRequestAPI(t, s, user, pass, method, path, body)
+	}
+	rule := func(directPush, del string, force bool) (int, map[string]any) {
+		t.Helper()
+		return api("alice", "a", http.MethodPut, "/api/v1/repos/rebuild/branch-rules/shared",
+			map[string]any{"direct_push": directPush, "delete": del, "force_push": force, "approvals": 1})
+	}
+	tip := func() string {
+		t.Helper()
+		return strings.Fields(support.Git(t, "", "ls-remote", owner, "refs/heads/shared"))[0]
+	}
+
+	src := t.TempDir()
+	support.Git(t, src, "init", "-q", "-b", "main", ".")
+	support.Write(t, filepath.Join(src, "note.txt"), "seed\n")
+	support.Git(t, src, "add", "-A")
+	support.Git(t, src, "commit", "-qm", "seed")
+	support.Git(t, src, "push", "-q", owner, "main")
+	support.Git(t, src, "checkout", "-q", "-b", "shared")
+	support.Write(t, filepath.Join(src, "note.txt"), "first\n")
+	support.Git(t, src, "commit", "-qam", "first")
+	support.Git(t, src, "push", "-q", owner, "shared")
+	// Another history from the seed: pushed at shared, it replaces what the
+	// branch held.
+	support.Git(t, src, "checkout", "-q", "-b", "rewritten", "main")
+	support.Write(t, filepath.Join(src, "note.txt"), "another\n")
+	support.Git(t, src, "commit", "-qam", "another")
+	first := tip()
+
+	// Developers push and delete; nobody rewinds.
+	code, res := rule(meta.RuleDeveloper, meta.RuleDeveloper, false)
+	require.Equal(t, 200, code, "%v", res)
+	out, err := support.GitTry(src, "push", "-q", "--force", dev, "rewritten:shared")
+	require.Error(t, err, "the rewind itself is refused: %s", out)
+	require.Contains(t, out, "non-fast-forward: update would rewind the timeline")
+	// ...and so is its first step, in two pushes. Without this the delete
+	// lands and the next push opens the name again from the other history.
+	const explain = "protected branch: deleting it would let its history be replaced"
+	out, err = support.GitTry(src, "push", "-q", dev, ":shared")
+	require.Error(t, err, "the developer must not delete what they could rebuild: %s", out)
+	require.Contains(t, out, explain)
+	require.Equal(t, first, tip(), "the branch stands")
+	out, err = support.GitTry(src, "push", "-q", "--force", dev, "rewritten:refs/heads/shared")
+	require.Error(t, err, "and the other history does not land in its place: %s", out)
+	require.Equal(t, first, tip())
+
+	// The ref API asks the same table. The force it takes is a guard against
+	// a slip, so it is no leave from the rule.
+	erase := func(user, pass string, force bool) (int, map[string]any) {
+		t.Helper()
+		return api(user, pass, http.MethodPost, "/api/v1/refs",
+			map[string]any{"repo": repo, "name": "refs/heads/shared", "old": tip(), "new": "", "force": force})
+	}
+	for _, force := range []bool{false, true} {
+		code, res = erase("bob", "b", force)
+		require.Equal(t, http.StatusForbidden, code, "developer, force %v: %v", force, res)
+		require.Contains(t, errmsg(res), explain)
+		require.Equal(t, "delete-rewrites", res["error"].(map[string]any)["data"].(map[string]any)["reason"], "%v", res)
+	}
+	require.Equal(t, first, tip(), "the branch stands")
+
+	// The owner and the administrator delete as the rule says: the rule is
+	// the owner's to change, and the administrator stands above it.
+	code, res = erase("alice", "a", false)
+	require.Equal(t, http.StatusBadRequest, code, "the owner is still asked for the force: %v", res)
+	code, res = erase("alice", "a", true)
+	require.Equal(t, 200, code, "the owner deletes: %v", res)
+	support.Git(t, src, "push", "-q", dev, "rewritten:shared")
+	// The name is open again, by the developer's own push rank: the owner's
+	// deletion ended the branch, and nothing of it is held against the name.
+	// What the advertisement then shows for a name rebuilt after a deletion
+	// is the weave's question, not the rule's, so this reads presence alone.
+	assert.Contains(t, support.Git(t, "", "ls-remote", owner, "refs/heads/shared"), "refs/heads/shared")
+	code, res = rule(meta.RuleDeveloper, meta.RuleDeveloper, false)
+	require.Equal(t, 200, code, "%v", res)
+	support.Git(t, src, "push", "-q", url("admin", "x"), ":shared")
+	support.Git(t, src, "push", "-q", owner, "shared")
+
+	// With the rewind allowed, the deletion is the smaller of what the rule
+	// already permits.
+	code, res = rule(meta.RuleDeveloper, meta.RuleDeveloper, true)
+	require.Equal(t, 200, code, "%v", res)
+	support.Git(t, src, "push", "-q", dev, ":shared")
+	support.Git(t, src, "push", "-q", dev, "rewritten:shared")
+
+	// A developer who could not rebuild the branch deletes as the rule says:
+	// only the owner pushes here, so the name cannot come back by that hand.
+	code, res = rule(meta.RuleOwner, meta.RuleDeveloper, false)
+	require.Equal(t, 200, code, "%v", res)
+	support.Git(t, src, "push", "-q", dev, ":shared")
+	out, err = support.GitTry(src, "push", "-q", dev, "rewritten:shared")
+	require.Error(t, err, "the developer opens the name under an owner-only push: %s", out)
+	require.Contains(t, out, "protected branch: open a merge request")
+	support.Git(t, src, "push", "-q", owner, "shared")
+}

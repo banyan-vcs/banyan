@@ -246,7 +246,8 @@ enum RuleRank {
 
 // BranchRule is one branch's protection entry on one timeline
 // (docs/design/branch-protection.md §2). The four settings stand on their
-// own; level is derived from direct_push and answers on every read.
+// own — a deletion asks two of them together, see delete — and level is
+// derived from direct_push and answers on every read.
 message BranchRule {
   string repo = 1 [(google.api.field_behavior) = REQUIRED];
   string branch = 2 [(google.api.field_behavior) = REQUIRED];
@@ -260,7 +261,11 @@ message BranchRule {
   string anchor = 5 [(google.api.field_behavior) = REQUIRED];
   // Who may push to the branch directly.
   RuleRank direct_push = 6 [json_name = "direct_push", (google.api.field_behavior) = REQUIRED];
-  // Who may delete the branch.
+  // Who may delete the branch. One combination is refused: with force_push
+  // false, a developer who may delete the branch and push it directly does
+  // not delete it — rebuilt from any history, it would be a rewind in two
+  // steps (the answer is delete-rewrites). The owner and an administrator
+  // delete as this setting says.
   RuleRank delete = 7 [(google.api.field_behavior) = REQUIRED];
   // Whether a non-fast-forward update may land once direct_push is met.
   bool force_push = 8 [json_name = "force_push", (google.api.field_behavior) = REQUIRED];

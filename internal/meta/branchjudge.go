@@ -30,9 +30,10 @@ type Write struct {
 // The reasons a rule refuses a write. They are values, not prose: the API's
 // error and the git face's report line are both chosen by them.
 const (
-	RefuseMergeRequest = "merge-request-required"
-	RefuseForcePush    = "force-push-blocked"
-	RefuseDelete       = "delete-blocked"
+	RefuseMergeRequest  = "merge-request-required"
+	RefuseForcePush     = "force-push-blocked"
+	RefuseDelete        = "delete-blocked"
+	RefuseDeleteRewrite = "delete-rewrites"
 )
 
 // Judge answers why a writer of rank — RuleOwner, or RuleDeveloper for
@@ -41,15 +42,28 @@ const (
 // writer in (admits), a rewind needs the rule's own leave on top of the
 // push, and a writer who is nobody (RuleNone, or an unknown value) is
 // refused every write.
+//
+// A deletion carries one more question, for a developer alone. A branch
+// once deleted can be created again from any history, so whoever may delete
+// it and may also push it directly can replace what it held — a rewind in
+// two steps, which the rule's force push row refuses in one. Where no rewind
+// is allowed, a developer who could rebuild the branch may not delete it.
+// The owner is not asked: the rule is the owner's to change, so no rewrite
+// is being kept from the owner by this one.
 func (r BranchRule) Judge(rank string, w Write) string {
-	setting, refusal := r.DirectPush, RefuseMergeRequest
 	if w.Delete {
-		setting, refusal = r.Delete, RefuseDelete
+		if !admits(r.Delete, rank) {
+			return RefuseDelete
+		}
+		if rank == RuleDeveloper && !r.ForcePush && admits(r.DirectPush, rank) {
+			return RefuseDeleteRewrite
+		}
+		return ""
 	}
-	if !admits(setting, rank) {
-		return refusal
+	if !admits(r.DirectPush, rank) {
+		return RefuseMergeRequest
 	}
-	if !w.Delete && w.Rewind && !r.ForcePush {
+	if w.Rewind && !r.ForcePush {
 		return RefuseForcePush
 	}
 	return ""
@@ -72,6 +86,8 @@ func RefusalText(reason string) string {
 		return "non-fast-forward: update would rewind the timeline"
 	case RefuseDelete:
 		return "protected branch: deletion is blocked"
+	case RefuseDeleteRewrite:
+		return "protected branch: deleting it would let its history be replaced (allow force pushes, or keep deletion to the owner)"
 	case RefuseMergeRequest:
 		return "protected branch: open a merge request"
 	}
