@@ -343,8 +343,8 @@ export const zh: Record<string, string> = {
   "it governs the subtree branches that carry no rule; a branch under a rule takes the rule's force-push setting.":
     "它管的是没有规则的子树分支；带规则的分支看规则自己的强推设置。",
   "Rules": "规则",
-  "each rule is four settings on one timeline. {0} — who commits to the branch directly: {1}, the repository owner, or every developer. {2} — who deletes it. {3} — whether a rewind may land. {4} — the approvals a merge request needs before it merges. A new rule takes the defaults: the owner pushes, nobody deletes, no rewind, one approval. A rule on {5} covers the branch of that name in every directory, and a directory's own rule only tightens it. A service administrator stands above every rule.":
-    "每条规则是同一条时间线上的四个设置。{0}——谁可以直接向这个分支提交：{1}、库 owner，或所有开发者。{2}——谁可以删除它。{3}——是否允许回滚落地。{4}——合并请求合并前需要的审批数。新规则取缺省：owner 直推，谁都不能删，不许回滚，一个审批。{5} 上的规则管到每个目录的同名分支，目录自己的规则只会更严。服务管理员不受规则约束。",
+  "each rule is four settings on one timeline. {0} — who commits to the branch directly: {1}, the repository owner, or every developer. {2} — who deletes it. {3} — whether a rewind may land. {4} — the approvals a merge request needs before it merges. A new rule takes the defaults: the owner pushes, nobody deletes, no rewind, one approval. A deleted branch can be rebuilt from any history, so while {3} is off a developer who may delete the branch and commit to it directly does not delete it — the owner does. A rule on {5} covers the branch of that name in every directory, and a directory's own rule only tightens it. A service administrator stands above every rule.":
+    "每条规则是同一条时间线上的四个设置。{0}——谁可以直接向这个分支提交：{1}、库 owner，或所有开发者。{2}——谁可以删除它。{3}——是否允许回滚落地。{4}——合并请求合并前需要的审批数。新规则取缺省：owner 直推，谁都不能删，不许回滚，一个审批。分支删掉之后可以用任何历史重建，所以 {3} 关着的时候，删得掉又直推得回来的开发者删不了它——库 owner 照删。{5} 上的规则管到每个目录的同名分支，目录自己的规则只会更严。服务管理员不受规则约束。",
   "the repository owner or a service administrator changes the rules; you read them here.":
     "规则由库 owner 或服务管理员修改；这里只读。",
   timeline: "时间线",

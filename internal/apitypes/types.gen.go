@@ -267,7 +267,7 @@ type BackupMetaResponse struct {
 	Status string `json:"status"`
 }
 
-// BranchRule BranchRule is one branch's protection entry on one timeline (docs/design/branch-protection.md §2). The four settings stand on their own; level is derived from direct_push and answers on every read.
+// BranchRule BranchRule is one branch's protection entry on one timeline (docs/design/branch-protection.md §2). The four settings stand on their own — a deletion asks two of them together, see delete — and level is derived from direct_push and answers on every read.
 type BranchRule struct {
 	// Anchor The timeline the rule is set on: "/" for the root repository, or a directory such as /lib for that directory's own timeline. A write to a directory's timeline asks the rules on the branch's whole chain, the root's included.
 	Anchor string `json:"anchor"`
@@ -276,7 +276,7 @@ type BranchRule struct {
 	Approvals int32  `json:"approvals"`
 	Branch    string `json:"branch"`
 
-	// Delete Who may delete the branch.
+	// Delete Who may delete the branch. One combination is refused: with force_push false, a developer who may delete the branch and push it directly does not delete it — rebuilt from any history, it would be a rewind in two steps (the answer is delete-rewrites). The owner and an administrator delete as this setting says.
 	Delete RuleRank `json:"delete"`
 
 	// DirectPush Who may push to the branch directly.

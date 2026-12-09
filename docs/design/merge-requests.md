@@ -54,6 +54,8 @@ advertised OID 为 merge_commit**（可分享链接必须在 fresh clone 里可�
 
 git 面拒绝时答 `ng <ref>` 加一句原因：`protected branch: open a merge request`、`protected branch: deletion is blocked`；API 面答 403 `BRANCH_PROTECTED`，消息是同一句，`data` 带 `{repo, ref, anchor, reason}`。git 面一律拒绝删除默认分支，管理员也一样，消息指向 `banyan branch delete --force`；API 面上删默认分支照旧要 `force`。回滚同样过判定（2026-12-08）：分支带规则时，广告头不是新头的祖先就是回滚，规则的 `force_push` 行没开就拒（`non-fast-forward: update would rewind the timeline`），库 owner 也不行；开了才回滚得，落地后视图跟着新历史走；服务管理员不受规则约束，回滚也放行（API 面上带规则分支的改写与删除照旧要 `force`，400 `FORCE_REQUIRED`）。子仓时间线上的回滚守卫还是内容前向闸，放不放过归链上的规则：链上有规则时 `force_push` 开了才落地，仓库级开关不再被问。
 
+删除是同一次改写的另一半（2026-12-10，T220）：分支删掉之后可以用任何历史重建，所以规则不许回滚时，删得掉又直推得回来的开发者不能删（`delete-rewrites`，消息 `protected branch: deleting it would let its history be replaced`），git 面与 API 面同一个答案；库 owner 与服务管理员照规则删，直推不进这条分支的开发者也照规则删。
+
 分支保护的重设计见 [branch-protection.md](branch-protection.md)：规则取代这两档，连带库 owner、主子仓与旧清单的退役。那份设计按它 §11 的切片在实现。
 
 ## 4. API 与 URL

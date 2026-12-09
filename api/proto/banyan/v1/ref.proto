@@ -87,7 +87,7 @@ service RefService {
       responses: {
         key: "403"
         value: {
-          description: "BRANCH_PROTECTED: a branch rule refused the write. data carries the repository, the ref, the anchor and the reason (merge-request-required, force-push-blocked or delete-blocked)."
+          description: "BRANCH_PROTECTED: a branch rule refused the write. data carries the repository, the ref, the anchor and the reason (merge-request-required, force-push-blocked, delete-blocked or delete-rewrites)."
           messages: ["banyan.v1.ErrorResponse"]
         }
       }

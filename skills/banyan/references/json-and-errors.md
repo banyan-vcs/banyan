@@ -69,18 +69,20 @@ required`.
 | `NOT_FOUND` | anything | no such repository, ref, merge request, token or path; `file ls` on an empty repository. From `api`: a path no operation owns | check the names; `repo ls`, `branch ls`; the endpoint against `references/rest.md` |
 | `INVALID_ARG` | anything | malformed input: a bad iid, a reply named where a thread head is wanted, a key or a hook that does not validate, a removal that names no path the branch has | fix the arguments |
 | `FORCE_REQUIRED` | `branch delete`, `POST /api/v1/refs` | the request did not say `force` and either deletes the repository's default branch or rewrites or deletes a branch under a rule | nothing was written; `--force` goes through with it — a deleted default branch leaves a clone answering empty, a rewritten branch loses the commits it dropped |
-| `BRANCH_PROTECTED` | `branch` create and delete, `file commit`, `sync`, `POST /api/v1/refs` | a branch rule refused the write; `data` names the repository, the ref, the anchor and the row that refused — `merge-request-required`, `force-push-blocked` or `delete-blocked` | `branch rule ls`; open a merge request, revert instead of rewinding, or ask for the rule's leave |
+| `BRANCH_PROTECTED` | `branch` create and delete, `file commit`, `sync`, `POST /api/v1/refs` | a branch rule refused the write; `data` names the repository, the ref, the anchor and the row that refused — `merge-request-required`, `force-push-blocked`, `delete-blocked` or `delete-rewrites` | `branch rule ls`; open a merge request, revert instead of rewinding, or ask for the rule's leave |
 | `FORBIDDEN` | a write | the credential lacks the rank or the scope | `whoami`; ask for a token with more scope |
 | `UNAUTHORIZED`, `HTTP_401` | anything | no credential, a revoked one, or a wrong `BANYAN_USER` pin | set `BANYAN_TOKEN` |
 | `PASSWORD_CHANGE_REQUIRED` | minting | the account still owes a password an administrator reset | `user password` |
 | `HTTP_404` | `api` | a path outside `/api/v1` that nothing serves; a wrong method on a route reads as `INVALID_ARG` or 405 | `references/rest.md` |
 
 A write that answers `BRANCH_PROTECTED` is a protection rule: the message
-says which row refused — open a merge request, the deletion is blocked, or
-the rewind (`non-fast-forward: update would rewind the timeline`) — and
-`data.reason` says it as a value. `branch rule ls` shows the settings every
-ruled branch has, one line each: the timeline, the branch, and the four
-settings.
+says which row refused — open a merge request, the deletion is blocked, the
+rewind (`non-fast-forward: update would rewind the timeline`), or the
+deletion that would let the branch be rebuilt from another history
+(`delete-rewrites`: with force pushes off, a developer who may delete the
+branch and push it directly does not delete it) — and `data.reason` says it
+as a value. `branch rule ls` shows the settings every ruled branch has, one
+line each: the timeline, the branch, and the four settings.
 
 ## Retry discipline
 

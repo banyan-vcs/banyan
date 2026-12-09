@@ -136,6 +136,11 @@ branch in every directory; a directory's rule only adds to it.
 Setting, changing and removing a rule takes the repository owner or a
 service administrator.
 
+Deleting is half of a rewrite. Where nobody may rewind the branch, a
+developer who may delete it and push it directly does not delete it:
+rebuilt, the branch would hold any history. The owner deletes as the
+rule says.
+
 The repository is -R's, or the enclosing workspace's.
 
 Subcommands: delete, edit, ls, set.

@@ -32,6 +32,11 @@ func TestJudgeTable(t *testing.T) {
 	everyone := ruleOf(t, RuleDeveloper, RuleDeveloper, true)
 	ownerDeletes := ruleOf(t, "", RuleOwner, false)
 	mergesLoosely := ruleOf(t, RuleNone, RuleDeveloper, true)
+	// Rules a developer deletes under, with no rewind allowed: whether the
+	// developer could also rebuild the branch is what tells them apart.
+	developersErase := ruleOf(t, RuleDeveloper, RuleDeveloper, false)
+	ownerRebuilds := ruleOf(t, "", RuleDeveloper, false)
+	mergesLocked := ruleOf(t, RuleNone, RuleDeveloper, false)
 
 	advance, rewind, erase := Write{}, Write{Rewind: true}, Write{Delete: true}
 	cases := []struct {
@@ -78,8 +83,23 @@ func TestJudgeTable(t *testing.T) {
 		{"developer deletes a request-only branch", mergesLoosely, RuleDeveloper, erase, ""},
 		{"developer advances a loose request-only branch", mergesLoosely, RuleDeveloper, advance, RefuseMergeRequest},
 
+		// A deletion is half of a rewrite for whoever could rebuild the
+		// branch: where no rewind is allowed, a developer who may delete it
+		// and push it may not delete it — the next push would be any history
+		// the developer likes (T220). The owner is not asked; a developer who
+		// could not rebuild it deletes as the rule says; and with the rewind
+		// allowed the two steps are the one the rule already permits.
+		{"developer deletes what they could rebuild", developersErase, RuleDeveloper, erase, RefuseDeleteRewrite},
+		{"developer deletes what only the owner rebuilds", ownerRebuilds, RuleDeveloper, erase, ""},
+		{"developer deletes a branch nobody pushes", mergesLocked, RuleDeveloper, erase, ""},
+		{"developer deletes with leave to rewind", everyone, RuleDeveloper, erase, ""},
+		{"owner deletes what they could rebuild", developersErase, RuleOwner, erase, ""},
+		{"owner deletes where developers push", ownerRebuilds, RuleOwner, erase, ""},
+		{"nobody deletes what could be rebuilt", developersErase, RuleNone, erase, RefuseDelete},
+
 		// A deletion is judged as one even when it also looks like a rewind.
 		{"delete outranks rewind", defaults, RuleOwner, Write{Rewind: true, Delete: true}, RefuseDelete},
+		{"a rebuilding deletion outranks rewind", developersErase, RuleDeveloper, Write{Rewind: true, Delete: true}, RefuseDeleteRewrite},
 
 		// A writer who is nobody, or whose rank is unknown, is refused.
 		{"unknown rank", defaults, "root", advance, RefuseMergeRequest},
@@ -94,9 +114,10 @@ func TestJudgeTable(t *testing.T) {
 	// Every refusal has its sentence, and an unknown one still reads as
 	// protection.
 	for reason, text := range map[string]string{
-		RefuseMergeRequest: "protected branch: open a merge request",
-		RefuseForcePush:    "non-fast-forward: update would rewind the timeline",
-		RefuseDelete:       "protected branch: deletion is blocked",
+		RefuseMergeRequest:  "protected branch: open a merge request",
+		RefuseForcePush:     "non-fast-forward: update would rewind the timeline",
+		RefuseDelete:        "protected branch: deletion is blocked",
+		RefuseDeleteRewrite: "protected branch: deleting it would let its history be replaced (allow force pushes, or keep deletion to the owner)",
 	} {
 		assert.Equal(t, text, RefusalText(reason))
 	}

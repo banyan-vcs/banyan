@@ -1,10 +1,13 @@
 package meta
 
 // Branch protection rules in the metadata plane (docs/design/branch-protection.md
-// §2). A rule is keyed (repo, anchor, branch) and carries four settings that
-// stand on their own: who may push the branch directly, who may delete it,
-// whether a non-fast-forward update may land, and how many approvals a merge
-// into it needs. Like the merge request ledger it is cluster state — the
+// §2). A rule is keyed (repo, anchor, branch) and carries four settings:
+// who may push the branch directly, who may delete it, whether a
+// non-fast-forward update may land, and how many approvals a merge into it
+// needs. They stand on their own — a deletion asks two of them together
+// (Judge): whoever could delete the branch and push it directly can
+// replace what it held, so where no rewind is allowed that developer does
+// not delete it. Like the merge request ledger it is cluster state — the
 // push gates read it in the same process as the writers, no snapshot sync —
 // and BranchRuleStore is deliberately NOT part of the MetaStore composite:
 // consumers type-assert (meta.(BranchRuleStore)) so a store without rules

@@ -2590,7 +2590,7 @@
                 }
               }
             },
-            "description": "BRANCH_PROTECTED: a branch rule refused the write. data carries the repository, the ref, the anchor and the reason (merge-request-required, force-push-blocked or delete-blocked)."
+            "description": "BRANCH_PROTECTED: a branch rule refused the write. data carries the repository, the ref, the anchor and the reason (merge-request-required, force-push-blocked, delete-blocked or delete-rewrites)."
           },
           "409": {
             "content": {
@@ -3041,7 +3041,7 @@
                 }
               }
             },
-            "description": "BranchRule is one branch's protection entry on one timeline (docs/design/branch-protection.md §2). The four settings stand on their own; level is derived from direct_push and answers on every read."
+            "description": "BranchRule is one branch's protection entry on one timeline (docs/design/branch-protection.md §2). The four settings stand on their own — a deletion asks two of them together, see delete — and level is derived from direct_push and answers on every read."
           },
           "401": {
             "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
@@ -3125,7 +3125,7 @@
                 }
               }
             },
-            "description": "BranchRule is one branch's protection entry on one timeline (docs/design/branch-protection.md §2). The four settings stand on their own; level is derived from direct_push and answers on every read."
+            "description": "BranchRule is one branch's protection entry on one timeline (docs/design/branch-protection.md §2). The four settings stand on their own — a deletion asks two of them together, see delete — and level is derived from direct_push and answers on every read."
           },
           "401": {
             "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
@@ -5935,7 +5935,7 @@
         "type": "object"
       },
       "BranchRule": {
-        "description": "BranchRule is one branch's protection entry on one timeline (docs/design/branch-protection.md §2). The four settings stand on their own; level is derived from direct_push and answers on every read.",
+        "description": "BranchRule is one branch's protection entry on one timeline (docs/design/branch-protection.md §2). The four settings stand on their own — a deletion asks two of them together, see delete — and level is derived from direct_push and answers on every read.",
         "properties": {
           "anchor": {
             "description": "The timeline the rule is set on: \"/\" for the root repository, or a directory such as /lib for that directory's own timeline. A write to a directory's timeline asks the rules on the branch's whole chain, the root's included.",
@@ -5951,7 +5951,7 @@
           },
           "delete": {
             "$ref": "#/components/schemas/RuleRank",
-            "description": "Who may delete the branch."
+            "description": "Who may delete the branch. One combination is refused: with force_push false, a developer who may delete the branch and push it directly does not delete it — rebuilt from any history, it would be a rewind in two steps (the answer is delete-rewrites). The owner and an administrator delete as this setting says."
           },
           "direct_push": {
             "$ref": "#/components/schemas/RuleRank",

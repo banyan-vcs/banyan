@@ -196,7 +196,7 @@ export function BranchProtectionPage(): ReactNode {
         <h2>{t("Rules")}</h2>
         <p className="muted">
           {t(
-            "each rule is four settings on one timeline. {0} — who commits to the branch directly: {1}, the repository owner, or every developer. {2} — who deletes it. {3} — whether a rewind may land. {4} — the approvals a merge request needs before it merges. A new rule takes the defaults: the owner pushes, nobody deletes, no rewind, one approval. A rule on {5} covers the branch of that name in every directory, and a directory's own rule only tightens it. A service administrator stands above every rule.",
+            "each rule is four settings on one timeline. {0} — who commits to the branch directly: {1}, the repository owner, or every developer. {2} — who deletes it. {3} — whether a rewind may land. {4} — the approvals a merge request needs before it merges. A new rule takes the defaults: the owner pushes, nobody deletes, no rewind, one approval. A deleted branch can be rebuilt from any history, so while {3} is off a developer who may delete the branch and commit to it directly does not delete it — the owner does. A rule on {5} covers the branch of that name in every directory, and a directory's own rule only tightens it. A service administrator stands above every rule.",
             <code>direct push</code>,
             <code>none</code>,
             <code>delete</code>,

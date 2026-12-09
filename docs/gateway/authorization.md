@@ -512,6 +512,11 @@ console 同步）。数据源是 meta 面的 `MemberStore`（组员表 + 仓库�
 规则约束。dev 面没有策略也没有身份，人人都是 developer，规则照常生效——与此前
 merge-request-only 的做法一致。规则只能更严，不能放宽策略层。
 
+删除多问一句（2026-12-10，T220，那份设计的 §2）：分支删掉之后可以用任何历史重建，
+所以 `force_push` 为假时，`delete` 与 `direct_push` 都放进来的开发者不能删
+（`delete-rewrites`）——否则删一次再推一次，就是 `force_push` 那一行拒绝的那次改写。
+库 owner 与服务管理员照规则删，直推不进这条分支的开发者也照规则删。
+
 规则按锚点链叠加（那份设计的 §3，T166）：写 (锚点 A, 分支 X) 这条时间线时，生效的
 是 X 在 A 以及 A 的各级祖先锚点上的规则，逐字段取严——`direct_push` 与 `delete`
 取更窄的圈，`force_push` 要都允许，`approvals` 取最大（`meta.RuleSet.Effective`）。

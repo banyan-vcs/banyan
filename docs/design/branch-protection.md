@@ -21,7 +21,8 @@ merge request 落地时带进来的分支保护只有两档：`protected` 是一
 - 新建仓库默认不加保护。
 - 给分支加上保护之后，缺省是库 owner 可以直接改，但不能移除 commits；其他人经
   merge request 合入。
-- 子项独立可配：删除可以放开给库 owner 或开发者，直推可以放开给开发者。
+- 子项独立可配：删除可以放开给库 owner 或开发者，直推可以放开给开发者（两者同时放开
+  给开发者时，不许改写的分支开发者删不了，见 §2）。
 
 不在本轮范围内的见 §12。
 
@@ -75,6 +76,12 @@ merge request 落地时带进来的分支保护只有两档：`protected` 是一
 `approvals` 对所有合入该分支的 merge request 生效，与 `direct_push` 无关。分支名按
 全名精确匹配，没有通配。
 
+四个字段各自独立，只有删除多问一句（2026-12-10，T220）。分支删掉之后可以用任何历史
+重建，删一次再推一次，就是 `force_push` 那一行拒绝的那次改写。所以 `force_push` 为假时，
+`delete` 与 `direct_push` 都放进来的开发者不能删：能删又直推得回来的人，不必有改写的许可
+也能换掉这条分支的历史。库 owner 不在此列——规则是 owner 的，改写在 owner 手里本来就有；
+`force_push` 为真时照常，那时删除只是规则已经允许的事情里更小的一件。
+
 非根锚点的规则按设计四个字段都有效：子仓有自己的分支、删除和 merge request
 （[subtree-parity.md](subtree-parity.md)）。其中 `delete` 只管子仓的本地分支，
 共享分支本来就不能从子仓删。子仓的 merge request 落地之前有一条例外：`direct_push`
@@ -117,7 +124,7 @@ main 上推一笔，根仓 main 在 clone 里看到的内容就变了；主仓�
 |---|---|
 | 建分支、快进更新 | 写入者的档位不低于 `direct_push` |
 | 非快进更新 | 上一行成立，且 `force_push` 为真 |
-| 删除 | 写入者的档位不低于 `delete`；删的是默认分支时另需 `force` |
+| 删除 | 写入者的档位不低于 `delete`；开发者另须直推不进这条分支，或规则允许改写（§2）；删的是默认分支时另需 `force` |
 | merge request 合入 | 开发者及以上，且 `approvals` 达标 |
 
 档位从低到高是 `none`、`owner`、`developer`：`direct_push: none` 谁都不能直推，
@@ -134,6 +141,11 @@ main 上推一笔，根仓 main 在 clone 里看到的内容就变了；主仓�
   （`view.Service.Descends`，按 generation 剪枝）。撤销内容走 revert。子仓沿用现有的
   内容前向闸，不改成纯祖先：`POST /api/v1/sync` 与 rebase 恢复都靠它放行"内容保持的
   重写"。
+- 开发者的删除多问一句（§2，T220）：`direct_push` 也放他进来、而 `force_push` 为假时拒，
+  理由是 `delete-rewrites`。owner 与服务管理员照 `delete` 那一档删；直推不进这条分支的开发者
+  也照档删——名字回不到他手里。owner 删过的分支，名字重新敞开，谁按 `direct_push` 推得进来
+  谁就能重建它。dev 面上人人都是开发者、没有管理员，这样的规则下谁也删不了：先放开
+  `force_push`，或撤掉规则。
 - 根仓今天的 force push 是落地的，但织入视图单调，被回滚的提交在 clone 里照样可见
   （T43）。所以规则下的 `force_push` 两头都要做实：为假时拒绝并给出明确的消息，不再
   悄悄吞掉；为真时回滚落地并重置该分支的织入家族，让视图跟上新的历史，做法与仓库级
@@ -172,6 +184,7 @@ gitwire 与 rpc 各有一份拷贝，一并收拢。一次 push 里的规则按�
 | `merge-request-required` | protected branch: open a merge request |
 | `force-push-blocked` | non-fast-forward: update would rewind the timeline |
 | `delete-blocked` | protected branch: deletion is blocked |
+| `delete-rewrites` | protected branch: deleting it would let its history be replaced (allow force pushes, or keep deletion to the owner) |
 
 现有 merge-request-only 的 403 并入 `merge-request-required`。
 

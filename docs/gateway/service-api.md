@@ -210,13 +210,17 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 // 自己的时间线。GET 不带 sub 列出所有时间线上的规则，每条带 anchor。
 // direct_push none（merge-request-only）只能在根上：目录时间线没有 merge request，带 sub
 // 写这种规则答 400 INVALID_ARG。
+// force_push 为假时，delete 与 direct_push 都放进来的开发者不能删这条分支（删掉就能用别的历史
+// 重建，等于绕开 force_push）：答 403 BRANCH_PROTECTED，reason 是 delete-rewrites。库 owner 与
+// 服务管理员照规则删。
 → PUT   { "direct_push": "developer", "delete": "owner", "force_push": true, "approvals": 2 }
 ← { "repo": "demo", "branch": "main", "level": "protected", "approvals": 2, "anchor": "/",
     "direct_push": "developer", "delete": "owner", "force_push": true }
 → PATCH { "approvals": 0 }
 ← 同一条规则，approvals 为 0，其余不动
 // 规则拒绝一次写入（refs、commit、sync 三个入口）：403 BRANCH_PROTECTED，data 指出仓、引用、
-// 锚点与拒绝的那一行——merge-request-required、force-push-blocked 或 delete-blocked。
+// 锚点与拒绝的那一行——merge-request-required、force-push-blocked、delete-blocked 或
+// delete-rewrites。
 ← 403 { "error": { "code": "BRANCH_PROTECTED", "message": "main: protected branch: open a merge request",
                     "data": { "repo": "demo", "ref": "refs/heads/main", "anchor": "/", "reason": "merge-request-required" } } }
 
