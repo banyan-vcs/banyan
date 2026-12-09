@@ -10,8 +10,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banyan-vcs/banyan/internal/auth"
 	"github.com/banyan-vcs/banyan/internal/tokenid"
 )
+
+// serviceUser is the name the console signs when it calls the gateway on
+// its own behalf — the repository a new project needs, the rules a retired
+// list becomes, the kick after a change. The gateway's snapshot lists it
+// among the administrators.
+const serviceUser = auth.ConsoleUser
 
 // Server is the product-side control plane (docs/web/console.md §6): the management API,
 // the git-traffic front (logical {group}/{project}[/path] routing with a
@@ -731,8 +738,15 @@ func anchorNodeID(ctx context.Context, db *DB, loc Location) int64 {
 	return loc.Project.ID
 }
 
-// handlePolicy serves the gateway-facing snapshot (cluster-internal face).
+// handlePolicy serves the gateway-facing snapshot. The face rides the
+// listener every client reaches, so the snapshot is the gateway's alone: a
+// call vouched with the shared secret, as the gateway's is when it syncs
+// (docs/web/console.md §5).
 func (s *Server) handlePolicy(w http.ResponseWriter, r *http.Request) {
+	if !auth.Vouched(s.Secret, r, auth.GatewayUser) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	snap, err := s.DB.BuildSnapshot(r.Context())
 	if err != nil {
 		apiErr(w, http.StatusInternalServerError, "INTERNAL", err.Error())

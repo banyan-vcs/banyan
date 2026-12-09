@@ -74,6 +74,29 @@ func ParseIdentity(secret []byte, v string, now time.Time) (string, bool) {
 // between console and gateway).
 const identitySlack = 30 * time.Second
 
+// GatewayUser is the name the gateway signs when it asks the console for
+// the policy snapshot, and ConsoleUser the name the console signs when it
+// calls the gateway on its own behalf: no user is behind either call, only
+// the secret the two share.
+const (
+	GatewayUser = "gateway"
+	ConsoleUser = "console"
+)
+
+// Vouched answers whether a request carries user's signature, made with
+// secret — the check on a face that is one party's alone, where the caller
+// is no user but the other party to the secret. A call without a signature,
+// one signed another way or for another name, and a secret of nothing are
+// all refused.
+func Vouched(secret []byte, r *http.Request, user string) bool {
+	v := r.Header.Get(IdentityHeaderName)
+	if v == "" || len(secret) == 0 {
+		return false
+	}
+	signed, ok := ParseIdentity(secret, v, time.Now())
+	return ok && signed == user
+}
+
 // --- snapshot v2 ---
 
 // UpstreamSnapshot is the console-sourced policy image the gateway enforces.
@@ -160,6 +183,13 @@ func (p *UpstreamPolicy) Refresh() {
 	p.at = time.Time{}
 }
 
+// Vouched answers with the secret this policy shares with the console: the
+// gateway's check on the face the console kicks (gitwire's
+// /internal/authz/refresh).
+func (p *UpstreamPolicy) Vouched(r *http.Request, user string) bool {
+	return Vouched(p.Secret, r, user)
+}
+
 func NewUpstreamPolicy(consoleURL string, secret []byte) *UpstreamPolicy {
 	return &UpstreamPolicy{ConsoleURL: consoleURL, Secret: secret,
 		HTTP: &http.Client{Timeout: 5 * time.Second}}
@@ -195,7 +225,14 @@ func (p *UpstreamPolicy) snapshot(force bool) *UpstreamSnapshot {
 	if force && p.snap != nil && time.Since(p.at) < time.Second {
 		return p.snap // miss-triggered refreshes are bounded
 	}
-	resp, err := p.HTTP.Get(p.ConsoleURL + "/internal/authz/policy/v2")
+	req, err := http.NewRequest(http.MethodGet, p.ConsoleURL+"/internal/authz/policy/v2", nil)
+	if err != nil {
+		return p.snap // keep last known; nil = fail closed
+	}
+	// The snapshot is this gateway's alone to read: the call is vouched
+	// with the secret the two share, the way the console's calls here are.
+	req.Header.Set(IdentityHeaderName, SignIdentity(p.Secret, GatewayUser, time.Now()))
+	resp, err := p.HTTP.Do(req)
 	if err != nil {
 		return p.snap // keep last known; nil = fail closed
 	}

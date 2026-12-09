@@ -148,7 +148,7 @@ hooks/rename/force-push/merge-requests/branch-rules/owner）与 `members`。
   认过凭据，就以调用者自己的签名身份转发；没带凭据的不签任何人，网关
   按它对匿名请求的规则回答。调用者读不到的项目在 console 就答 404，不发往
   网关——与 console 自己的那几面同一个答案。
-- **快照 v2**：console 暴露 `/internal/authz/policy/v2`（集群内部面），
+- **快照 v2**：console 暴露 `/internal/authz/policy/v2`，
   按 repo_uid 输出 {public, anchors{锚点→直接成员}}与用户名/admin 集
   （个人分支归属判定）；分支保护不在快照里，自 T170 起是网关的规则。
   网关侧 UpstreamPolicy
@@ -156,6 +156,9 @@ hooks/rename/force-push/merge-requests/branch-rules/owner）与 `members`。
   + 未知仓触发一次带限流的强制刷新 + **变更踢**：console 的每次
   策略变更同步 POST 网关 `/internal/authz/refresh`（管理动作零延迟
   生效，而非等 TTL——T50 实证 PATCH 后紧接的 push 立即受新规则）。
+  这两个端点各挂在一方的监听上，客户端够得着，所以各是一方独占的
+  （2026-12-10，T218）：网关取快照时用共享密钥以 `gateway` 签名，console
+  踢刷新时以 `console` 签名，对面只认这一种签名，不带或签不对答 403。
 - **SSH**：密钥是产品数据，终结点必须在 console。一期仅 HTTP；
   SSH（console 终结 → 内部 HTTP 走同一代理）列 M6.3，可滑出。
 

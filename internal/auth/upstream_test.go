@@ -1,10 +1,14 @@
 package auth
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -115,4 +119,33 @@ func TestUpstreamIdentify(t *testing.T) {
 	require.True(t, p.Identify(h).Anonymous())
 	h.Header.Set(IdentityHeaderName, SignIdentity(p.Secret, "alice", time.Now()))
 	require.Equal(t, "alice", p.Identify(h).User)
+}
+
+// The snapshot is the gateway's alone to read (T218): the sync is vouched
+// as the gateway with the secret the two share, and a console that holds
+// another secret is never read — the policy stays closed.
+func TestTheSnapshotIsTheGatewaysAlone(t *testing.T) {
+	secret := []byte("k-test")
+	var callers []string
+	console := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		claimed, _, _ := strings.Cut(r.Header.Get(IdentityHeaderName), ".")
+		callers = append(callers, claimed)
+		if !Vouched(secret, r, GatewayUser) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(testSnapshot())
+	}))
+	t.Cleanup(console.Close)
+
+	snap := NewUpstreamPolicy(console.URL, secret).snapshot(false)
+	require.NotNil(t, snap, "the gateway's own call reads it")
+	assert.Equal(t, "developer", snap.Repos["p_x"].Anchors[""].Members["bob"])
+	assert.Equal(t, []string{GatewayUser}, callers)
+
+	callers = nil
+	assert.Nil(t, NewUpstreamPolicy(console.URL, []byte("k-another")).snapshot(false), "another secret reads nothing")
+	assert.Nil(t, NewUpstreamPolicy(console.URL, nil).snapshot(false), "and no secret at all")
+	assert.Equal(t, []string{GatewayUser, GatewayUser}, callers, "both tried, signed as the gateway")
 }
