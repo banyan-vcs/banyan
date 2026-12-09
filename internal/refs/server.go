@@ -12,9 +12,12 @@ import (
 	"github.com/banyan-vcs/banyan/internal/metrics"
 )
 
-// The refs role's own telemetry plane (served at /metrics): reconciler and
-// sweep progress — CAS contention is counted at the CAS implementations
-// themselves (internal/storage), so every topology reports it.
+// The refs role's own telemetry — reconciler and sweep progress, part of
+// what /metrics reports on every role. The daemon's root handlers serve
+// that endpoint, so Register leaves it to them: a pattern registered twice
+// on one ServeMux is a panic at startup. CAS contention is counted at the
+// CAS implementations themselves (internal/storage), so every topology
+// reports it.
 var (
 	mReconUnder   = metrics.GetGauge("banyan_reconciler_under_replicated", "packs below replica target at the last pass")
 	mReconFailed  = metrics.GetGauge("banyan_reconciler_failed", "packs that could not converge at the last pass")
@@ -105,8 +108,6 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/internal/sweep", s.hSweep)
 	mux.HandleFunc("/internal/authz/policy", s.hAuthzPolicy)
 	mux.HandleFunc("/internal/authz/repo-owner", s.hRepoOwner)
-	// The refs process's own telemetry (Prometheus text format).
-	mux.Handle("/metrics", metrics.Handler())
 }
 
 // hAuthzPolicy serves the cluster's policy snapshot for gateways
