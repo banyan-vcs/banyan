@@ -123,6 +123,8 @@ effectiveRole(user, P) = max{ role | memberships(user, n), n ∈ chain(P) }
 
 管理动作的门：管某节点成员 = 链上任一 Owner 或实例 admin；建子项目
 = 链上任一 Maintainer+。解析成本 O(链长×一次索引查询)，链长 ≤ 16。
+链上没有角色的调用者，在这些面读到的都是 404，与不存在的项目同一个
+答案；角色够不够是下一步，对成员答 403（2026-12-10，T217）。
 分支保护是网关上的规则，不再是项目设置里的一份清单（2026-12-08 退役，
 T170，docs/design/branch-protection.md §7）：项目行上残留的清单在
 console 启动时转成该仓每个名字的缺省规则，转完即空，重启不会把 owner
