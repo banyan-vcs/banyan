@@ -57,6 +57,10 @@ func (g *recordingGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	g.seen = append(g.seen, one)
 	g.mu.Unlock()
+	if r.URL.Path == "/internal/authz/refresh" { // the kick's answer, as the gateway gives it
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(`{"ok":true}`))
 }
@@ -338,4 +342,47 @@ func TestPassthroughSignsOnlyWhatItVerified(t *testing.T) {
 	one = w.went(t)
 	assert.Equal(t, auth.AnonymousUser, one.vouched)
 	assert.Equal(t, "/r/p_public.git/info/refs", one.path)
+}
+
+// The snapshot face rides the listener every client reaches, so it is the
+// gateway's alone: a call vouched as the gateway with the shared secret.
+// The kick the other way carries the console's signature (T218).
+func TestTheSnapshotIsTheGatewaysAlone(t *testing.T) {
+	w := newPassthroughWorld(t)
+	const face = "/internal/authz/policy/v2"
+	vouch := func(secret, user string) map[string]string {
+		return map[string]string{"X-Banyan-Identity": auth.SignIdentity([]byte(secret), user, time.Now())}
+	}
+	for name, call := range map[string]struct {
+		token  string
+		header map[string]string
+	}{
+		"nobody":             {},
+		"a client's PAT":     {token: w.tokens["root"]},
+		"a user's signature": {header: vouch(passSecret, "root")},
+		"another secret":     {header: vouch("k-another", auth.GatewayUser)},
+	} {
+		code, out, _ := w.send(t, http.MethodGet, face, call.token, "", call.header)
+		assert.Equal(t, http.StatusForbidden, code, "%s: %v", name, out)
+	}
+
+	// The gateway's own call reads it: who is who, and where they stand.
+	code, out, _ := w.send(t, http.MethodGet, face, "", "", vouch(passSecret, auth.GatewayUser))
+	require.Equal(t, http.StatusOK, code, "%v", out)
+	assert.ElementsMatch(t, []any{"root", auth.ConsoleUser}, out["admins"])
+	assert.ElementsMatch(t, []any{"root", "owner", "alice", "carol", "dave", "rev"}, out["users"])
+	repos, _ := out["repos"].(map[string]any)
+	priv, _ := repos["p_private"].(map[string]any)
+	require.NotNil(t, priv, "%v", repos)
+	root, _ := priv["anchors"].(map[string]any)[""].(map[string]any)
+	assert.Equal(t, map[string]any{"alice": "developer", "owner": "owner"}, root["members"])
+	pub, _ := repos["p_public"].(map[string]any)
+	assert.Equal(t, true, pub["public"], "%v", pub)
+
+	// The kick the other way is signed as the console.
+	code, out, _ = w.send(t, http.MethodPut, "/api/v1/repos/acme/private/members/dave", w.tokens["owner"], `{"role":"developer"}`, nil)
+	require.Equal(t, http.StatusOK, code, "%v", out)
+	kicks := w.crossed(t)
+	require.Len(t, kicks, 1, "%+v", kicks)
+	assert.Equal(t, arrived{method: "POST", path: "/internal/authz/refresh", vouched: auth.ConsoleUser, signed: true}, kicks[0])
 }

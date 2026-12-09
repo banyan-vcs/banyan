@@ -171,18 +171,32 @@ func abortStream(w io.Writer) {
 	}
 }
 
-// policyRefresher is implemented by upstream-backed auth services whose
-// snapshot can be invalidated on demand.
-type policyRefresher interface{ Refresh() }
+// policyRefresher is the console-fronted auth service as the kick needs
+// it: a snapshot that can be dropped on demand, and the secret the kick is
+// vouched with.
+type policyRefresher interface {
+	Refresh()
+	Vouched(r *http.Request, user string) bool
+}
 
 func (s *Server) handleAuthzRefresh(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
 		return
 	}
-	if ref, ok := s.Auth.(policyRefresher); ok {
-		ref.Refresh()
+	ref, ok := s.Auth.(policyRefresher)
+	if !ok {
+		w.WriteHeader(http.StatusNoContent) // nothing is cached here, nothing to drop
+		return
 	}
+	// The face rides this server's own listener, so the kick is the
+	// console's alone: vouched with the secret the two share, the way the
+	// gateway's call for the snapshot is.
+	if !ref.Vouched(r, auth.ConsoleUser) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	ref.Refresh()
 	w.WriteHeader(http.StatusNoContent)
 }
 

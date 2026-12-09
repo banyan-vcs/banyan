@@ -23,7 +23,7 @@ func (s *Server) gatewayCreateRepo(ctx context.Context, uid string) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(auth.IdentityHeaderName, auth.SignIdentity(s.Secret, "console", time.Now()))
+	req.Header.Set(auth.IdentityHeaderName, auth.SignIdentity(s.Secret, serviceUser, time.Now()))
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return err
@@ -135,7 +135,7 @@ func (s *Server) gatewayCall(ctx context.Context, method, path string, body, out
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(auth.IdentityHeaderName, auth.SignIdentity(s.Secret, "console", time.Now()))
+	req.Header.Set(auth.IdentityHeaderName, auth.SignIdentity(s.Secret, serviceUser, time.Now()))
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return err
@@ -159,7 +159,9 @@ func (s gatewayStatus) Error() string { return fmt.Sprintf("gateway answered %d"
 // kick tells the gateway to drop its cached snapshot so the next decision
 // re-syncs (management changes take effect immediately, not one TTL later).
 // Synchronous — mutations are low-rate, and callers expect the grant they
-// just made to hold on the very next git command.
+// just made to hold on the very next git command. The kick is vouched with
+// the shared secret, the way the gateway's call for the snapshot is: the
+// face is the console's alone.
 func (s *Server) kick() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -167,8 +169,16 @@ func (s *Server) kick() {
 	if err != nil {
 		return
 	}
-	if resp, err := s.client.Do(req); err == nil {
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
+	req.Header.Set(auth.IdentityHeaderName, auth.SignIdentity(s.Secret, serviceUser, time.Now()))
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		// Not fatal — the next decision re-syncs after the TTL — but a
+		// gateway that no longer takes the kick is worth a line in the log.
+		log.Printf("banyand console: gateway answered %d to the policy refresh", resp.StatusCode)
 	}
 }
