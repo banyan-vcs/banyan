@@ -202,7 +202,7 @@ func (s *Server) serveGitExec(ch ssh.Channel, id auth.Identity, protocol, payloa
 	start := time.Now()
 	br := bufio.NewReaderSize(ch, 64*1024)
 	out := newBufWriter(ch)
-	code := s.serveSessionCore(context.Background(), service, path, protocol, br, out, id, GLIdentity{})
+	code := s.serveSessionCore(context.Background(), service, path, protocol, br, out, id, GLIdentity{}, ch.Stderr())
 	_ = out.Flush()
 	observeSSHSession(service, code, time.Since(start))
 	return code
@@ -222,15 +222,17 @@ func (s *Server) ServeSSHSession(ctx context.Context, service, path, gitProtocol
 // ServeSSHSessionGL is ServeSSHSession with a platform identity.
 func (s *Server) ServeSSHSessionGL(ctx context.Context, service, path, gitProtocol string, in *bufio.Reader, out io.Writer, gl GLIdentity) int {
 	bw := newBufWriter(out)
-	code := s.serveSessionCore(ctx, service, path, gitProtocol, in, bw, auth.Identity{}, gl)
+	code := s.serveSessionCore(ctx, service, path, gitProtocol, in, bw, auth.Identity{}, gl, nil)
 	_ = bw.Flush()
 	return code
 }
 
 // serveSessionCore is the shared session body behind the SSH channel and the
 // stream-only frontends: errors are written as "ERR" lines onto the session
-// output (git prints them verbatim).
-func (s *Server) serveSessionCore(ctx context.Context, service, path, protocol string, br *bufio.Reader, out *bufWriter, id auth.Identity, gl GLIdentity) int {
+// output (git prints them verbatim) — except a session refused before it
+// begins (refuseSession). stderr is the channel's; the stream frontends have
+// none to offer.
+func (s *Server) serveSessionCore(ctx context.Context, service, path, protocol string, br *bufio.Reader, out *bufWriter, id auth.Identity, gl GLIdentity, stderr io.Writer) int {
 	vr, err := ParseVirtualRepo(path)
 	if err != nil {
 		fmt.Fprintf(out, "ERR %v\n", err)
@@ -241,6 +243,10 @@ func (s *Server) serveSessionCore(ctx context.Context, service, path, protocol s
 	case "git-upload-pack":
 		if _, err := s.Meta.GetRepo(ctx, vr.Repo); err != nil {
 			fmt.Fprintf(out, "ERR repository not found: %s\n", vr.Repo)
+			return 1
+		}
+		if !s.mayDiscover(id, vr) {
+			refuseSession(stderr, "permission denied")
 			return 1
 		}
 		if strings.Contains(protocol, "version=2") {
@@ -264,6 +270,10 @@ func (s *Server) serveSessionCore(ctx context.Context, service, path, protocol s
 			s.noteRepoOwner(ctx, id, vr.Repo)
 			log.Printf("ssh receive-pack: auto-created repo %q", vr.Repo)
 		}
+		if !s.mayDiscover(id, vr) {
+			refuseSession(stderr, "permission denied")
+			return 1
+		}
 		if err := s.writeRefAdvertisement(ctx, out, vr, id, service); err != nil {
 			return 1
 		}
@@ -277,6 +287,17 @@ func (s *Server) serveSessionCore(ctx context.Context, service, path, protocol s
 	default:
 		fmt.Fprintf(out, "ERR unsupported service %q\n", service)
 		return 1
+	}
+}
+
+// refuseSession ends a session before it begins. The sentence goes to the
+// client's stderr, the way git-upload-pack's own fatal does, and nothing goes
+// on the protocol stream: an ERR packet is the negotiation's shape, and read
+// where an advertisement is expected it reaches the user as "protocol error:
+// bad line length character". The exit status carries the failure.
+func refuseSession(stderr io.Writer, sentence string) {
+	if stderr != nil {
+		fmt.Fprintln(stderr, "banyand: "+sentence)
 	}
 }
 

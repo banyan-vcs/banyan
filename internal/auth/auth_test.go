@@ -71,6 +71,11 @@ func TestStaticCanPush(t *testing.T) {
 	assert.False(t, p.CanPush(Identity{User: "bob"}, "demo", "", "alice/wip"), "他人个人分支拒绝")
 	assert.True(t, p.CanPush(Identity{User: "admin"}, "demo", "", "alice/wip"), "admin 兜底")
 	assert.True(t, p.CanPush(Identity{User: "alice"}, "demo", "/lib", "dev"), "子树仓库同规则")
+	// A writer is a reader: the directory's list that keeps bob from the
+	// fetch keeps him from the push too, and lists nobody's push alone.
+	assert.False(t, p.CanPush(Identity{User: "bob"}, "demo", "/secret", "dev"), "受限目录：取不到就推不进")
+	assert.False(t, p.CanPush(Identity{User: "bob"}, "demo", "/secret", "bob/wip"), "受限目录里连自己的分支也一样")
+	assert.True(t, p.CanPush(Identity{User: "admin"}, "demo", "/secret", "dev"), "名单上的人可推")
 }
 
 func TestStaticCanFetch(t *testing.T) {
@@ -80,4 +85,11 @@ func TestStaticCanFetch(t *testing.T) {
 	assert.False(t, p.CanFetch(Identity{User: "bob"}, "demo", "/secret"), "受限目录拒绝")
 	assert.True(t, p.CanFetch(Identity{User: "admin"}, "demo", "/secret"), "受限目录允许名单")
 	assert.True(t, p.CanFetch(Identity{User: "bob"}, "demo", "/lib"), "未限目录开放")
+	// A list set at the root is one list on both faces: the JSON face
+	// spells the root "" and the wire "/".
+	p.SubtreeAccess = map[string][]string{"/": {"admin"}}
+	assert.False(t, p.CanFetch(Identity{User: "bob"}, "demo", ""), "根上设了名单：JSON 面的拼法")
+	assert.False(t, p.CanFetch(Identity{User: "bob"}, "demo", "/"), "根上设了名单：git 面的拼法")
+	assert.False(t, p.CanPush(Identity{User: "bob"}, "demo", "/", "dev"), "根上设了名单：推也一样")
+	assert.True(t, p.CanFetch(Identity{User: "admin"}, "demo", ""), "名单上的人照常")
 }

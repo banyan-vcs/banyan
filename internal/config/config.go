@@ -89,8 +89,8 @@ type Config struct {
 		// name it — a deployment that still lists branches is refused at
 		// startup and pointed at `banyan branch rule set`.
 		ProtectedBranches []string `yaml:"protected_branches"`
-		// SubtreeAccess restricts fetch of subtree virtual repos to listed
-		// users (directory granularity).
+		// SubtreeAccess restricts subtree virtual repos to the listed users
+		// (directory granularity) — their fetch and, with it, their push.
 		SubtreeAccess map[string][]string `yaml:"subtree_access"`
 		// Keys are per-user SSH authorized keys (authorized_keys-style lines)
 		// for the git-over-SSH transport (docs/gateway/authorization.md §7).

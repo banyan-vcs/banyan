@@ -27,9 +27,9 @@ type StaticPolicy struct {
 	// rule asks (owner.go). Unwired, no identity is an owner by the record
 	// — and the store never rides the cluster's policy snapshot.
 	RepoState meta.RepoStateReader `json:"-"`
-	// SubtreeAccess restricts fetch of a subtree virtual repo to the listed
-	// users (directory granularity). Paths absent from the map are open to
-	// every authenticated user.
+	// SubtreeAccess restricts a subtree virtual repo to the listed users
+	// (directory granularity): its fetch and, with it, its push. Paths absent
+	// from the map are open to every authenticated user.
 	SubtreeAccess map[string][]string
 	// Keys are per-user SSH authorized keys (authorized_keys-style lines,
 	// "algo base64 comment" — extra fields ignored). The base64 payload is
@@ -147,10 +147,15 @@ func (p *StaticPolicy) VisibleRefs(id Identity, _ string, refs []Ref) []Ref {
 
 // CanFetch: anonymous is always denied; subtree virtual repos may carry a
 // user allowlist; the root repo and unrestricted subtrees are open to every
-// authenticated user.
+// authenticated user. The list is keyed by anchor path, and the root is one
+// key under both of its spellings — "" as the JSON face passes it, "/" as
+// the wire does — so a list set there holds on each.
 func (p *StaticPolicy) CanFetch(id Identity, _, sub string) bool {
 	if id.Anonymous() {
 		return false
+	}
+	if sub == "" {
+		sub = "/"
 	}
 	if allow, restricted := p.SubtreeAccess[sub]; restricted {
 		for _, u := range allow {
@@ -164,12 +169,14 @@ func (p *StaticPolicy) CanFetch(id Identity, _, sub string) bool {
 }
 
 // CanPush: anonymous denied; personal branches only by their owner (and
-// admins); everything else by any authenticated user. The branch's rule,
-// where one is set, is asked after this at the enforcement point
+// admins); everything else by any authenticated user. A writer is a reader
+// — a directory's list admits the push with the fetch, the way the runtime
+// directory rules do (docs/gateway/authorization.md §8c). The branch's
+// rule, where one is set, is asked after this at the enforcement point
 // (docs/design/branch-protection.md §4) — a new repository has none, so
 // its first push lands from whoever is admitted here.
-func (p *StaticPolicy) CanPush(id Identity, _, _, branch string) bool {
-	if id.Anonymous() {
+func (p *StaticPolicy) CanPush(id Identity, _, sub, branch string) bool {
+	if !p.CanFetch(id, "", sub) {
 		return false
 	}
 	if owner := p.owner(branch); owner != "" {

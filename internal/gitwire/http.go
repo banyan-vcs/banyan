@@ -233,8 +233,10 @@ func (s *Server) handleRepo(w http.ResponseWriter, r *http.Request) {
 
 // handleInfoRefs serves ref discovery (mirrors the smart protocol branch of http-backend.c).
 // v1: pkt-line sequence "<oid> <refname>\0<caps>\n", terminated by a flush.
-// With Auth set the advertisement is the identity's VISIBLE view: personal
-// branches of other users never leave the server (docs/gateway/authorization.md §3).
+// With Auth set the advertisement is the identity's VISIBLE view — personal
+// branches of other users never leave the server (docs/gateway/authorization.md §3)
+// — and it takes the fetcher's permission, like the pack behind it
+// (mayDiscover).
 func (s *Server) handleInfoRefs(w http.ResponseWriter, r *http.Request, vr VirtualRepo) {
 	service := r.URL.Query().Get("service")
 	if service != "git-upload-pack" && service != "git-receive-pack" {
@@ -264,6 +266,10 @@ func (s *Server) handleInfoRefs(w http.ResponseWriter, r *http.Request, vr Virtu
 			return
 		}
 	}
+	if !s.mayDiscover(id, vr) {
+		http.Error(w, "permission denied", http.StatusForbidden)
+		return
+	}
 	w.Header().Set("Content-Type", "application/x-"+service+"-advertisement")
 	w.Header().Set("Cache-Control", "no-cache")
 
@@ -287,6 +293,20 @@ func (s *Server) handleInfoRefs(w http.ResponseWriter, r *http.Request, vr Virtu
 		_ = WritePacket(br, []byte("ERR "+err.Error()+"\n"))
 	}
 	_ = br.Flush()
+}
+
+// mayDiscover answers whether an identity may open a session — discovery,
+// then the pack — on a repository. The advertisement names every visible
+// ref and its tip, so it is a read like the pack behind it and takes the
+// fetcher's permission, the question the fetch's own gate asks
+// (docs/gateway/authorization.md §2c). Push sits inside fetch at every
+// policy — a writer is a reader, from the runtime directory rules
+// ("同门", §8c) up to the roles — so the same question stands in front of
+// a push; what the push then writes is the per-ref gate's. Without an auth
+// service — the dev plane, and the stream frontends behind their own gate —
+// it is open.
+func (s *Server) mayDiscover(id auth.Identity, vr VirtualRepo) bool {
+	return s.Auth == nil || s.Auth.CanFetch(id, vr.Repo, string(vr.Sub))
 }
 
 // writeRefAdvertisement writes the v0 ref advertisement shared by smart HTTP

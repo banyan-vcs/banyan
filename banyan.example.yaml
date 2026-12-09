@@ -119,7 +119,7 @@ meta: "mem"   # 本示例为 dev 姿态；生产部署删掉此行或改 postgre
 #    admin: "admin"
 #  admins: [admin]
 #  subtree_access:
-#    "/secret": [admin]     # 目录级下载控制（子树虚拟仓库粒度）
+#    "/secret": [admin]     # 目录级访问控制：名单管下载也管推送（子树虚拟仓库粒度）
 
 # gateway 角色：决策走 refs 服务同步的策略快照（集群模式的策略源）。
 # 只属于 gateway 角色（别的角色配了拒启）；生产姿态下它自己就是认证来源，
