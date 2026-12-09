@@ -49,17 +49,17 @@ nil Service = 授权关闭（**仅 dev 模式下能启动到这一步**，§0；
 | `Identify(r)` | 凭证 → 身份（Basic 校验；token/SSO 的替换缝） | — |
 | `IdentifyKey(user, key)` | SSH 公钥 → 身份（§7；authorized_keys 载荷比对） | — |
 | `VisibleRefs(id, repo, refs)` | 广告过滤 = 身份视角的 ref 视图 | 分支 |
-| `CanFetch(id, repo, sub)` | 下载准入（sub="" 根仓库，"/lib" 子树虚拟仓库） | 仓库 / 目录 |
-| `CanPush(id, repo, sub, branch)` | 提交互准（branch 为 refs/heads/ 后段；辅助 ref 传 ""） | 仓库 / 目录 / 分支 |
+| `CanFetch(id, repo, sub)` | 下载准入（sub="" 根仓库，"/lib" 子树虚拟仓库）；发现与一次会话能不能开，问的也是它（§2d） | 仓库 / 目录 |
+| `CanPush(id, repo, sub, branch)` | 提交互准（branch 为 refs/heads/ 后段；辅助 ref 传 ""）；推在取之内，每个策略都是（§2d） | 仓库 / 目录 / 分支 |
 
 ## 2. 执行点（gitwire）
 
 | 端点 | 执行 |
 |---|---|
-| `info/refs`（v1 + receive 发现） | 匿名 401（带 Basic challenge）；广告 = VisibleRefs；自动建仓需 push 权 |
+| `info/refs`（v1 + receive 发现） | 匿名 401（带 Basic challenge）；CanFetch，否则 403（§2d）；广告 = VisibleRefs；自动建仓需 push 权 |
 | `ls-refs`（v2） | 同上过滤 |
 | `upload-pack`（v1/v2 fetch） | CanFetch；want 覆盖检查改为**对可见 tips**（`wantsBeyondTips`）——经他人个人分支才可达的对象，按裸 OID 也取不走 |
-| `receive-pack` | 逐 ref CanPush → report-status `ng permission denied`；越权不改任何 ref |
+| `receive-pack` | 先问 CanFetch，否则 403、请求体一个字节不读（§2d）；逐 ref CanPush → report-status `ng permission denied`；越权不改任何 ref |
 | `/api/v1/*`（rpc） | 认证门（middleware）；内容读问 CanFetch、按名字读的过 VisibleRefs（§2c）；写在 §5、§8b |
 
 三粒度 × 两操作的 demo 矩阵（StaticPolicy）：
@@ -67,7 +67,7 @@ nil Service = 授权关闭（**仅 dev 模式下能启动到这一步**，§0；
 | | 下载（fetch/clone） | 提交（push） |
 |---|---|---|
 | 仓库 | 认证用户 | 认证用户 |
-| 目录（子树虚拟仓库） | `subtree_access` 名单 | 同仓库规则（vr.Sub 参与） |
+| 目录（子树虚拟仓库） | `subtree_access` 名单 | 同一份名单（§2d） |
 | 分支 | 可见才可取（want 覆盖） | 个人命名空间仅本人；分支名在策略层不受保护，保护是仓库的规则（§8f） |
 
 ### 2c. JSON 面的读门（2026-12-10，T213）
@@ -116,6 +116,29 @@ nil Service = 授权关闭（**仅 dev 模式下能启动到这一步**，§0；
 两处顺带收紧：`POST /api/v1/objects/content`（上传对象）此前只有认证门，现在
 要目标仓的 push 权限；`PUT /repos/<repo>/description` 此前只要写权限级，现在
 还要在这座仓里有份。
+
+### 2d. 发现也是读（2026-12-10，T219）
+
+§2c 给 JSON 面补上读门的时候，git 面自己还留着一处不问 `CanFetch` 的读：发现。
+`info/refs` 与 SSH 会话开头的广告列出每个可见引用的名字和 tip——成员账本挡在
+外面的仓、`subtree_access` 挡住的目录，任何认证用户 `git ls-remote` 一下都看得到
+（本机真二进制上量过；克隆本身是拒的）。现在发现问取的那个问题：
+
+- HTTP 的 `info/refs`（两个服务、v1 与 v2）答 403 `permission denied`，与
+  upload-pack 的拒绝同一句。
+- SSH 会话在写任何广告之前结束，退出码 1，`banyand: permission denied` 写在
+  客户端的 stderr 上，git 原样打印。不写在协议流里：广告位置上的 ERR 包，git
+  客户端只报 `protocol error: bad line length character`。
+- 推的那一半问同一个问题：推送在取之内（角色、个人分支、运行时目录规则的"同门"
+  （§8c），每个策略都是），所以 receive-pack 的发现问 `CanFetch`，`POST
+  git-receive-pack` 在读请求体之前也问——跳过广告直接投 pack 的客户端拿到同一个
+  403，pack 不落盘。过了这道门的推送照旧走逐引用的 `CanPush` 与分支规则。
+- 无 auth 服务的进程（`-dev`，以及 gitaly 那条有自己门禁的流式前端）照旧全开。
+
+静态策略的目录名单一并补齐。`auth.subtree_access` 此前只管取：名单外的人取不到
+那个目录，推得进去。现在 `CanPush` 先过 `CanFetch`，名单外的推送（git 面逐引用，
+JSON 面的 commit 与 sync）一并拒。名单的根键 `"/"` 两种拼法都认——JSON 面传 `""`，
+git 面传 `"/"`——设在根上的名单在两个面上是同一份。
 
 ### 2a. 服务端管理的账号与密码自助（2026-11-21，docs/design/data-model.md §18）
 

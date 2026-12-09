@@ -55,6 +55,12 @@ func (s *Server) serveReceivePack(w http.ResponseWriter, r *http.Request, vr Vir
 		s.noteRepoOwner(r.Context(), id, vr.Repo)
 		log.Printf("receive-pack: auto-created repo %q (object-format=%d)", vr.Repo, s.Algo)
 	}
+	// The pack answers the question its discovery did (mayDiscover): a client
+	// that skips the advertisement and posts here meets the same refusal.
+	if !s.mayDiscover(id, vr) {
+		http.Error(w, "permission denied", http.StatusForbidden)
+		return
+	}
 
 	br := bodyReader(r, 256*1024)
 	out := newBufWriter(w)

@@ -61,7 +61,7 @@ docker compose up -d        # 首次构建约 1-2 分钟
 |---|---|---|
 | 匿名一律拒绝 | — | git 面 401 + Basic challenge；RPC 面 401 |
 | demo 的 `main`、`release` 带分支规则 | 演示种子建的规则，不在配置里（`banyan rule ls -R demo` 可见） | `main` 是缺省规则：库 owner（alice 经 `platform` 组、admin）直推，别的开发者经 merge request、合入要一个审批，谁都不能删；`release` 仅 merge request，直推一律拒（管理员除外），push 收 `ng` 加一句 `protected branch: open a merge request`（docs/design/branch-protection.md） |
-| `/secret` 子树仅 admin 可取 | `subtree_access` | 其他人 clone/fetch 被拒（upload-pack permission denied） |
+| `/secret` 子树仅 admin 可进 | `subtree_access` | 其他人 clone/fetch 被拒（upload-pack permission denied）；`ls-remote` 与 push 同样被拒（403 permission denied，docs/gateway/authorization.md §2d） |
 | `refs/heads/<user>/*` 个人分支 | 约定（docs/gateway/authorization.md §3） | 仅本人 + admin 可见/可推 |
 | 其余 | — | 认证用户可读可推；首次 push 自动建仓（门禁 = push 权） |
 
