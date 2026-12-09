@@ -47,16 +47,14 @@ func (s *Server) handleRepoOwner(w http.ResponseWriter, r *http.Request, repo st
 		}
 		if info.Owner == "" {
 			// Nobody holds the right yet: an administrator hands it out
-			// first. A policy that cannot say who is an administrator keeps
-			// the gate open, as it does for the membership tables — closing
-			// it would lock the administrators out.
-			if ac, ok := s.Auth.(auth.AdminChecker); ok {
-				if !ac.CanAdmin(s.Auth.Identify(r), repo) {
-					writeJSON(w, http.StatusForbidden, errEnvelope{Error: errBody{
-						Code:    "FORBIDDEN",
-						Message: "a repository without an owner takes its first one from a service administrator"}})
-					return
-				}
+			// first. A policy that cannot say who is an administrator cannot
+			// hold that gate either — there nobody can, until the policy can.
+			ac, answers := s.Auth.(auth.AdminChecker)
+			if s.Auth != nil && (!answers || !ac.CanAdmin(s.Auth.Identify(r), repo)) {
+				writeJSON(w, http.StatusForbidden, errEnvelope{Error: errBody{
+					Code:    "FORBIDDEN",
+					Message: "a repository without an owner takes its first one from a service administrator"}})
+				return
 			}
 		}
 		if !s.requireRepoOwner(w, r, repo, "the repository owner") {

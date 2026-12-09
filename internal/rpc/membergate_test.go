@@ -225,8 +225,9 @@ func (b basicTable) identify(r *http.Request) auth.Identity {
 	return auth.Identity{User: user}
 }
 
-// ownerOnlyPolicy stands for the cluster gateway's RemotePolicy: it answers
-// the owner question and has no administrator question.
+// ownerOnlyPolicy answers the owner question and has no administrator
+// question — the shape the cluster gateway's RemotePolicy had before it
+// answered that question from its snapshot.
 type ownerOnlyPolicy struct {
 	auth.Service
 	users basicTable
@@ -248,11 +249,22 @@ func (adminOnlyPolicy) CanAdmin(id auth.Identity, _ string) bool {
 	return id.User == "boss"
 }
 
+// identifiedOnlyPolicy authenticates and answers neither question.
+type identifiedOnlyPolicy struct {
+	auth.Service
+	users basicTable
+}
+
+func (p identifiedOnlyPolicy) Identify(r *http.Request) auth.Identity { return p.users.identify(r) }
+
 // TestMembershipGatesNeedBothQuestions pins what a policy that answers only
-// one of the two questions gets. Without an administrator answer the gate
-// has no way to admit one, so the authenticated behavior stands — the
-// cluster gateway keeps its old posture. Without an owner answer owners
-// cannot be told apart, and the tables are the administrators'.
+// one of the two questions gets. Without an owner answer owners cannot be
+// told apart, and the tables are the administrators'. Without an
+// administrator answer the gate still knows an owner, and an owner alone:
+// it has no way to place anybody else, so those are refused — that used to
+// be the cluster gateway's policy, and there every authenticated writer
+// passed (T212). With neither answer nobody is placed and nobody passes.
+// The dev plane has no identity, so it has no gate.
 func TestMembershipGatesNeedBothQuestions(t *testing.T) {
 	ms := meta.NewMemoryMetaStore()
 	ctx := context.Background()
@@ -270,17 +282,33 @@ func TestMembershipGatesNeedBothQuestions(t *testing.T) {
 	users := basicTable{"alice": true, "bob": true, "boss": true}
 
 	s.Auth = ownerOnlyPolicy{users: users}
-	assert.Equal(t, http.StatusOK, putStatus(t, hs, "/api/v1/repos/proj/members", "bob", body), "no administrator question: no gate")
-	assert.Equal(t, http.StatusOK, putStatus(t, hs, "/api/v1/repos/proj/group", "bob", map[string]string{"group": "eng"}))
-	assert.Equal(t, http.StatusOK, putStatus(t, hs, "/api/v1/groups/eng/members", "bob", groupBody))
-
-	s.Auth = adminOnlyPolicy{users: users}
-	assert.Equal(t, http.StatusForbidden, putStatus(t, hs, "/api/v1/repos/proj/members", "alice", body), "the record names alice, but nobody can tell")
-	assert.Equal(t, http.StatusOK, putStatus(t, hs, "/api/v1/repos/proj/members", "boss", body))
+	assert.Equal(t, http.StatusOK, putStatus(t, hs, "/api/v1/repos/proj/members", "alice", body), "the owner the answer names")
+	assert.Equal(t, http.StatusForbidden, putStatus(t, hs, "/api/v1/repos/proj/members", "bob", body), "no administrator question: an owner alone passes")
+	assert.Equal(t, http.StatusForbidden, putStatus(t, hs, "/api/v1/repos/proj/members", "boss", body))
+	assert.Equal(t, http.StatusOK, putStatus(t, hs, "/api/v1/repos/proj/group", "alice", map[string]string{"group": "eng"}))
+	assert.Equal(t, http.StatusForbidden, putStatus(t, hs, "/api/v1/repos/proj/group", "bob", map[string]string{"group": "eng"}))
 	// A group's creator is on the group's record, not behind the policy's
 	// owner question: alice still holds her own group.
 	assert.Equal(t, http.StatusOK, putStatus(t, hs, "/api/v1/groups/eng/members", "alice", groupBody))
 	assert.Equal(t, http.StatusForbidden, putStatus(t, hs, "/api/v1/groups/eng/members", "bob", groupBody))
+
+	s.Auth = adminOnlyPolicy{users: users}
+	assert.Equal(t, http.StatusForbidden, putStatus(t, hs, "/api/v1/repos/proj/members", "alice", body), "the record names alice, but nobody can tell")
+	assert.Equal(t, http.StatusOK, putStatus(t, hs, "/api/v1/repos/proj/members", "boss", body))
+	assert.Equal(t, http.StatusOK, putStatus(t, hs, "/api/v1/groups/eng/members", "alice", groupBody))
+	assert.Equal(t, http.StatusForbidden, putStatus(t, hs, "/api/v1/groups/eng/members", "bob", groupBody))
+
+	s.Auth = identifiedOnlyPolicy{users: users}
+	for _, user := range []string{"alice", "bob", "boss"} {
+		assert.Equal(t, http.StatusForbidden, putStatus(t, hs, "/api/v1/repos/proj/members", user, body), "%s: nobody is placed", user)
+	}
+	for _, user := range []string{"bob", "boss"} {
+		assert.Equal(t, http.StatusForbidden, putStatus(t, hs, "/api/v1/groups/eng/members", user, groupBody), "%s: nobody is placed", user)
+	}
+	// The one thing such a gate still knows: a group's creator is on the
+	// record, not behind a policy question.
+	assert.Equal(t, http.StatusOK, putStatus(t, hs, "/api/v1/groups/eng/members", "alice", groupBody), "the creator, off the record")
+	assert.Equal(t, http.StatusForbidden, statusAs(t, hs, http.MethodPost, "/api/v1/repos/proj/rename", "boss", "pw", `{"to":"x"}`), "an administrator's gate with no administrator")
 
 	// The dev plane has no identity, so it has no gate.
 	s.Auth = nil
