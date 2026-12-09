@@ -75,9 +75,11 @@ merge request 落地时带进来的分支保护只有两档：`protected` 是一
 `approvals` 对所有合入该分支的 merge request 生效，与 `direct_push` 无关。分支名按
 全名精确匹配，没有通配。
 
-非根锚点的规则四个字段都有效：子仓有自己的分支、删除和 merge request
+非根锚点的规则按设计四个字段都有效：子仓有自己的分支、删除和 merge request
 （[subtree-parity.md](subtree-parity.md)）。其中 `delete` 只管子仓的本地分支，
-共享分支本来就不能从子仓删。
+共享分支本来就不能从子仓删。子仓的 merge request 落地之前有一条例外：`direct_push`
+取 `none` 的规则只在根上，存储层拒收非根锚点上的这种规则（API 答 400
+`INVALID_ARG`，T215）。
 
 旧两档迁移时这样对应：`merge-request-only` 变成 `none` / `none` / `false` / 原有的
 N；`protected` 变成四个缺省值。`level` 列回填后删除。
@@ -100,8 +102,9 @@ main 上推一笔，根仓 main 在 clone 里看到的内容就变了；主仓�
 
 子仓有两处与根仓不同：
 
-- 子仓的分支面与 merge request 按 subtree-parity.md 补齐，那份设计先于本文件第 4 片
-  与第 6 片实现。在那之前规则不要落到非根锚点上，否则开发者被挡住之后没有第二条路。
+- 子仓的分支面与 merge request 按 subtree-parity.md 补齐。它落地之前，
+  `direct_push: none` 的规则只在根上：目录时间线没有 merge request 当第二条路，规则
+  落上去就是除管理员外谁也动不了，存储层因此拒收（T215）。
 - 回滚闸今天就在：子树时间线的内容前向闸，加仓库级开关
   （[git-compat.md](../gateway/git-compat.md) §6a）。
 
@@ -274,7 +277,8 @@ request"。仓库设置页显示 owner；转让先走 CLI 或 API。
 
 同样属于设计的两项：主仓与子仓对同一分支都设了规则时取严（§3）；成员与组员表的写
 门槛收紧（§1）。子仓的分支面与 merge request 另成一份设计（subtree-parity.md），
-非根锚点的 `delete` 与 `approvals` 因它而有效。
+非根锚点的 `delete` 与 `approvals` 因它而有效；子仓的 merge request 落地之前，非根
+锚点收不了 `direct_push: none` 的规则（§3，T215）。
 
 ## 11. 实现切片
 

@@ -170,7 +170,7 @@ Flags:
 | `--delete` | string |  | who deletes the branch: none, owner or developer (default none) |
 | `--direct-push` | string |  | who pushes to the branch directly: none, owner or developer (default owner) |
 | `--force-push` | bool |  | let a non-fast-forward update land; --force-push=false forbids it again |
-| `--sub` | string |  | the rule goes on this directory's own timeline, such as /lib |
+| `--sub` | string |  | the rule goes on this directory's own timeline, such as /lib (direct-push none is the root's alone) |
 
 ## banyan branch rule ls
 
@@ -206,7 +206,7 @@ Flags:
 | `--direct-push` | string |  | who pushes to the branch directly: none, owner or developer (default owner) |
 | `--force-push` | bool |  | let a non-fast-forward update land |
 | `--level` | string |  | shorthand for direct push: protected (the default rule) or merge-request-only (nobody pushes) |
-| `--sub` | string |  | the rule goes on this directory's own timeline, such as /lib |
+| `--sub` | string |  | the rule goes on this directory's own timeline, such as /lib (direct-push none is the root's alone) |
 
 ## banyan cat
 

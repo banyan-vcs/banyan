@@ -645,13 +645,13 @@ Parameters: `repo`* (path), `sub` (query). Answers: `200` → `ListBranchRulesRe
 
 ### `PATCH /api/v1/repos/{repo}/branch-rules/{branch}` — UpdateBranchRule
 
-Change the settings the body names; the others stay. The rule has to exist: one that does not answers 404, and PUT makes it.
+Change the settings the body names; the others stay. The rule has to exist: one that does not answers 404, and PUT makes it. A refused setting answers as PUT's does.
 
 Parameters: `repo`* (path), `branch`* (path), `sub` (query). Body: `BranchRulePatch`. Answers: `200` → `BranchRule`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
 
 ### `PUT /api/v1/repos/{repo}/branch-rules/{branch}` — SetBranchRule
 
-Set one branch's rule: the whole rule, every setting named or at its default. A branch name may contain slashes, and sub names the timeline the rule is set on. An unknown repository answers 404.
+Set one branch's rule: the whole rule, every setting named or at its default. A branch name may contain slashes, and sub names the timeline the rule is set on. An unknown repository answers 404, and a rule the store refuses — direct_push none on a directory's timeline, where no merge request is the way in — 400 INVALID_ARG.
 
 Parameters: `repo`* (path), `branch`* (path), `sub` (query). Body: `BranchRuleWrite`. Answers: `200` → `BranchRule`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
 

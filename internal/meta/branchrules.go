@@ -141,6 +141,13 @@ func (r *BranchRule) normalize() error {
 	if r.Level != "" && r.Level != label {
 		return fmt.Errorf("%w: level %q contradicts direct_push %q", ErrBranchRuleInvalid, r.Level, r.DirectPush)
 	}
+	// A rule that lets nobody push directly has the merge request for its
+	// way in, and only the root's branches have merge requests. On a
+	// directory timeline it would freeze the branch for everyone but the
+	// administrators (docs/design/branch-protection.md §3).
+	if anchor != model.RootAnchor && r.DirectPush == RuleNone {
+		return fmt.Errorf("%w: direct_push none belongs at the root, where a merge request is the way in", ErrBranchRuleInvalid)
+	}
 	r.Level = label
 	return nil
 }

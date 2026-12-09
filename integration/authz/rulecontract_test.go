@@ -132,11 +132,23 @@ func TestBranchRuleContract(t *testing.T) {
 	assert.Equal(t, "FORBIDDEN", res["error"].(map[string]any)["code"], "%v", res)
 
 	// sub picks the timeline: the same branch name is another rule on
-	// another anchor.
-	code, res = put("main", "?sub=/lib", map[string]any{"direct_push": "none"})
+	// another anchor. A directory's rule names a circle — the gate, nobody
+	// pushes, is the root's alone (T215): a directory timeline has no merge
+	// request for a way in.
+	code, res = put("main", "?sub=/lib", map[string]any{"direct_push": "developer"})
 	require.Equal(t, 200, code, "%v", res)
 	assert.Equal(t, "/lib", res["anchor"], "%v", res)
-	assert.Equal(t, "merge-request-only", res["level"], "%v", res)
+	assert.Equal(t, "protected", res["level"], "%v", res)
+	assert.Equal(t, "developer", res["direct_push"], "%v", res)
+	for _, body := range []map[string]any{
+		{"direct_push": "none", "approvals": 1},
+		{"level": "merge-request-only"},
+	} {
+		code, res = put("gate", "?sub=/lib", body)
+		require.Equal(t, http.StatusBadRequest, code, "%v: %v", body, res)
+		assert.Equal(t, "INVALID_ARG", res["error"].(map[string]any)["code"], "%v", body)
+		assert.Contains(t, errmsg(res), "belongs at the root", "%v", body)
+	}
 	code, res = api("alice", "a", http.MethodGet, "/api/v1/repos/contract/branch-rules", nil)
 	require.Equal(t, 200, code, "%v", res)
 	rules := res["rules"].([]any)
