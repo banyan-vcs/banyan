@@ -503,7 +503,8 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, caller Us
 	})
 }
 
-// gatewayCreateRepo asks the gateway's registry endpoint to create the
+// projectDetail serves one project. Whoever has no place in it gets the
+// answer an unknown project gets, on the way in (seenAt).
 func (s *Server) projectDetail(w http.ResponseWriter, r *http.Request, caller User, group, project string) {
 	ctx := r.Context()
 	loc, err := s.DB.Resolve(ctx, group, project, "")
@@ -511,16 +512,11 @@ func (s *Server) projectDetail(w http.ResponseWriter, r *http.Request, caller Us
 		apiErr(w, http.StatusNotFound, "NOT_FOUND", "no such project")
 		return
 	}
+	if !s.seenAt(w, r, caller, loc) {
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
-		if !requireAuth(w, r, caller) {
-			return
-		}
-		role, _ := s.DB.EffectiveRole(ctx, caller, loc)
-		if role == "" && !caller.Admin {
-			apiErr(w, http.StatusNotFound, "NOT_FOUND", "no such project") // existence hygiene
-			return
-		}
 		dirs, _ := s.DB.ProjectDirs(ctx, loc.Project.ID)
 		subs := make([]string, 0, len(dirs))
 		for _, d := range dirs {
@@ -583,6 +579,28 @@ func (s *Server) projectDetail(w http.ResponseWriter, r *http.Request, caller Us
 	}
 }
 
+// seenAt answers whether the project is there for the caller at a location:
+// a role on its chain, or the instance admin's standing. Whoever has
+// neither gets the answer an unknown project gets — a private project's
+// existence is itself not theirs to learn (docs/web/console.md §1) — on
+// every face of it, before the role a face asks for is named. Without
+// credentials the answer asks for them. False once a refusal is written.
+func (s *Server) seenAt(w http.ResponseWriter, r *http.Request, caller User, loc Location) bool {
+	if !requireAuth(w, r, caller) {
+		return false
+	}
+	if caller.Admin {
+		return true
+	}
+	role, err := s.DB.EffectiveRole(r.Context(), caller, loc)
+	if err == nil && role != "" {
+		return true
+	}
+	apiErr(w, http.StatusNotFound, "NOT_FOUND", "no such project")
+	return false
+}
+
+// registerSubproject serves POST /repos/{g}/{p}/{path}: a new subproject.
 func (s *Server) registerSubproject(w http.ResponseWriter, r *http.Request, caller User, group, project, path string) {
 	if !requireAuth(w, r, caller) {
 		return
@@ -591,6 +609,9 @@ func (s *Server) registerSubproject(w http.ResponseWriter, r *http.Request, call
 	loc, err := s.DB.Resolve(ctx, group, project, "")
 	if err != nil {
 		apiErr(w, http.StatusNotFound, "NOT_FOUND", "no such project")
+		return
+	}
+	if !s.seenAt(w, r, caller, loc) {
 		return
 	}
 	ok, err := s.DB.CanAdminProject(ctx, caller, loc)
@@ -625,9 +646,7 @@ func (s *Server) memberList(w http.ResponseWriter, r *http.Request, caller User,
 		apiErr(w, http.StatusNotFound, "NOT_FOUND", "no such project")
 		return
 	}
-	role, _ := s.DB.EffectiveRole(ctx, caller, loc)
-	if role == "" && !caller.Admin {
-		apiErr(w, http.StatusNotFound, "NOT_FOUND", "no such project")
+	if !s.seenAt(w, r, caller, loc) {
 		return
 	}
 	members, err := s.DB.MembersOf(ctx, anchorNodeID(ctx, s.DB, loc))
@@ -651,6 +670,9 @@ func (s *Server) memberTarget(w http.ResponseWriter, r *http.Request, caller Use
 	loc, err := s.DB.Resolve(ctx, group, project, sub)
 	if err != nil {
 		apiErr(w, http.StatusNotFound, "NOT_FOUND", "no such project")
+		return
+	}
+	if !s.seenAt(w, r, caller, loc) {
 		return
 	}
 	ok, err := s.DB.CanManageMembers(ctx, caller, loc)
