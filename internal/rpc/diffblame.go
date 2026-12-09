@@ -7,6 +7,8 @@ package rpc
 import (
 	"context"
 	"net/http"
+
+	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 // DiffBlameEngine renders git-format unified diffs and blame porcelain text.
@@ -24,9 +26,17 @@ func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "repo, from and to required")
 		return
 	}
+	if !s.requireFetch(w, r, repo, "") || !s.requireVisibleRev(w, r, repo, from) || !s.requireVisibleRev(w, r, repo, to) {
+		return
+	}
 	if s.DiffBlame == nil {
 		writeErr(w, http.StatusNotImplemented, "NOT_IMPLEMENTED", "diff/blame engine not configured")
 		return
+	}
+	for _, side := range []string{from, to} {
+		if base := refName(side); looksLikeOID(base) && !s.requireVisibleCommit(w, r, repo, model.OID(base)) {
+			return
+		}
 	}
 	text, err := s.DiffBlame.DiffText(r.Context(), repo, from, to, q.Get("path"))
 	if err != nil {
@@ -46,8 +56,14 @@ func (s *Server) handleBlame(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "repo, rev and path required")
 		return
 	}
+	if !s.requireFetch(w, r, repo, "") || !s.requireVisibleRev(w, r, repo, rev) {
+		return
+	}
 	if s.DiffBlame == nil {
 		writeErr(w, http.StatusNotImplemented, "NOT_IMPLEMENTED", "diff/blame engine not configured")
+		return
+	}
+	if base := refName(rev); looksLikeOID(base) && !s.requireVisibleCommit(w, r, repo, model.OID(base)) {
 		return
 	}
 	text, err := s.DiffBlame.BlameText(r.Context(), repo, rev, path)

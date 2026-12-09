@@ -60,7 +60,7 @@ nil Service = 授权关闭（**仅 dev 模式下能启动到这一步**，§0；
 | `ls-refs`（v2） | 同上过滤 |
 | `upload-pack`（v1/v2 fetch） | CanFetch；want 覆盖检查改为**对可见 tips**（`wantsBeyondTips`）——经他人个人分支才可达的对象，按裸 OID 也取不走 |
 | `receive-pack` | 逐 ref CanPush → report-status `ng permission denied`；越权不改任何 ref |
-| `/api/v1/*`（rpc） | 认证门（middleware）；细粒度规则在 git 面（见 §5） |
+| `/api/v1/*`（rpc） | 认证门（middleware）；内容读问 CanFetch、按名字读的过 VisibleRefs（§2c）；写在 §5、§8b |
 
 三粒度 × 两操作的 demo 矩阵（StaticPolicy）：
 
@@ -69,6 +69,49 @@ nil Service = 授权关闭（**仅 dev 模式下能启动到这一步**，§0；
 | 仓库 | 认证用户 | 认证用户 |
 | 目录（子树虚拟仓库） | `subtree_access` 名单 | 同仓库规则（vr.Sub 参与） |
 | 分支 | 可见才可取（want 覆盖） | 个人命名空间仅本人；分支名在策略层不受保护，保护是仓库的规则（§8f） |
+
+### 2c. JSON 面的读门（2026-12-10，T213）
+
+上面这张表此前只对 git 面成立：`/api/v1/*` 只有一道认证门，`CanFetch` 与
+`VisibleRefs` 全仓只有 gitwire 在调。成员账本挡住的仓、`subtree_access` 挡住的
+目录，在 JSON 面上任何认证用户都读得到；别人个人分支的名字和内容，按名字也
+读得到（本机真二进制上量过）。现在读路由问 git 面同一个问题：
+
+- **内容读**要 `(repo, sub)` 上的 `CanFetch`，否则 403 `FORBIDDEN`：对象
+  （`/objects`、`/objects/batch`、`/fetch-trees`）、引用与时间线清单、`/log`、
+  `/tree`、`/repos/<repo>/raw`、`/resolve`、`/diff`、`/blame`、合并请求。
+- **仓库自己的管理读**（owner、分支规则、成员表、组标签、描述、体积）要在这座
+  仓里有份：取得到、是库 owner、或是管理员。记录上的 owner 没有访问权也读得到
+  这些（§8f），与他能改规则相称。
+- **列表只列有份的仓**：`GET /api/v1/repos`、工作区级的
+  `GET /api/v1/merge-requests`、组列表里的 assignments 表。
+- **个人分支**：`GET /api/v1/refs` 与 `/timelines` 套广告的同一个过滤（跟着
+  分支走的目录时间线一并隐去）；按名字读的（`rev`、`from`、`to`，带 `~`/`^`
+  后缀的先看名字）看不见的引用答 404 `NOT_FOUND`，字样与 git 面的
+  `not our ref` 一致。
+- **按提交 id 读**（`rev`、`from` 是对象 id）只拒证明得了的：提交在这个身份看不见
+  的某个引用之下，且不在它看得见的任何一个之下，答 404。证明不了就读——不在
+  任何引用之下的（分支删掉之后留下的）、比祖先走查到的更深的（一次最多走 10 万
+  个提交）、走查路上有读不出的提交挡着的。这与 git 面不同：那边对够不着的 want
+  一律拒，这里要继续服务合并请求留下的历史。看得见的起点有两处：广告出去的 tip
+  和时间线自己的头，合并请求的合并提交在后一处，已落地的分支连同它自己的合并
+  提交都在目标分支之下。管理员、看不见任何隐藏分支的身份，不做这次走查。
+  起点每个仓读一次、存 30 秒（读一遍要每个分支两次存储查询）：缓存里的起点
+  证明得了「在可见 tip 之下」就直接放行；证明不了的按当时的起点重判，每仓至多
+  每秒重读一次。所以经 git 线刚推到隐藏分支上的提交，至多一秒内按 id 读得到；
+  新建的分支至多 30 秒内不在读数里。经 API 的提交、改引用、合并请求落地不在这
+  两个窗口里——处理器直接丢缓存。
+- **打开中的合并请求发布它的两个分支**：请求页按提交 id 读
+  `merge_base..source_tip` 的 diff，读得到请求的人就读得到这两边。所以请求打开
+  期间，源分支和目标分支按名字、按 id 都可读，不看策略怎么隐它们；清单照旧按
+  策略过滤。请求关闭或合并之后回到策略的视图。
+- **不检查的一处**：按对象 id 直接读 blob 与树（`/objects?oid=`）。这类 id 只在
+  见得到的内容里出现——隐藏提交的树要先把那个提交读出来才拿得到。git 面对任何
+  want 都做覆盖检查，这里比它松一档。
+
+两处顺带收紧：`POST /api/v1/objects/content`（上传对象）此前只有认证门，现在
+要目标仓的 push 权限；`PUT /repos/<repo>/description` 此前只要写权限级，现在
+还要在这座仓里有份。
 
 ### 2a. 服务端管理的账号与密码自助（2026-11-21，docs/design/data-model.md §18）
 
@@ -146,11 +189,14 @@ static 拓扑是仅 admin（加上这一条例外）。2026-12-05 核对后没�
 
 约定 `refs/heads/<user>/<name>`（首段命中用户表即为个人分支）：
 
-- **可见性**：仅本人 + admin 出现在广告（v1/v2）与 Web 分支列表里——
+- **可见性**：仅本人 + admin 出现在广告（v1/v2）、Web 分支列表与 JSON 面的
+  引用/时间线清单里（§2c）——
   千人 monorepo 里每个人的 WIP 分支只污染自己的视图，而分支本身
   是一等公民（同一 push/fetch/织入路径，无任何降级）；
 - **不可绕过**：他人按裸 OID fetch 隐藏分支的对象被 want 覆盖检查
   拒绝（不止是广告过滤）；往他人命名空间 push 被 per-ref 门禁拒绝；
+  JSON 面上按名字读答 404、按提交 id 读做祖先检查（§2c；按 blob/树对象 id
+  直接读的那一档不检查，见那里）；
 - admin 全可见是刻意的运维设计（巡检/恢复需要）。
 
 ## 4. 集群形态（gateway 抽象控制层）
@@ -179,7 +225,8 @@ console 前置的无状态网关（`auth.upstream` + `RemoteMeta`）走同一条
 - ~~RPC 层只做认证~~ **已细粒度化**（2026-11-06，§8b）：管理端点走
   `auth.AdminChecker` 扩展缝（管理员/token admin scope），内容写
   （`/api/v1/commit`、`POST /refs`、建仓）走与 git wire 同一条
-  CanPush；只读端点维持认证门；
+  CanPush；~~只读端点维持认证门~~ 读端点自 2026-12-10 起问 CanFetch 与
+  VisibleRefs（§2c，T213）；
 - 密码表现明存储于配置（demo 定位）；~~token 认证为 M5 下一项~~
   **已落地**（§8：元数据面 PAT，read/write/admin scope）；
 - ~~受保护分支在 static 拓扑下不认 owner~~ 部署级清单已退役（2026-12-08，
@@ -385,6 +432,13 @@ console 同步）。数据源是 meta 面的 `MemberStore`（组员表 + 仓库�
   受管。受管仓库 download 需 viewer+、commit 需 developer+；部署 admin
   （内层 AdminChecker）凌驾。**未受管仓库原样透传内层策略**——从不管理
   成员的部署行为零变化。账本查询出错 fail-closed（受管且无 rank，静默拒）。
+- **读门也归它**（2026-12-10，§2c，T213）：账本此前只管 git 面的两个决定，
+  JSON 面上任何认证用户都读得到受管仓的内容。现在 `/api/v1` 的内容读问
+  `CanFetch`——受管仓的非成员答 403，viewer 档读得到、写不进；仓库自己的管理
+  读另放行库 owner 与管理员；没受管的仓照旧对每个认证用户开放。
+- **适用范围**：账本挂在进程内的元数据存储上，一体化与独立部署才有。集群网关
+  （§4，`auth.remote`）的元数据面是 `RemoteMeta`，不实现它——那里没有受管仓，
+  读门在网关上只管 `subtree_access` 与个人分支。
 - **只收窄不放宽的原则在此反转半步**：成员门决定"准入"，准入者仍完整走
   内层规则（scope 上限、保护分支、个人分支空间照常叠加）——与 SubtreeRule
   的叠加方向一致：外层定生死，内层定形状。
@@ -434,8 +488,8 @@ merge-request-only 的做法一致。规则只能更严，不能放宽策略层�
 都按链判。
 
 git 面一律拒绝删除默认分支，管理员也一样——wire 上表达不了 force，消息指向
-`banyan branch delete --force`；API 面上删默认分支照旧要 `force`。规则的读写归库
-owner 与服务管理员（`requireRepoOwner`），任何认证成员可读。
+`banyan branch delete --force`；API 面上删默认分支照旧要 `force`。规则的写归库
+owner 与服务管理员（`requireRepoOwner`），读要在这座仓里有份（§2c）。
 
 规则在 JSON 面上就是契约的 `BranchRule`（2026-12-08，T167）：四个设置加锚点都在
 答句里，`level` 留作派生标签与 PUT 的两档简写；PUT 写整条规则，没给的字段取缺省
@@ -445,7 +499,8 @@ owner 与服务管理员（`requireRepoOwner`），任何认证成员可读。
 `POST /api/v1/sync` 三个入口同一个信封。
 
 库 owner 自己是一个资源：`GET /api/v1/repos/{repo}/owner` 答记录上的 owner 与调用者
-的档位（`viewer_rank`：developer、owner、admin），任何认证成员可读；`PUT` 转让，
+的档位（`viewer_rank`：developer、owner、admin），读同样要在这座仓里有份（§2c）；
+`PUT` 转让，
 现任 owner（记录上的，或 owner 档的成员）或服务管理员可做，没有 owner 的仓只有
 服务管理员能指定第一个（答不出管理员的策略下这道门谁也过不了，T212）。名字
 照单全收，不核对用户表——哪些名字登得进来是策略层的事。

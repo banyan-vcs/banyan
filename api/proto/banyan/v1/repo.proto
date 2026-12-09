@@ -241,9 +241,11 @@ message RepoMemberResponse {
 }
 
 // RepoService: the registry and each repository's organizational metadata.
-// Reads answer any authenticated member; writes need write rank, the member
-// table, the group label and the owner are the repository owner's or a
-// service administrator's, and the hierarchy link and the rename need admin.
+// Reads take a stake in the repository — fetch permission, or the owner's or
+// an administrator's standing — and the list carries only those; writes need
+// write rank, the member table, the group label and the owner are the
+// repository owner's or a service administrator's, and the hierarchy link
+// and the rename need admin.
 service RepoService {
   option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
     name: "Repos"

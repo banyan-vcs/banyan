@@ -236,8 +236,9 @@ message SyncSubtreeResponse {
 }
 
 // ContentService: reading and writing what a repository holds. Reads answer
-// any authenticated member; PutObjects, CreateCommit and SyncSubtree need
-// push rank on the target branch.
+// whoever may fetch the repository (403 FORBIDDEN otherwise), and a ref
+// outside the caller's view is not there (404); PutObjects, CreateCommit and
+// SyncSubtree need push rank on the target branch.
 service ContentService {
   option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
     name: "Content"

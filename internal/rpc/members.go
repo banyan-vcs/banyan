@@ -1,8 +1,9 @@
 // members.go — the member management API face (docs/design/data-model.md
 // §16): /api/v1/groups/<name>/members (the group's table — what labeled
 // repositories inherit) and /api/v1/repos/<repo>/members (the direct table
-// plus the effective view, inherited rows carrying viaGroup). Reads answer
-// any authenticated member (organizational metadata, the groups precedent);
+// plus the effective view, inherited rows carrying viaGroup). Reads take a
+// stake in the repository or the group's own existence — whoever may fetch
+// it, its owner, an administrator (the read gate, readgate.go);
 // the writes are the owner's — the repository owner for a repository's
 // table, the group's creator for a group's — or a service administrator's
 // (docs/design/branch-protection.md §1): an owner rank hands out the power

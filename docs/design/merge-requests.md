@@ -40,7 +40,7 @@ advertised OID 为 merge_commit**（可分享链接必须在 fresh clone 里可�
 
 ## 3. 分支保护三档
 
-`branch_rules(repo, anchor, branch, direct_push, delete_rank, force_push, approvals)`：读是任何认证成员的事，写归库 owner 或服务管理员（`GET/PUT/PATCH/DELETE /api/v1/repos/{repo}/branch-rules[/{branch}][?sub=/dir]`——branch 段可含 `/`，路径尾段整体即分支名，如 `release/v2`；匹配按分支全名精确。2026-12-08 起契约齐全，T167：PUT 写整条规则，没给的字段取缺省——库 owner 直推、禁删、禁改写、一个审批；PATCH 只改点名的字段；查询串 `sub` 选时间线）。两档在这张表之上是简写：`merge-request-only` 即 `direct_push: none`，`protected` 即四个缺省值。
+`branch_rules(repo, anchor, branch, direct_push, delete_rank, force_push, approvals)`：读要在这座仓里有份（authorization.md §2c），写归库 owner 或服务管理员（`GET/PUT/PATCH/DELETE /api/v1/repos/{repo}/branch-rules[/{branch}][?sub=/dir]`——branch 段可含 `/`，路径尾段整体即分支名，如 `release/v2`；匹配按分支全名精确。2026-12-08 起契约齐全，T167：PUT 写整条规则，没给的字段取缺省——库 owner 直推、禁删、禁改写、一个审批；PATCH 只改点名的字段；查询串 `sub` 选时间线）。两档在这张表之上是简写：`merge-request-only` 即 `direct_push: none`，`protected` 即四个缺省值。
 
 执法自 2026-12-07 起走统一判定（[branch-protection.md](branch-protection.md) §4，`meta.BranchRule.Judge`，各执法点都调它），两档在判定下的含义：
 

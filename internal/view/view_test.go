@@ -2,6 +2,7 @@ package view
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,4 +127,102 @@ func TestProjectionSnapshotRoundTrip(t *testing.T) {
 
 	require.NoError(t, s.ResetWoven(t.Context(), "r", "main"))
 	assert.Nil(t, s.SnapshotHeads(t.Context(), "r", "main", c2, []string{"lib"}), "ResetWoven sweeps the snapshot with the family")
+}
+
+// commitGraph stores a commit graph over one empty tree and answers the
+// commits by name. A spec "name<parent,parent" names a commit and its
+// parents; a leading "!" leaves that commit out of the store — its id
+// still exists, for the children to name.
+func commitGraph(t *testing.T, spec ...string) (*Service, map[string]model.OID) {
+	t.Helper()
+	ms := meta.NewMemoryMetaStore()
+	require.NoError(t, ms.CreateRepo(t.Context(), "r", model.SHA1))
+	svc := storage.NewObjectService(ms, storage.NewLocalShardStore(t.TempDir()), []storage.Node{{ID: "n1", Local: true}}, model.SHA1)
+	treeRaw, err := (&model.Tree{}).Encode()
+	require.NoError(t, err)
+	tree := model.ObjectOID(model.TreeType, treeRaw, model.SHA1)
+	when := time.Unix(1770000000, 0).UTC()
+	who := model.Identity{Name: "v", Email: "v@x", When: when}
+	oids := map[string]model.OID{}
+	commits := map[string]*model.AnchoredCommit{}
+	absent := map[string]bool{}
+	for _, line := range spec {
+		name, parents, _ := strings.Cut(line, "<")
+		absent[name] = strings.HasPrefix(name, "!")
+		name = strings.TrimPrefix(name, "!")
+		commit := &model.AnchoredCommit{TreeOID: tree, Author: who, Committer: who, Message: name + "\n"}
+		if parents != "" {
+			for _, p := range strings.Split(parents, ",") {
+				oid, ok := oids[p]
+				require.True(t, ok, "the spec names %s before %s", p, name)
+				commit.Parents = append(commit.Parents, oid)
+			}
+		}
+		oids[name] = commit.OID(model.SHA1)
+		commits[name] = commit
+	}
+	svc.BeginSynthBatch("r")
+	svc.PutSynthetic("r", tree, model.TreeType, treeRaw)
+	for name, commit := range commits {
+		if !absent["!"+name] {
+			svc.PutSynthetic("r", oids[name], model.CommitType, commit.Encode())
+		}
+	}
+	svc.EndSynthBatch("r")
+	return New(ms, svc, model.SHA1), oids
+}
+
+// StandingOf proves a commit below a withheld tip alone (T213), and nothing
+// else: not a shown tip, not the shared history a withheld branch forks
+// from, not a commit below no tip at all.
+func TestStandingOfProvesWhatAWithheldTipReaches(t *testing.T) {
+	//   r — s — m            the shown tip
+	//         ├— h1 — h2     the withheld tip
+	//         └— d           below no tip
+	s, c := commitGraph(t, "r", "s<r", "m<s", "h1<s", "h2<h1", "d<s")
+	shown, withheld := []model.OID{c["m"]}, []model.OID{c["h2"]}
+	standing := func(name string) Standing { return s.StandingOf("r", shown, withheld, c[name]) }
+
+	assert.Equal(t, Hidden, standing("h2"), "the withheld tip")
+	assert.Equal(t, Hidden, standing("h1"), "a commit below the withheld tip")
+	assert.Equal(t, Shown, standing("m"), "a shown tip")
+	assert.Equal(t, Shown, standing("s"), "the shared history the withheld branch forks from")
+	assert.Equal(t, Shown, standing("r"), "the root")
+	assert.Equal(t, Loose, standing("d"), "a commit below no tip: a deleted branch's history")
+	assert.Equal(t, Loose, s.StandingOf("r", shown, nil, c["h2"]), "nothing withheld: below no shown tip")
+	assert.Equal(t, Loose, s.StandingOf("r", shown, withheld, model.OID("0123456789012345678901234567890123456789")), "an id the repository does not hold")
+	assert.Equal(t, Loose, s.StandingOf("r", shown, withheld, ""), "no id")
+}
+
+// The walk stops at ancestryWalkLimit, and what it did not reach is not
+// proven: with one commit's room the withheld tip and the commit under it
+// are still proven, the commit two steps down is not.
+func TestStandingOfStopsShortOfItsLimit(t *testing.T) {
+	s, c := commitGraph(t, "a", "w1", "w2<w1", "w3<w2")
+	limit := ancestryWalkLimit
+	t.Cleanup(func() { ancestryWalkLimit = limit })
+
+	ancestryWalkLimit = 1
+	standing := func(name string) Standing {
+		return s.StandingOf("r", []model.OID{c["a"]}, []model.OID{c["w3"]}, c[name])
+	}
+	assert.Equal(t, Hidden, standing("w3"), "the withheld tip itself")
+	assert.Equal(t, Hidden, standing("w2"), "the commit under it")
+	assert.Equal(t, Loose, standing("w1"), "two steps down: beyond the walk")
+
+	ancestryWalkLimit = limit
+	assert.Equal(t, Hidden, standing("w1"), "with room the walk proves it")
+}
+
+// A commit the walk cannot read may be the way down to the target, so the
+// walk is unfinished there and the target is not proven hidden. With that
+// commit stored the same target is proven: it is a sibling of the shown
+// tip, not below it.
+func TestStandingOfReadsTheWholeWay(t *testing.T) {
+	shownTip, target, withheldTip := "x", "t", "u"
+	missing, c := commitGraph(t, "!m", "x<m", "t<m", "u<t")
+	assert.Equal(t, Loose, missing.StandingOf("r", []model.OID{c[shownTip]}, []model.OID{c[withheldTip]}, c[target]), "the shown tip's parent is not stored")
+
+	whole, c := commitGraph(t, "m", "x<m", "t<m", "u<t")
+	assert.Equal(t, Hidden, whole.StandingOf("r", []model.OID{c[shownTip]}, []model.OID{c[withheldTip]}, c[target]), "stored: the way down is known, and the target is not on it")
 }

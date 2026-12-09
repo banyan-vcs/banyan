@@ -3,7 +3,7 @@ syntax = "proto3";
 // The operations surface: replica placement, receive hooks, subtree access
 // rules, repacking, the timeline and subtree inventories, storage-node
 // health and the metadata backup. Everything here needs admin rank except
-// the two inventories, which answer any authenticated caller.
+// the two inventories, which answer whoever may fetch the repository.
 package banyan.v1;
 
 import "google/api/annotations.proto";

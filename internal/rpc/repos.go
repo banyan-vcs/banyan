@@ -75,7 +75,15 @@ func (s *Server) handleRepos(w http.ResponseWriter, r *http.Request) {
 			writeServiceErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"repos": repos})
+		// The list is the caller's: a repository they may neither fetch nor
+		// manage is not in it (the read gate, docs/gateway/authorization.md §2).
+		listed := make([]service.RepoSummary, 0, len(repos))
+		for _, repo := range repos {
+			if s.mayStake(r, repo.ID) {
+				listed = append(listed, repo)
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"repos": listed})
 	}
 }
 
@@ -102,6 +110,7 @@ func (s *Server) handleRepoDelete(w http.ResponseWriter, r *http.Request, repo s
 		writeServiceErr(w, err)
 		return
 	}
+	s.tips.drop(repo)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -172,12 +181,20 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 	if route.admin && !s.requireAdmin(w, r, parts[0]) {
 		return
 	}
+	// A non-management read under the repository takes a stake in it; the
+	// content routes (raw, merge requests) ask fetch permission themselves,
+	// at their own anchor.
+	if !route.admin && r.Method == http.MethodGet && parts[1] != "raw" && parts[1] != "merge-requests" {
+		if !s.requireStake(w, r, parts[0]) {
+			return
+		}
+	}
 	route.handle(s, w, r, parts)
 }
 
 func (s *Server) handleRepoDescription(w http.ResponseWriter, r *http.Request, repo string) {
-	// GET/PUT the display one-liner: GET any authenticated member, PUT
-	// write rank (the group-label precedent).
+	// GET/PUT the display one-liner: both take a stake in the repository
+	// (the read gate, readgate.go), PUT the write rank too.
 	switch r.Method {
 	case http.MethodGet:
 		info, err := s.Meta.GetRepo(r.Context(), repo)
@@ -193,7 +210,7 @@ func (s *Server) handleRepoDescription(w http.ResponseWriter, r *http.Request, r
 		if !decodeBody(w, r, &req) {
 			return
 		}
-		if !s.requireWriteRank(w, r) {
+		if !s.requireWriteRank(w, r) || !s.requireStake(w, r, repo) {
 			return
 		}
 		if err := s.Meta.SetRepoDescription(r.Context(), repo, req.Description); err != nil {

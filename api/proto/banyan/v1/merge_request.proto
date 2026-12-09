@@ -336,9 +336,9 @@ message DeleteBranchRuleRequest {
   string sub = 3;
 }
 
-// MergeRequestService: merge requests. Reads answer any authenticated
-// member; every mutation but the merge needs push rank, and the merge needs
-// whatever rank a direct push to the target would.
+// MergeRequestService: merge requests. Reads answer whoever may fetch the
+// repository; every mutation but the merge needs push rank, and the merge
+// needs whatever rank a direct push to the target would.
 service MergeRequestService {
   option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
     name: "Merge requests"
@@ -455,8 +455,9 @@ service MergeRequestService {
   }
 }
 
-// BranchRuleService: branch protection. Reads answer any authenticated
-// member; writes are the repository owner's or a service administrator's.
+// BranchRuleService: branch protection. Reads take a stake in the repository
+// (fetch permission, or the owner's or an administrator's standing); writes
+// are the repository owner's or a service administrator's.
 service BranchRuleService {
   option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {
     name: "Branch rules"

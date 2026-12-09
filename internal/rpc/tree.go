@@ -3,6 +3,7 @@ package rpc
 import (
 	"net/http"
 
+	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/service"
 )
 
@@ -14,6 +15,12 @@ func (s *Server) handleTree(w http.ResponseWriter, r *http.Request) {
 	repo := q.Get("repo")
 	if repo == "" {
 		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "repo required")
+		return
+	}
+	if !s.requireFetch(w, r, repo, q.Get("sub")) || !s.requireVisibleRev(w, r, repo, q.Get("rev")) {
+		return
+	}
+	if looksLikeOID(q.Get("rev")) && !s.requireVisibleCommit(w, r, repo, model.OID(q.Get("rev"))) {
 		return
 	}
 	entries, err := s.Svc.ListTreeEntries(r.Context(), service.ResolveRequest{
