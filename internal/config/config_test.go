@@ -161,6 +161,17 @@ func TestProductionRequiresAuth(t *testing.T) {
 		{"auth-users-ok", "auth:\n  users:\n    ops: pw\n", ""},
 		{"refs-internal-ok", "role: refs\n", ""},
 		{"storage-internal-ok", "role: storage\nrefs_addr: 127.0.0.1:8200\nnode_id: s1\n", ""},
+		// The gateway's remote policy is an authentication source of its
+		// own (T211): the documented cluster gateway — auth.remote and
+		// nothing else — boots in the production posture. The check used to
+		// leave it out, so that gateway was refused and the way around was
+		// -dev, an unauthenticated frontend.
+		{"gateway-remote-ok", "role: gateway\nrefs_addr: 127.0.0.1:8200\nauth:\n  remote: true\n", ""},
+		// Only the gateway wires auth.remote; elsewhere the key is refused
+		// rather than ignored, in dev mode too.
+		{"remote-on-allin-one-refused", "auth:\n  remote: true\n", "auth.remote is the gateway role's mode"},
+		{"remote-on-refs-refused", "role: refs\nmeta: sqlite\nauth:\n  remote: true\n", "auth.remote is the gateway role's mode"},
+		{"dev-remote-refused", "dev: true\nauth:\n  remote: true\n", "auth.remote is the gateway role's mode"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
