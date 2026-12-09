@@ -364,8 +364,9 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   才能调（403），不存在的名字答 404，和 `group delete` 一样不问确认。
 - `banyan group`（裸=ls）| `ls` | `create` | `delete` | `members` | `member add|remove`：组的成员表
   被打了该组标签的仓库继承（`repo members` 里标 `via group`）。`member add|remove`
-  要组的创建者或服务管理员（403），`members` 任何成员都能读。`delete` 不问
-  确认——非交互是本 CLI 的约定。
+  要组的创建者或服务管理员（403），`members` 任何成员都能读。`delete` 同门：它连带
+  清掉成员表与标签，只靠这个组治理的仓库会就此失去治理，所以也只有组的创建者或
+  服务管理员能调（T209）。它不问确认——非交互是本 CLI 的约定。
 - `banyan file ls [path] [--rev <branch>]` | `cat <path> [--rev <branch>]` |
   `put <path>=<local>... -m <message>` | `rm <path>... -m <message>` |
   `mv <from>=<to>... -m <message>` | `commit -m <message> [--put <path>=<local>]

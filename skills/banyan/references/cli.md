@@ -392,8 +392,8 @@ groups: ls (bare) | create | delete | members | member
 
 A group labels repositories and carries a member table that every
 labelled repository inherits. Bare, or as group ls, it lists them.
-Deleting one removes its members and labels with it; no confirmation is
-asked.
+Deleting one is the group's creator's or a service administrator's to do;
+it removes the members and labels with it, and no confirmation is asked.
 
 Subcommands: create, delete, ls, member, members.
 
