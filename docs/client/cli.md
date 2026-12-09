@@ -342,7 +342,9 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   简写，`protected` 即缺省规则，`merge-request-only` 即谁都不能直推。`edit` 只改点名的
   旗标，其余不动（`--force-push=false` 也算改，把回滚重新禁掉）。`--sub` 把规则设在
   某个目录自己的时间线上；根上的规则管到每一级目录的同名分支，目录的规则只能加严。
-  规则之下变更经 MR 且审批达标，服务管理员不受规则约束。一行输出是
+  `--sub` 配 `--direct-push none`（即 `--level merge-request-only`）是用法错误：目录
+  时间线没有 merge request 当第二条路，这道门只在根上。规则之下变更经 MR 且审批达标，
+  服务管理员不受规则约束。一行输出是
   `锚点 分支 direct push … delete … force push … approvals …`。读是成员的事，写要
   库 owner 或服务管理员，由服务端判；这里的分支名可以带斜杠。
 - `banyan tag`（裸=ls）| `ls` | `create <name> [-m <message>] [--at <rev>]` |

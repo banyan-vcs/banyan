@@ -127,17 +127,17 @@ func TestCLIBranchRules(t *testing.T) {
 	assert.Contains(t, errb, "NOT_FOUND")
 
 	// --- ls, and --sub picks the timeline ---
-	out, errb, code = rule("set", "release/v1", "--sub", "/lib", "--direct-push", "none")
+	out, errb, code = rule("set", "release/v1", "--sub", "/lib", "--direct-push", "owner")
 	require.Zero(t, code, errb)
-	assert.Equal(t, line("/lib", "release/v1", "none", "none", "off", 1), out)
+	assert.Equal(t, line("/lib", "release/v1", "owner", "none", "off", 1), out)
 	out, errb, code = rule("ls")
 	require.Zero(t, code, errb)
 	assert.Equal(t, line("/", "main", "owner", "none", "off", 0)+
 		line("/", "release/v1", "developer", "developer", "off", 3)+
-		line("/lib", "release/v1", "none", "none", "off", 1), out)
+		line("/lib", "release/v1", "owner", "none", "off", 1), out)
 	out, errb, code = rule("ls", "--sub", "/lib")
 	require.Zero(t, code, errb)
-	assert.Equal(t, line("/lib", "release/v1", "none", "none", "off", 1), out)
+	assert.Equal(t, line("/lib", "release/v1", "owner", "none", "off", 1), out)
 	out, errb, code = rule("delete", "release/v1", "--sub", "/lib")
 	require.Zero(t, code, errb)
 	assert.Equal(t, "removed the rule on release/v1 on /lib\n", out)
@@ -266,4 +266,40 @@ func TestCLIBranchRules(t *testing.T) {
 		assert.Equal(t, 2, code, "branch rule %v\n%s", args, errb)
 		assert.NotEmpty(t, errb)
 	}
+
+	// The gate is the root's alone, and the client says so before a request
+	// goes out — the usage error, not the server's refusal.
+	for _, args := range [][]string{
+		{"set", "main", "--sub", "/lib", "--direct-push", "none"},
+		{"set", "main", "--sub", "/lib", "--level", "merge-request-only"},
+		{"edit", "release/v1", "--sub", "/lib", "--direct-push", "none"},
+	} {
+		_, errb, code = rule(args...)
+		assert.Equal(t, 2, code, "branch rule %v\n%s", args, errb)
+		assert.Contains(t, errb, "branch rule "+args[0]+" "+args[1]+": --sub /lib with direct push none", "branch rule %v", args)
+		assert.NotContains(t, errb, "belongs at the root", "branch rule %v: the client said it, not the server", args)
+	}
+
+	// The root spelled as a directory still takes the gate — as the owner,
+	// the repository being alice's again — and the server's own refusal
+	// reaches a client that sends the rule all the same.
+	as("alice", "write")
+	out, errb, code = rule("set", "main", "--sub", "/", "--direct-push", "none")
+	require.Zero(t, code, errb)
+	assert.Equal(t, line("/", "main", "none", "none", "off", 1), out)
+	resp, err := http.DefaultClient.Do(mustRequest(t, http.MethodPut, hs.URL+"/api/v1/repos/demo/branch-rules/gate?sub=/lib",
+		os.Getenv("BANYAN_TOKEN"), `{"direct_push":"none","approvals":1}`))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "the server's own refusal")
+}
+
+// mustRequest builds a token-authenticated JSON request for the raw wire.
+func mustRequest(t *testing.T, method, url, token, body string) *http.Request {
+	t.Helper()
+	req, err := http.NewRequest(method, url, strings.NewReader(body))
+	require.NoError(t, err)
+	req.SetBasicAuth("", token)
+	req.Header.Set("Content-Type", "application/json")
+	return req
 }

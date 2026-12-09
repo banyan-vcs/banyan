@@ -158,9 +158,11 @@ func TestRuleSetComposesTheChain(t *testing.T) {
 	put("", "main", RuleNone, RuleNone, false, 2)
 	put("/lib", "main", "", "", false, 1) // the defaults: owner / none / false
 	put("/lib/nested", "main", RuleDeveloper, RuleDeveloper, true, 3)
-	// release: protected at the root, closed again in docs.
+	// release: protected at the root, and in docs the owner's line again —
+	// a directory cannot state none (only the root has the merge request
+	// for a way in), so it narrows deletion and asks for more instead.
 	put("", "release", "", "", false, 1)
-	put("/docs", "release", RuleNone, RuleDeveloper, true, 4)
+	put("/docs", "release", RuleOwner, RuleDeveloper, true, 4)
 	// wide: open at the root, narrowed by lib to the owner — without force
 	// push, without deletions, with more approvals.
 	put("", "wide", RuleDeveloper, RuleDeveloper, true, 0)
@@ -204,7 +206,7 @@ func TestRuleSetComposesTheChain(t *testing.T) {
 	assert.Equal(t, 0, root.Approvals)
 	release, ok := set.Effective(docs, "release")
 	require.True(t, ok)
-	assert.Equal(t, RuleNone, release.DirectPush, "the directory closes what the root left to the owner")
+	assert.Equal(t, RuleOwner, release.DirectPush, "the owner's line, stated at both anchors")
 	assert.Equal(t, RuleNone, release.Delete, "the root closes what the directory left to developers")
 	assert.False(t, release.ForcePush, "the root's no outranks the directory's yes")
 	assert.Equal(t, 4, release.Approvals, "the directory asks for more")
@@ -233,7 +235,8 @@ func TestRuleSetComposesTheChain(t *testing.T) {
 	assert.Equal(t, "", set.Refusal(nested, "release", RuleOwner, Write{}))
 	assert.Equal(t, RefuseForcePush, set.Refusal(nested, "release", RuleOwner, Write{Rewind: true}))
 	assert.Equal(t, RefuseDelete, set.Refusal(nested, "release", RuleDeveloper, Write{Delete: true}))
-	assert.Equal(t, RefuseMergeRequest, set.Refusal(docs, "release", RuleOwner, Write{}))
+	assert.Equal(t, "", set.Refusal(docs, "release", RuleOwner, Write{}))
+	assert.Equal(t, RefuseMergeRequest, set.Refusal(docs, "release", RuleDeveloper, Write{}), "the directory holds the owner's line")
 	assert.Equal(t, "", set.Refusal(nested, "feature", RuleDeveloper, Write{Rewind: true}))
 	assert.Equal(t, RefuseDelete, set.Refusal(nested, "feature", RuleDeveloper, Write{Delete: true}))
 	assert.Equal(t, "", set.Refusal(docs, "wide", RuleDeveloper, Write{Rewind: true}))

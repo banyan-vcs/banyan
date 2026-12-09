@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -116,7 +117,7 @@ type ruleFlags struct {
 func addRuleFlags(cmd *cobra.Command, f *ruleFlags, withLevel bool) {
 	cmd.Flags().StringVar(&f.directPush, "direct-push", "", "who pushes to the branch directly: none, owner or developer (default owner)")
 	cmd.Flags().StringVar(&f.del, "delete", "", "who deletes the branch: none, owner or developer (default none)")
-	cmd.Flags().StringVar(&f.sub, "sub", "", "the rule goes on this directory's own timeline, such as /lib")
+	cmd.Flags().StringVar(&f.sub, "sub", "", "the rule goes on this directory's own timeline, such as /lib (direct-push none is the root's alone)")
 	cmd.Flags().IntVar(&f.approvals, "approvals", -1, "approvals a merge into the branch needs, 0 to 9 (default 1)")
 	if withLevel {
 		cmd.Flags().StringVar(&f.level, "level", "", "shorthand for direct push: protected (the default rule) or merge-request-only (nobody pushes)")
@@ -149,6 +150,11 @@ func checkRuleFlags(verb, branch string, f ruleFlags, approvalsSaid bool) error 
 		if f.directPush != "" && ((f.level == "merge-request-only") != (f.directPush == "none")) {
 			return &usageError{fmt.Sprintf("branch rule %s %s: --level %s and --direct-push %s disagree", verb, branch, f.level, f.directPush)}
 		}
+	}
+	// The gate is the root's alone: a directory timeline has no merge
+	// request for a way in, and the server refuses the rule there.
+	if strings.Trim(f.sub, "/") != "" && (f.directPush == "none" || f.level == "merge-request-only") {
+		return &usageError{fmt.Sprintf("branch rule %s %s: --sub %s with direct push none (a directory timeline has no merge request; the gate is the root's alone)", verb, branch, f.sub)}
 	}
 	return nil
 }

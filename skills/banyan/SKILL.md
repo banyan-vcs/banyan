@@ -175,7 +175,10 @@ them are in `references/json-and-errors.md`.
    is above the rule. `branch rule set` writes the whole rule, so a
    setting its flags leave out is back at its default; `branch rule edit`
    changes only what its flags name; `--sub /dir` sets the rule on a
-   directory's own timeline. Rules are the repository owner's or a
+   directory's own timeline — but `none` for the direct push (the
+   `merge-request-only` shorthand) belongs on the root timeline alone: a
+   directory's timeline has no merge request, and the CLI refuses the two
+   together. Rules are the repository owner's or a
    service administrator's to change. A rewind of a branch under a
    rule — a `push --force` that moves it to a commit the branch left
    behind — is refused unless the rule allows it, the owner included:

@@ -498,7 +498,9 @@ owner 与服务管理员（`requireRepoOwner`），读要在这座仓里有份�
 规则在 JSON 面上就是契约的 `BranchRule`（2026-12-08，T167）：四个设置加锚点都在
 答句里，`level` 留作派生标签与 PUT 的两档简写；PUT 写整条规则，没给的字段取缺省
 （库 owner 直推、禁删、禁改写、一个审批），PATCH 只改点名的字段，查询串 `sub` 选
-时间线。规则拒绝一次写入时 API 面答 403 `BRANCH_PROTECTED`，`data` 带
+时间线。写错的规则答 400 `INVALID_ARG`；非根锚点上的 `direct_push: none`
+算写错（2026-12-10，T215）——目录时间线没有 merge request 当第二条路。规则拒绝一次
+写入时 API 面答 403 `BRANCH_PROTECTED`，`data` 带
 `{repo, ref, anchor, reason}`——`POST /api/v1/refs`、`POST /api/v1/commit`、
 `POST /api/v1/sync` 三个入口同一个信封。
 

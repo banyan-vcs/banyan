@@ -115,16 +115,18 @@ func runBranchRuleConformance(t *testing.T, rs BranchRuleStore) {
 
 	// --- a refused write leaves the stored rule alone ---
 	for name, bad := range map[string]BranchRule{
-		"relative anchor":             {Repo: "r", Anchor: "lib", Branch: "main", DirectPush: RuleDeveloper},
-		"empty segment":               {Repo: "r", Anchor: "/lib//src", Branch: "main", DirectPush: RuleDeveloper},
-		"trailing slash":              {Repo: "r", Anchor: "/lib/", Branch: "main", DirectPush: RuleDeveloper},
-		"unknown rank":                {Repo: "r", Branch: "main", DirectPush: "viewer"},
-		"unknown deletion":            {Repo: "r", Branch: "main", Delete: "viewer"},
-		"unknown level":               {Repo: "r", Branch: "main", Level: "sacred"},
-		"too many approvals":          {Repo: "r", Branch: "main", DirectPush: RuleDeveloper, Approvals: 10},
-		"level disagrees":             {Repo: "r", Branch: "main", Level: RuleMergeRequestOnly, DirectPush: RuleOwner},
-		"no approval behind the gate": {Repo: "r", Branch: "main", DirectPush: RuleNone},
-		"no branch":                   {Repo: "r", Branch: ""},
+		"relative anchor":                     {Repo: "r", Anchor: "lib", Branch: "main", DirectPush: RuleDeveloper},
+		"empty segment":                       {Repo: "r", Anchor: "/lib//src", Branch: "main", DirectPush: RuleDeveloper},
+		"trailing slash":                      {Repo: "r", Anchor: "/lib/", Branch: "main", DirectPush: RuleDeveloper},
+		"unknown rank":                        {Repo: "r", Branch: "main", DirectPush: "viewer"},
+		"unknown deletion":                    {Repo: "r", Branch: "main", Delete: "viewer"},
+		"unknown level":                       {Repo: "r", Branch: "main", Level: "sacred"},
+		"too many approvals":                  {Repo: "r", Branch: "main", DirectPush: RuleDeveloper, Approvals: 10},
+		"level disagrees":                     {Repo: "r", Branch: "main", Level: RuleMergeRequestOnly, DirectPush: RuleOwner},
+		"no approval behind the gate":         {Repo: "r", Branch: "main", DirectPush: RuleNone},
+		"nobody pushes a directory":           {Repo: "r", Anchor: "/lib", Branch: "gate", DirectPush: RuleNone, Approvals: 2},
+		"the gate's shorthand on a directory": {Repo: "r", Anchor: "/lib", Branch: "gate", Level: RuleMergeRequestOnly, Approvals: 2},
+		"no branch":                           {Repo: "r", Branch: ""},
 	} {
 		if err := rs.PutBranchRule(ctx, bad); err == nil {
 			t.Fatalf("%s: the store took %+v", name, bad)
@@ -132,6 +134,9 @@ func runBranchRuleConformance(t *testing.T, rs BranchRuleStore) {
 	}
 	if after, _, _ := rs.BranchRuleOf(ctx, "r", "/", "main"); after != main {
 		t.Fatalf("a refused write disturbed the stored rule: %+v", after)
+	}
+	if _, ok, _ := rs.BranchRuleOf(ctx, "r", "/lib", "gate"); ok {
+		t.Fatal("a refused write left a rule on the directory timeline")
 	}
 
 	// --- delete by the whole key, idempotent ---

@@ -3072,7 +3072,7 @@
             "basic": []
           }
         ],
-        "summary": "Change the settings the body names; the others stay. The rule has to exist: one that does not answers 404, and PUT makes it.",
+        "summary": "Change the settings the body names; the others stay. The rule has to exist: one that does not answers 404, and PUT makes it. A refused setting answers as PUT's does.",
         "tags": [
           "Branch rules"
         ]
@@ -3156,7 +3156,7 @@
             "basic": []
           }
         ],
-        "summary": "Set one branch's rule: the whole rule, every setting named or at its default. A branch name may contain slashes, and sub names the timeline the rule is set on. An unknown repository answers 404.",
+        "summary": "Set one branch's rule: the whole rule, every setting named or at its default. A branch name may contain slashes, and sub names the timeline the rule is set on. An unknown repository answers 404, and a rule the store refuses — direct_push none on a directory's timeline, where no merge request is the way in — 400 INVALID_ARG.",
         "tags": [
           "Branch rules"
         ]
