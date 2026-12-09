@@ -133,7 +133,7 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(rest, "repos/"):
 		s.handleRepoPath(w, r, u, strings.TrimPrefix(rest, "repos/"))
 	default:
-		s.proxyAPI(w, r)
+		s.proxyAPI(w, r, u)
 	}
 }
 
@@ -314,7 +314,7 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request, u User) {
 func (s *Server) handleUserSub(w http.ResponseWriter, r *http.Request, caller User, rest string) {
 	name, tail, _ := strings.Cut(rest, "/")
 	if tail != "tokens" || r.Method != http.MethodPost {
-		s.proxyAPI(w, r)
+		s.proxyAPI(w, r, caller)
 		return
 	}
 	if !caller.Admin {
@@ -418,7 +418,7 @@ func (s *Server) handleRepoPath(w http.ResponseWriter, r *http.Request, caller U
 			s.createProject(w, r, caller, segs[0])
 			return
 		}
-		s.proxyAPI(w, r)
+		s.proxyAPI(w, r, caller)
 		return
 	}
 
@@ -444,12 +444,12 @@ func (s *Server) handleRepoPath(w http.ResponseWriter, r *http.Request, caller U
 		// POST /repos/{g}/{p}/{path...}: register a subproject — unless the
 		// single segment is a gateway-owned operational subresource.
 		if len(rest2) == 1 && gatewaySubResources[rest2[0]] {
-			s.proxyAPI(w, r)
+			s.proxyAPI(w, r, caller)
 			return
 		}
 		s.registerSubproject(w, r, caller, group, project, strings.Join(rest2, "/"))
 	default:
-		s.proxyAPI(w, r)
+		s.proxyAPI(w, r, caller)
 	}
 }
 

@@ -287,37 +287,61 @@ func proxyTransport() *http.Transport {
 
 // --- management-API passthrough (docs/web/console.md §6) ---
 
+// repoMap is how a logical name comes out for a caller.
+type repoMap int
+
+const (
+	notHere  repoMap = iota // no project of this console's: the request goes on unchanged
+	noAccess                // a project the caller cannot read: not there, and nothing is forwarded
+	mapped                  // a project the caller may read: the name of its repository
+)
+
+// locate resolves the project a request names — "group/project[/…]" — for
+// its caller, at the anchor the request addresses. The question is the git
+// front's own (CanFetch at the location), so the two faces of one project
+// agree on who sees it: a public project is everyone's to read, a private
+// one takes a role on the chain, and whoever has none there is told it does
+// not exist.
+func (s *Server) locate(ctx context.Context, caller User, name, sub string) (string, repoMap) {
+	segs := strings.Split(strings.Trim(name, "/"), "/")
+	if len(segs) < 2 {
+		return "", notHere
+	}
+	if cleaned, err := CleanSub(sub); err == nil {
+		sub = cleaned
+	} else { // an anchor this console cannot read is judged at the root
+		sub = ""
+	}
+	loc, err := s.DB.Resolve(ctx, segs[0], segs[1], sub)
+	if err != nil {
+		return "", notHere
+	}
+	if ok, err := s.DB.CanFetch(ctx, caller, loc); err != nil || !ok {
+		return "", noAccess
+	}
+	return loc.Project.RepoUID, mapped
+}
+
 // proxyAPI forwards every /api/v1 request the console does not own to the
-// gateway, remapping the repo argument wherever it appears: as the path
-// segment after /repos/, as the JSON body's "repo" field, or as the ?repo=
-// query value. Logical {group}/{project} names become repo_uids; anything
-// that does not resolve passes through unchanged (physical names for
-// cluster operations keep working).
-func (s *Server) proxyAPI(w http.ResponseWriter, r *http.Request) {
+// gateway under the caller's own name, remapping the repo argument wherever
+// it appears: as the two path segments after /repos/, as the JSON body's
+// "repo" field, or as the ?repo= query value. A project the caller cannot
+// read is not there — the answer the console's own faces give — and nothing
+// is forwarded; a name that is no project of this console's passes through
+// unchanged (physical names for cluster operations keep working).
+//
+// What the gateway then decides, it decides for the caller: its rules, its
+// management plane and its reads take the signed identity, as they do for
+// git traffic. A call that brought no credentials crosses with none signed,
+// and the gateway answers it as it answers any unauthenticated request.
+func (s *Server) proxyAPI(w http.ResponseWriter, r *http.Request, caller User) {
 	ctx := r.Context()
 	path := r.URL.Path
 	query := r.URL.Query()
 
-	// Path: /api/v1/repos/{group}/{project}/... → /api/v1/repos/{repo_uid}/...
-	if rest, ok := strings.CutPrefix(path, "/api/v1/repos/"); ok {
-		segs := strings.Split(rest, "/")
-		if len(segs) >= 2 {
-			if uid, ok := s.mapRepo(ctx, segs[0]+"/"+segs[1]); ok {
-				segs = append([]string{uid}, segs[2:]...)
-			}
-			path = "/api/v1/repos/" + strings.Join(segs, "/")
-		}
-	}
-
-	// Query: repo=g/p
-	if name := query.Get("repo"); name != "" {
-		if uid, ok := s.mapRepo(ctx, name); ok {
-			query.Set("repo", uid)
-		}
-	}
-
 	var body io.Reader = r.Body
 	clen := r.ContentLength
+	var fields map[string]any // the body's JSON, when it is small enough to read
 	if r.Body != nil && (r.Method == http.MethodPost || r.Method == http.MethodPut) {
 		const rewriteCap = 1 << 20
 		raw, err := io.ReadAll(io.LimitReader(r.Body, rewriteCap+1))
@@ -327,20 +351,71 @@ func (s *Server) proxyAPI(w http.ResponseWriter, r *http.Request) {
 				// intact rather than silently truncating at 1 MiB.
 				body = io.MultiReader(bytes.NewReader(raw), r.Body)
 			} else {
-				var m map[string]any
-				if json.Unmarshal(raw, &m) == nil {
-					if name, _ := m["repo"].(string); name != "" {
-						if uid, ok := s.mapRepo(ctx, name); ok {
-							m["repo"] = uid
-						}
-						if remade, err := json.Marshal(m); err == nil {
-							raw = remade
-						}
-					}
-				}
+				_ = json.Unmarshal(raw, &fields)
 				body = bytes.NewReader(raw)
 				clen = int64(len(raw))
 			}
+		}
+	}
+
+	// Path: /api/v1/repos/{group}/{project}/...
+	var segs []string
+	if rest, ok := strings.CutPrefix(path, "/api/v1/repos/"); ok {
+		if all := strings.Split(rest, "/"); len(all) >= 2 {
+			segs = all
+		}
+	}
+	pathRepo := ""
+	if segs != nil {
+		pathRepo = segs[0] + "/" + segs[1]
+	}
+	bodyRepo, _ := fields["repo"].(string)
+	queryRepo := query.Get("repo")
+	// The anchor the request addresses is its ?sub=, or its body's.
+	sub := query.Get("sub")
+	if fromBody, _ := fields["sub"].(string); sub == "" {
+		sub = fromBody
+	}
+
+	// Nothing is forwarded when the caller cannot read a project the
+	// request names.
+	hidden := false
+	remap := func(name string) (string, bool) {
+		if name == "" {
+			return "", false
+		}
+		uid, state := s.locate(ctx, caller, name, sub)
+		if state == noAccess {
+			hidden = true
+		}
+		return uid, state == mapped
+	}
+	pathUID, pathOK := remap(pathRepo)
+	bodyUID, bodyOK := remap(bodyRepo)
+	queryUID, queryOK := remap(queryRepo)
+	if hidden {
+		if caller.ID == 0 {
+			w.Header().Set("WWW-Authenticate", `Basic realm="banyan"`)
+			apiErr(w, http.StatusUnauthorized, "UNAUTHORIZED", "a personal access token is required")
+		} else {
+			apiErr(w, http.StatusNotFound, "NOT_FOUND", "no such project")
+		}
+		return
+	}
+	if pathOK {
+		path = "/api/v1/repos/" + pathUID
+		if len(segs) > 2 {
+			path += "/" + strings.Join(segs[2:], "/")
+		}
+	}
+	if queryOK {
+		query.Set("repo", queryUID)
+	}
+	if bodyOK {
+		fields["repo"] = bodyUID
+		if remade, err := json.Marshal(fields); err == nil {
+			body = bytes.NewReader(remade)
+			clen = int64(len(remade))
 		}
 	}
 
@@ -357,10 +432,14 @@ func (s *Server) proxyAPI(w http.ResponseWriter, r *http.Request) {
 	for _, h := range hopHeaders {
 		out.Header.Del(h)
 	}
+	// The console is the credential boundary here as on the git front: the
+	// client's credentials never cross, and neither does a vouching it
+	// brings — the signature is the console's own, for the caller alone.
 	out.Header.Del("Authorization")
-	// Management traffic runs as the internal console identity: the caller
-	// already passed the console's own gates for the console-owned surface.
-	out.Header.Set(auth.IdentityHeaderName, auth.SignIdentity(s.Secret, "console", time.Now()))
+	out.Header.Del(auth.IdentityHeaderName)
+	if caller.ID != 0 {
+		out.Header.Set(auth.IdentityHeaderName, auth.SignIdentity(s.Secret, caller.Username, time.Now()))
+	}
 	out.ContentLength = clen
 
 	resp, err := proxyTransport().RoundTrip(out)
@@ -376,18 +455,4 @@ func (s *Server) proxyAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(resp.StatusCode)
 	streamCopy(w, resp.Body)
-}
-
-// mapRepo resolves a logical "group/project" (or deeper path) to its
-// repo_uid; misses pass through.
-func (s *Server) mapRepo(ctx context.Context, name string) (string, bool) {
-	segs := strings.Split(strings.Trim(name, "/"), "/")
-	if len(segs) < 2 {
-		return "", false
-	}
-	loc, err := s.DB.Resolve(ctx, segs[0], segs[1], "")
-	if err != nil {
-		return "", false
-	}
-	return loc.Project.RepoUID, true
 }

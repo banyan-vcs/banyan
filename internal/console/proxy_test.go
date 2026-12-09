@@ -220,7 +220,7 @@ func TestProxyAPIAbortsOnUpstreamBreak(t *testing.T) {
 
 	s := &Server{Gateway: gw.URL, Secret: []byte("t-secret")}
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.proxyAPI(w, r)
+		s.proxyAPI(w, r, User{})
 	}))
 	defer front.Close()
 
@@ -251,7 +251,7 @@ func TestProxyAPILargeBodyNotTruncated(t *testing.T) {
 
 	s := &Server{Gateway: gw.URL, Secret: []byte("t-secret")}
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.proxyAPI(w, r)
+		s.proxyAPI(w, r, User{})
 	}))
 	defer front.Close()
 
