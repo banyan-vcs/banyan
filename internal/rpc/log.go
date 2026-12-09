@@ -26,6 +26,15 @@ func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 	from := model.OID(r.URL.Query().Get("from"))
 	path := r.URL.Query().Get("path")
 
+	if !s.requireFetch(w, r, repo, "") || !s.requireVisibleRev(w, r, repo, rev) {
+		return
+	}
+	if looksLikeOID(rev) && !s.requireVisibleCommit(w, r, repo, model.OID(rev)) {
+		return
+	}
+	if !s.requireVisibleCommit(w, r, repo, from) {
+		return
+	}
 	entries, usedFrom, err := s.Svc.Log(r.Context(), repo, rev, from, path, limit)
 	if err != nil {
 		writeServiceErr(w, err)

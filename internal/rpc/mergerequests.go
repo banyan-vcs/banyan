@@ -2,8 +2,8 @@
 // /api/v1/repos/<repo>/merge-requests[/<iid>[/<action>]], the branch
 // protection rules at /api/v1/repos/<repo>/branch-rules[/<branch>], and
 // the workspace-wide list at /api/v1/merge-requests (the console sidebar's
-// cross-repo view). Read routes answer any authenticated caller; every
-// mutation needs push rank. A target under a branch rule takes the merge
+// cross-repo view). Read routes answer whoever may fetch the repository;
+// every mutation needs push rank. A target under a branch rule takes the merge
 // request as its declared way in: any developer merges, and the rule's
 // approvals are the gate (the service counts them, docs/design/branch-protection.md
 // §4). A target without a rule takes the policy's own answer for that
@@ -136,6 +136,9 @@ func (s *Server) handleMergeRequestsAll(w http.ResponseWriter, r *http.Request) 
 	state := r.URL.Query().Get("state")
 	out := []meta.MergeRequestInfo{}
 	for _, repo := range repos {
+		if !s.mayStake(r, repo.ID) {
+			continue // a repository the caller has no stake in is not listed
+		}
 		mergeRequests, err := st.ListMergeRequests(r.Context(), repo.ID, state)
 		if err != nil {
 			writeServiceErr(w, err)
@@ -152,6 +155,9 @@ func (s *Server) handleMergeRequestsAll(w http.ResponseWriter, r *http.Request) 
 // "merge-requests", ...]).
 func (s *Server) handleMergeRequests(w http.ResponseWriter, r *http.Request, parts []string) {
 	repo := parts[0]
+	if !s.requireFetch(w, r, repo, "") {
+		return
+	}
 	rest := parts[2:] // iid / action segments; empty = the collection
 	switch {
 	case len(rest) == 0 && r.Method == http.MethodGet: // list
@@ -402,6 +408,7 @@ func (s *Server) mrMerge(w http.ResponseWriter, r *http.Request, repo, rawIid st
 		writeServiceErr(w, err)
 		return
 	}
+	s.tips.drop(repo)
 	writeJSON(w, http.StatusOK, mergeRequest)
 }
 
@@ -428,8 +435,9 @@ func (s *Server) mrCloseOrReopen(w http.ResponseWriter, r *http.Request, repo, r
 }
 
 // handleBranchRules serves the protection rules
-// (docs/design/branch-protection.md §6, §8): any authenticated member
-// reads; the repository owner and the service administrators write —
+// (docs/design/branch-protection.md §6, §8): whoever has a stake in the
+// repository reads (fetch permission, or the owner's or an administrator's
+// standing); the repository owner and the service administrators write —
 // whoever may push a protected branch directly is whoever decides what
 // protects it.
 //

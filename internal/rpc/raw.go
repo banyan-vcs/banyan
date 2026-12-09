@@ -5,6 +5,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/service"
 )
 
@@ -13,8 +14,9 @@ import (
 // docs/gateway/service-api.md). The bytes are the same /api/v1/objects
 // serves; what this face adds is the content-type an <img> needs and the
 // ref:path addressing the console links by. Read posture matches objects
-// and tree: any authenticated member, the object graph decides what
-// exists. nosniff rides every answer; SVG additionally carries a CSP that
+// and tree: whoever may fetch the repository, the object graph decides what
+// exists, and a ref outside the identity's view is not there.
+// nosniff rides every answer; SVG additionally carries a CSP that
 // neuters scripts — a hostile SVG navigated to directly must not run in
 // the web origin (as an <img> it never runs scripts either way).
 func (s *Server) handleRaw(w http.ResponseWriter, r *http.Request, parts []string) {
@@ -23,6 +25,12 @@ func (s *Server) handleRaw(w http.ResponseWriter, r *http.Request, parts []strin
 		return
 	}
 	q := r.URL.Query()
+	if !s.requireFetch(w, r, parts[0], q.Get("sub")) || !s.requireVisibleRev(w, r, parts[0], q.Get("rev")) {
+		return
+	}
+	if looksLikeOID(q.Get("rev")) && !s.requireVisibleCommit(w, r, parts[0], model.OID(q.Get("rev"))) {
+		return
+	}
 	file := strings.Join(parts[2:], "/")
 	res, err := s.Svc.Resolve(r.Context(), service.ResolveRequest{
 		Repo: parts[0], Sub: q.Get("sub"), Rev: q.Get("rev"), Path: file,

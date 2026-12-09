@@ -184,6 +184,10 @@ func (s *Service) subtreeTip(repo string, sub model.AnchorPath, branch string, r
 	return head, nil
 }
 
+// ancestryWalkLimit bounds one ancestry walk: the commits it visits before
+// it gives up. A variable so a test can lower it.
+var ancestryWalkLimit = 100000
+
 // descends reports whether target is an ancestor of from. Generation numbers
 // (git commit-graph semantics) prune the walk: a parent with gen < gen(target)
 // cannot lead to target, and gen(from) ≤ gen(target) rules out ancestry
@@ -203,7 +207,7 @@ func (s *Service) descends(repo string, from, target model.OID) bool {
 	}
 	visited := map[model.OID]bool{}
 	queue := []model.OID{from}
-	for len(queue) > 0 && len(visited) < 100000 {
+	for len(queue) > 0 && len(visited) < ancestryWalkLimit {
 		oid := queue[0]
 		queue = queue[1:]
 		if visited[oid] {
@@ -741,6 +745,104 @@ func (s *Service) TreeKnown(repo string, from, tree model.OID) bool {
 // receive-pack staleness guard).
 func (s *Service) Descends(repo string, from, target model.OID) bool {
 	return s.descends(repo, from, target)
+}
+
+// Standing is where a commit sits against what a view shows.
+type Standing int
+
+const (
+	// Shown: the commit is below one of the shown tips.
+	Shown Standing = iota
+	// Hidden: the commit is proven below one of the withheld tips and below
+	// none of the shown ones.
+	Hidden
+	// Loose: neither is proven — the commit is below no tip at all (a
+	// deleted branch's merge-request history stays readable), is not a
+	// stored commit, or lies beyond what the walk could tell.
+	Loose
+)
+
+// StandingOf places a commit against a view's tips. A caller that refuses
+// on Hidden refuses what is proven and nothing else
+// (docs/gateway/authorization.md §2c). The walk over the withheld tips does
+// not re-enter what the walk over the shown ones found reachable: a
+// withheld branch forks from shared history, and that history was walked
+// already. It runs only where the first walk ran to its end without the
+// commit — only there is the commit proven below no shown tip.
+func (s *Service) StandingOf(repo string, shown, withheld []model.OID, target model.OID) Standing {
+	if target.IsZero() {
+		return Loose
+	}
+	if _, err := s.Objects.CommitInfo(repo, target); err != nil {
+		return Loose // not a stored commit: nothing here judges it
+	}
+	reachable, found, complete := s.reach(repo, shown, target, nil)
+	if found {
+		return Shown
+	}
+	if !complete {
+		return Loose
+	}
+	if _, found, _ := s.reach(repo, withheld, target, reachable); found {
+		return Hidden
+	}
+	return Loose
+}
+
+// reach walks the ancestry of tips breadth-first for target, pruned by exact
+// generation as descends is, and never enters a commit in known — one the
+// caller already showed to be reachable. It answers the commits it visited,
+// whether target was reached, and whether the walk ran to its end: false
+// when ancestryWalkLimit stopped it or a commit along the way could not be
+// read, either of which leaves target's standing open.
+func (s *Service) reach(repo string, tips []model.OID, target model.OID, known map[model.OID]bool) (visited map[model.OID]bool, found, complete bool) {
+	visited = known
+	if visited == nil {
+		visited = map[model.OID]bool{}
+	}
+	complete = true
+	gT, exact := s.Objects.Generation(repo, target)
+	var queue []model.OID
+	admit := func(oid model.OID) bool {
+		if oid == target {
+			found = true
+			return true
+		}
+		if visited[oid] {
+			return false
+		}
+		if exact {
+			if g, ok := s.Objects.Generation(repo, oid); ok && g <= gT {
+				return false // only a strict ancestor lies below target's generation
+			}
+		}
+		visited[oid] = true
+		queue = append(queue, oid)
+		return false
+	}
+	for _, tip := range tips {
+		if !tip.IsZero() && admit(tip) {
+			return visited, true, true
+		}
+	}
+	for walked := 0; len(queue) > 0; walked++ {
+		if walked >= ancestryWalkLimit {
+			return visited, false, false
+		}
+		oid := queue[0]
+		queue = queue[1:]
+		ci, err := s.Objects.CommitInfo(repo, oid)
+		if err != nil {
+			complete = false // an unreadable commit may be the way down to target
+			continue
+		}
+		for _, p := range ci.Parents {
+			if admit(p) {
+				return visited, true, true
+			}
+		}
+	}
+	return visited, false, complete
 }
 
 // Rewinds answers whether newHead would rewind the root's branch: the

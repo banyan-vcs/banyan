@@ -27,9 +27,10 @@ type Server struct {
 	Views   *view.Service // derived-view engine (docs/design/data-model.md sec.13)
 	Svc     *service.Service
 	// Auth, when set, requires an authenticated identity on every /api/v1
-	// request (docs/gateway/authorization.md §5): the JSON surface is authentication-gated; the
-	// fine-grained repo/dir/branch rules live on the git wire — the web
-	// service enforces page-level visibility through it.
+	// request (docs/gateway/authorization.md §5) and answers the gates the
+	// handlers ask: push and fetch permission at the repository and its
+	// anchor, who owns it, who administers — the same questions the git wire
+	// asks (readgate.go, authz.go).
 	Auth auth.Service
 
 	// SSHAddr/WebURL feed the CLI capability broadcast (/api/v1/proto):
@@ -43,6 +44,10 @@ type Server struct {
 	// DiffBlame renders /api/v1/diff and /api/v1/blame. Injected at composition
 	// time so internal/rpc does not import internal/gitaly.
 	DiffBlame DiffBlameEngine
+
+	// tips holds each repository's root tips for the reads by commit id
+	// (readgate.go). The zero value is ready.
+	tips tipsCache
 }
 
 func NewServer(meta meta.MetaStore, objects *storage.ObjectService, algo model.HashAlgo) *Server {

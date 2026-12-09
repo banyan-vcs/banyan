@@ -67,8 +67,8 @@ message GroupMemberResponse {
   string rank = 3 [(google.api.field_behavior) = REQUIRED];
 }
 
-// GroupService: groups and their members. Reads answer any authenticated
-// member; creating and deleting a group need write rank, and the member
+// GroupService: groups and their members. Creating a group needs write rank,
+// deleting it takes its creator or a service administrator, and the member
 // table is the group's creator's or a service administrator's to change.
 service GroupService {
   option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {

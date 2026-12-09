@@ -49,6 +49,9 @@ func (s *Server) objectsGet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "repo and oid required")
 		return
 	}
+	if !s.requireFetch(w, r, repo, "") {
+		return
+	}
 	t, data, err := s.Svc.GetObject(r.Context(), repo, oid)
 	if err != nil {
 		writeServiceErr(w, err)
@@ -63,6 +66,9 @@ func (s *Server) objectsGet(w http.ResponseWriter, r *http.Request) {
 func (s *Server) objectsLocate(w http.ResponseWriter, r *http.Request) {
 	var req objectsRequest
 	if !decodeBody(w, r, &req) {
+		return
+	}
+	if !s.requireFetch(w, r, req.Repo, "") {
 		return
 	}
 	locs, err := s.Meta.LocateObjects(r.Context(), req.Repo, req.OIDs)
@@ -110,6 +116,9 @@ func (s *Server) handleObjectsContent(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "INVALID_BODY", err.Error())
 			return
 		}
+		if !s.requirePush(w, r, repo, "", "") {
+			return
+		}
 		if err := s.Svc.PutObjects(r.Context(), repo, putObjectsFromFrame(objs)); err != nil {
 			writeServiceErr(w, err)
 			return
@@ -119,6 +128,9 @@ func (s *Server) handleObjectsContent(w http.ResponseWriter, r *http.Request) {
 	}
 	var req contentRequest
 	if !decodeBody(w, r, &req) {
+		return
+	}
+	if !s.requirePush(w, r, req.Repo, "", "") {
 		return
 	}
 	if err := s.Svc.PutObjects(r.Context(), req.Repo, req.Objects); err != nil {
@@ -155,6 +167,9 @@ func (s *Server) handleObjectsBatch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "repo and oids required")
 		return
 	}
+	if !s.requireFetch(w, r, req.Repo, "") {
+		return
+	}
 	var records []cliproto.ObjectRecord
 	for _, oid := range req.OIDs {
 		t, data, err := s.Svc.GetObject(r.Context(), req.Repo, oid)
@@ -178,11 +193,15 @@ func (s *Server) handleTimelines(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "repo required")
 		return
 	}
+	if !s.requireFetch(w, r, repo, "") {
+		return
+	}
 	tls, err := s.Svc.Timelines(r.Context(), repo)
 	if err != nil {
 		writeServiceErr(w, err)
 		return
 	}
+	tls = s.visibleTimelines(r, repo, tls)
 	writeJSON(w, http.StatusOK, map[string]any{"repo": repo, "timelines": tls})
 }
 
@@ -199,6 +218,9 @@ func (s *Server) handleSubtrees(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodGet {
 		methodNotAllowed(w, "GET")
+		return
+	}
+	if !s.requireFetch(w, r, repo, "") {
 		return
 	}
 	subs, err := s.Svc.Subtrees(r.Context(), repo)
@@ -220,6 +242,14 @@ func (s *Server) handleFetchTrees(w http.ResponseWriter, r *http.Request) {
 	var req service.FetchRequest
 	if !decodeBody(w, r, &req) {
 		return
+	}
+	if !s.requireFetch(w, r, req.Repo, req.Sub) || !s.requireVisibleRev(w, r, req.Repo, req.Rev) {
+		return
+	}
+	if looksLikeOID(req.Rev) {
+		if !s.requireVisibleCommit(w, r, req.Repo, model.OID(req.Rev)) {
+			return
+		}
 	}
 	res, err := s.Svc.FetchTrees(r.Context(), req)
 	if err != nil {
@@ -323,6 +353,7 @@ func (s *Server) handleCommit(w http.ResponseWriter, r *http.Request) {
 		writeServiceErr(w, err)
 		return
 	}
+	s.tips.drop(req.Repo)
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -362,6 +393,7 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 		writeServiceErr(w, err)
 		return
 	}
+	s.tips.drop(req.Repo)
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -375,6 +407,9 @@ func (s *Server) handleRefs(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "INVALID_ARG", "repo required")
 			return
 		}
+		if !s.requireFetch(w, r, repo, sub) {
+			return
+		}
 		refs, err := s.Svc.ListRefs(r.Context(), repo, sub)
 		if err != nil {
 			writeServiceErr(w, err)
@@ -383,6 +418,7 @@ func (s *Server) handleRefs(w http.ResponseWriter, r *http.Request) {
 		if refs == nil {
 			refs = []service.Ref{} // JSON null would crash a typed client (the token-layer precedent)
 		}
+		refs = s.visibleRefs(r, repo, refs) // the advertisement's filter
 		writeJSON(w, http.StatusOK, map[string]any{"repo": repo, "refs": refs})
 	case http.MethodPost:
 		var req service.RefUpdate
@@ -442,6 +478,7 @@ func (s *Server) handleRefs(w http.ResponseWriter, r *http.Request) {
 			writeServiceErr(w, err)
 			return
 		}
+		s.tips.drop(req.Repo)
 		if followed != nil {
 			followed()
 		}
@@ -458,6 +495,12 @@ func (s *Server) handleRefs(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request) {
 	var req service.ResolveRequest
 	if !decodeBody(w, r, &req) {
+		return
+	}
+	if !s.requireFetch(w, r, req.Repo, req.Sub) || !s.requireVisibleRev(w, r, req.Repo, req.Rev) {
+		return
+	}
+	if looksLikeOID(req.Rev) && !s.requireVisibleCommit(w, r, req.Repo, model.OID(req.Rev)) {
 		return
 	}
 	res, err := s.Svc.Resolve(r.Context(), req)

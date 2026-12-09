@@ -72,6 +72,13 @@ func (s *Server) handleGroups(w http.ResponseWriter, r *http.Request) {
 		if assignments == nil {
 			assignments = map[string]string{}
 		}
+		// The assignment table names repositories; one the caller has no
+		// stake in is left out of it.
+		for repo := range assignments {
+			if !s.mayStake(r, repo) {
+				delete(assignments, repo)
+			}
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"groups": groups, "repoGroups": assignments})
 	}
 }
