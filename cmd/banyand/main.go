@@ -551,9 +551,7 @@ func runRefs(ctx context.Context, cfg *config.Config) {
 		AddressingMode:   cfg.Storage.Mode,
 	})
 	srv.Policy = staticPolicy(cfg)
-	mux := http.NewServeMux()
-	srv.Register(mux)
-	root(mux)
+	mux := refsMux(srv)
 	srv.RunBackground(ctx) // health ticker + reconciler stop with the process
 	log.Printf("refs: serving %s (default_replicas=%d suspect=%s dead=%s recon=%s×%d)",
 		cfg.Listen, cfg.DefaultR, time.Duration(cfg.SuspectSec)*time.Second,
@@ -584,4 +582,16 @@ func root(mux *http.ServeMux) {
 	// role. Internal by convention — front it with the same network
 	// boundary as the process's other internal endpoints.
 	mux.Handle("/metrics", metrics.Handler())
+}
+
+// refsMux is what the refs role serves: its internal RPC surface over the
+// root handlers every role carries. Both sides register on the one
+// ServeMux, where a pattern named twice is a panic at startup, and the
+// in-process harnesses build their own muxes — so the role's assembly is a
+// function a test can call without a process.
+func refsMux(srv *refs.Server) *http.ServeMux {
+	mux := http.NewServeMux()
+	srv.Register(mux)
+	root(mux)
+	return mux
 }
