@@ -105,7 +105,7 @@ A member table is not any writer's to change. `repo member`,
 `repo edit --group` and `repo edit --owner` take the repository's owner —
 whoever created it, or a member of owner rank — or a service
 administrator, and a repository that names no owner takes its first one
-from an administrator; `group member` takes the
+from an administrator; `group member` and `group delete` take the
 group's creator or a service administrator. Anyone else gets `FORBIDDEN`,
 and so does an owner on a `read` token.
 

@@ -387,7 +387,10 @@ console 同步）。数据源是 meta 面的 `MemberStore`（组员表 + 仓库�
   记录上的 owner，StaticPolicy 只读记录，UpstreamPolicy 读快照根锚点的
   owner 角色，RemotePolicy 问 refs 服务。门槛要两个问题都在：只答得出 owner
   的策略（RemotePolicy 没有管理员问题）不设门，认证即可写；答得出管理员、
-  答不出 owner 的策略下只有管理员能动仓库成员表。令牌域上限在门前。
+  答不出 owner 的策略下只有管理员能动仓库成员表。令牌域上限在门前。**删组
+  走组员表这道门**（2026-12-09，T209）：`DELETE /api/v1/groups/<name>` 归组的
+  创建者或服务管理员——它连带清掉成员表与仓库标签，只靠该组治理的仓库从此
+  不受治理，任何开发者都能借此打开一个私有仓；此前它只要写权限级。
 
 **导入 API 的授权**（同一扩展缝）：`POST /api/v1/imports` 走
 `requireWriteRank`（建仓同级门）；目标仓必须不存在（409，导入只落新名）；

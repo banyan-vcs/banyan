@@ -1708,7 +1708,7 @@
             "basic": []
           }
         ],
-        "summary": "Delete a group. Its members and repository labels go with it.",
+        "summary": "Delete a group. The group's creator or a service administrator may; its members and repository labels go with it.",
         "tags": [
           "Groups"
         ]

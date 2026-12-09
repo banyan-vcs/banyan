@@ -485,7 +485,7 @@ Groups, the repository labels, and group members.
 
 ### `DELETE /api/v1/groups/{name}` — DeleteGroup
 
-Delete a group. Its members and repository labels go with it.
+Delete a group. The group's creator or a service administrator may; its members and repository labels go with it.
 
 Parameters: `name`* (path). Answers: `200` → `OkResponse`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
 

@@ -95,7 +95,8 @@ service GroupService {
       }
     };
   }
-  // Delete a group. Its members and repository labels go with it.
+  // Delete a group. The group's creator or a service administrator may; its
+  // members and repository labels go with it.
   rpc DeleteGroup(DeleteGroupRequest) returns (OkResponse) {
     option (google.api.http) = {delete: "/api/v1/groups/{name}"};
   }

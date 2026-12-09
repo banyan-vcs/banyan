@@ -2,12 +2,14 @@
 // /api/v1/groups (list with the assignment table, create) and
 // /api/v1/groups/<name> (delete). The per-repo label lives with the repo
 // surface at /api/v1/repos/<repo>/group (handled in server.go's repo sub).
-// Groups are organizational metadata only — they rename nothing and gate
-// nothing — so creation and deletion ride the repo-creation gate (write
-// rank), and reads answer any authenticated member. Moving a repository's
-// label is a membership write in effect — the label decides whose members
-// the repository inherits — so it takes the repository owner or a service
-// administrator (docs/design/branch-protection.md §1).
+// Creation rides the repo-creation gate (write rank): whoever makes a group
+// is its creator, and holds its member table from then on. Deletion takes
+// that same gate (requireGroupOwner) — it clears the member table and the
+// labels, and a repository governed only through the group is ungoverned
+// from the next request on, so it is not any developer's to do. Moving a
+// repository's label is a membership write in effect — the label decides
+// whose members the repository inherits — so it takes the repository owner
+// or a service administrator (docs/design/branch-protection.md §1).
 package rpc
 
 import (
@@ -143,7 +145,7 @@ func (s *Server) handleGroupSub(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodDelete:
-		if !s.requireWriteRank(w, r) {
+		if !s.requireGroupOwner(w, r, name) {
 			return
 		}
 		if err := gs.DeleteGroup(r.Context(), name); err != nil {

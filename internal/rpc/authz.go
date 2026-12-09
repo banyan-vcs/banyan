@@ -101,12 +101,12 @@ func (s *Server) requireRepoOwner(w http.ResponseWriter, r *http.Request, repo, 
 	return false
 }
 
-// requireGroupOwner is the group's own gate for its member table: the
-// group's creator holds it the way a repository's owner holds theirs, and
-// the service administrators stand above. A group whose record names no
-// creator — made on the dev plane, or by a forwarding service — is the
-// administrators' alone. A group that is not there passes on to the store,
-// which answers NOT_FOUND.
+// requireGroupOwner is the group's own gate, for its member table and for
+// its deletion: the group's creator holds it the way a repository's owner
+// holds theirs, and the service administrators stand above. A group whose
+// record names no creator — made on the dev plane, or by a forwarding
+// service — is the administrators' alone. A group that is not there passes
+// on to the store, which answers NOT_FOUND.
 func (s *Server) requireGroupOwner(w http.ResponseWriter, r *http.Request, group string) bool {
 	if !s.requireWriteRank(w, r) {
 		return false
