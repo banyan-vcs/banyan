@@ -134,9 +134,14 @@ func (s *Server) handleMergeRequestsAll(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	state := r.URL.Query().Get("state")
+	rows := make([]stakeRow, 0, len(repos))
+	for _, repo := range repos {
+		rows = append(rows, stakeRow{ID: repo.ID, Owner: repo.Owner})
+	}
+	stake := s.stakes(r, rows)
 	out := []meta.MergeRequestInfo{}
 	for _, repo := range repos {
-		if !s.mayStake(r, repo.ID) {
+		if !stake[repo.ID] {
 			continue // a repository the caller has no stake in is not listed
 		}
 		mergeRequests, err := st.ListMergeRequests(r.Context(), repo.ID, state)

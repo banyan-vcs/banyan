@@ -89,6 +89,56 @@ func (p *MemberPolicy) CanPush(id Identity, repo, sub, branch string) bool {
 	return p.Inner.CanPush(id, repo, sub, branch)
 }
 
+// CanFetchAll (auth.FetchAll): the same answers CanFetch would give at the
+// root anchor, with the ledger read once for the list. What passes the
+// ledger — the ungoverned repositories and the administrators', and the
+// ranked members of governed ones — is handed on to the inner policy in
+// bulk. A ledger that cannot be read fails closed as rankOn does: every
+// repository governed, nobody ranked, an administrator still through.
+func (p *MemberPolicy) CanFetchAll(id Identity, repos []string) map[string]bool {
+	out := make(map[string]bool, len(repos))
+	ranks, err := p.ranksOn(id, repos)
+	inner := make([]string, 0, len(repos))
+	for _, repo := range repos {
+		out[repo] = false
+		if rank, governed := ranks[repo]; governed || err != nil {
+			admits := err == nil && meta.RankVal(rank) >= meta.RankVal(meta.RankViewer)
+			if ac, ok := p.Inner.(AdminChecker); ok && ac.CanAdmin(id, repo) {
+				admits = true
+			}
+			if !admits {
+				continue
+			}
+		}
+		inner = append(inner, repo)
+	}
+	admitted := passthrough{Inner: p.Inner}.CanFetchAll(id, inner)
+	for repo, ok := range admitted {
+		out[repo] = ok
+	}
+	return out
+}
+
+// ranksOn answers rankOn for every repository in one ledger round, where
+// the store can serve the list (meta.MemberRankBatch), and otherwise one
+// repository at a time.
+func (p *MemberPolicy) ranksOn(id Identity, repos []string) (map[string]string, error) {
+	if batch, ok := p.Members.(meta.MemberRankBatch); ok {
+		return batch.MemberRanks(context.Background(), id.User, repos)
+	}
+	ranks := make(map[string]string, len(repos))
+	for _, repo := range repos {
+		rank, governed, err := p.Members.MemberRank(context.Background(), id.User, repo)
+		if err != nil {
+			return nil, err
+		}
+		if governed {
+			ranks[repo] = rank
+		}
+	}
+	return ranks, nil
+}
+
 func (p *MemberPolicy) CanAdmin(id Identity, repo string) bool {
 	return passthrough{Inner: p.Inner}.CanAdmin(id, repo)
 }

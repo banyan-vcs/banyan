@@ -61,3 +61,14 @@ type Service interface {
 	// is the subtree anchor for virtual-repo pushes.
 	CanPush(id Identity, repo, sub, branch string) bool
 }
+
+// FetchAll is CanFetch asked for many repositories at their root anchor in
+// one go — a listing's question. The answer carries every repository asked.
+// A policy without it is asked through CanFetch, one repository at a time;
+// the answers are the same, only the cost differs: the member ledger reads
+// once for a list where it would read two to five times per repository.
+// Like the other optional questions it is found by type assertion on the
+// outermost policy, so every decorator forwards it (passthrough.go).
+type FetchAll interface {
+	CanFetchAll(id Identity, repos []string) map[string]bool
+}

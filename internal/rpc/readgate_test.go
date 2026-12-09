@@ -14,9 +14,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/banyan-vcs/banyan/internal/auth"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/service"
+	"github.com/banyan-vcs/banyan/internal/storage"
 )
 
 // readWorld is a private repository the way the member ledger makes one:
@@ -210,6 +212,103 @@ func TestJSONListsKeepToTheCallersStake(t *testing.T) {
 	assert.Equal(t, http.StatusOK, callStatus(t, hs, http.MethodPut, "/api/v1/repos/rec/branch-rules/main", "alice", map[string]string{"level": "protected"}), "and still sets one")
 	assert.Equal(t, http.StatusForbidden, callStatus(t, hs, http.MethodGet, "/api/v1/log?repo=rec", "alice", nil), "but holds no access, as on the wire")
 	assert.Equal(t, http.StatusOK, callStatus(t, hs, http.MethodGet, "/api/v1/log?repo=rec", "bob", nil), "the developer does")
+}
+
+// countingLedger is the member ledger behind two counters: singles counts
+// the per-repository reads, batches the list reads.
+type countingLedger struct {
+	*meta.MemoryMetaStore
+	singles, batches int
+}
+
+func (c *countingLedger) MemberRank(ctx context.Context, user, repo string) (string, bool, error) {
+	c.singles++
+	return c.MemoryMetaStore.MemberRank(ctx, user, repo)
+}
+
+func (c *countingLedger) MemberRanks(ctx context.Context, user string, repos []string) (map[string]string, error) {
+	c.batches++
+	return c.MemoryMetaStore.MemberRanks(ctx, user, repos)
+}
+
+// countingStack is ledgerStack with the policy's ledger behind counters,
+// and directory rules decorated in as banyand does.
+func countingStack(t *testing.T) (*Server, *countingLedger, *httptest.Server) {
+	t.Helper()
+	ms := meta.NewMemoryMetaStore()
+	objects := storage.NewObjectService(ms, storage.NewLocalShardStore(t.TempDir()), []storage.Node{{ID: "t1", Local: true}}, model.SHA1)
+	s := NewServer(ms, objects, model.SHA1)
+	ledger := &countingLedger{MemoryMetaStore: ms}
+	tokens := &auth.TokenPolicy{Inner: &auth.StaticPolicy{
+		Users:     map[string]string{"alice": "pw", "bob": "pw", "carol": "pw", "dana": "pw", "boss": "pw"},
+		Admins:    []string{"boss"},
+		RepoState: ms,
+	}, Tokens: ms}
+	s.Auth = &auth.MemberPolicy{Inner: &auth.SubtreeRulePolicy{Inner: tokens, Rules: ms}, Members: ledger}
+	mux := http.NewServeMux()
+	s.Register(mux)
+	hs := httptest.NewServer(mux)
+	t.Cleanup(hs.Close)
+	return s, ledger, hs
+}
+
+// TestListingsReadTheLedgerOnce: the three listings ask the member ledger
+// once for the whole list, not once per repository — the repository list
+// was two to five store reads per row, on the console sidebar's way.
+func TestListingsReadTheLedgerOnce(t *testing.T) {
+	s, ledger, hs := countingStack(t)
+	readWorld(t, s, hs.URL)
+	for _, tc := range []struct {
+		label, path string
+	}{
+		{"the repository list", "/api/v1/repos"},
+		{"the merge request list", "/api/v1/merge-requests"},
+		{"the group assignments", "/api/v1/groups"},
+	} {
+		for _, user := range []string{"carol", "alice", "boss"} {
+			ledger.singles, ledger.batches = 0, 0
+			resp := apiAs(t, hs.URL, http.MethodGet, tc.path, user, nil)
+			require.Equal(t, http.StatusOK, resp.StatusCode, "%s as %s", tc.label, user)
+			resp.Body.Close()
+			assert.Equal(t, 1, ledger.batches, "%s as %s: one list read", tc.label, user)
+			assert.Zero(t, ledger.singles, "%s as %s: no read per repository", tc.label, user)
+		}
+	}
+
+	// And the list is the same one: what the caller has a stake in.
+	var out struct {
+		Repos []service.RepoSummary `json:"repos"`
+	}
+	resp := apiAs(t, hs.URL, http.MethodGet, "/api/v1/repos", "carol", nil)
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
+	resp.Body.Close()
+	ids := make([]string, 0, len(out.Repos))
+	for _, repo := range out.Repos {
+		ids = append(ids, repo.ID)
+	}
+	assert.ElementsMatch(t, []string{"open", "priv"}, ids, "a viewer sees the open repositories and her own")
+}
+
+// TestAListingTakesTheOwnerFromItsRecord: a listing takes the owner from
+// its own record, where a management read asks the policy. The two part
+// for one owner — the ledger ranks him owner, and a rule at the root keeps
+// him from fetching: he reads the repository's management faces by name,
+// and does not meet it in a list.
+func TestAListingTakesTheOwnerFromItsRecord(t *testing.T) {
+	s, _, hs := countingStack(t)
+	readWorld(t, s, hs.URL)
+	assert.Equal(t, http.StatusOK, callStatus(t, hs, http.MethodPost, "/api/v1/repos", "alice", map[string]string{"name": "locked"}))
+	assert.Equal(t, http.StatusOK, callStatus(t, hs, http.MethodPut, "/api/v1/repos/locked/members", "alice", map[string]string{"user": "bob", "rank": "owner"}))
+	require.NoError(t, s.Meta.(meta.SubtreeRuleStore).SetSubtreeRule(context.Background(), "locked", meta.SubtreeRule{Path: "/", Users: []string{"alice"}}))
+
+	assert.Equal(t, http.StatusForbidden, callStatus(t, hs, http.MethodGet, "/api/v1/log?repo=locked", "bob", ""), "the rule keeps the owner from fetching")
+	assert.Equal(t, http.StatusOK, callStatus(t, hs, http.MethodGet, "/api/v1/repos/locked/owner", "bob", ""), "the ledger ranks him owner still: the management face reads")
+	resp := apiAs(t, hs.URL, http.MethodGet, "/api/v1/repos", "bob", nil)
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	require.NoError(t, err)
+	assert.Contains(t, string(body), `"rec"`, "the listing carries what he may fetch")
+	assert.NotContains(t, string(body), `"locked"`, "and takes the owner from its record, which names alice")
 }
 
 // TestJSONReadsKeepToTheVisibleView: within a repository the caller may

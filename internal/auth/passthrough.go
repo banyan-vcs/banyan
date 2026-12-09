@@ -39,6 +39,19 @@ func (p passthrough) CanPush(id Identity, repo, sub, branch string) bool {
 	return p.Inner.CanPush(id, repo, sub, branch)
 }
 
+// CanFetchAll (auth.FetchAll): the inner policy's bulk form where it has
+// one, and otherwise its CanFetch, repository by repository.
+func (p passthrough) CanFetchAll(id Identity, repos []string) map[string]bool {
+	if fa, ok := p.Inner.(FetchAll); ok {
+		return fa.CanFetchAll(id, repos)
+	}
+	out := make(map[string]bool, len(repos))
+	for _, repo := range repos {
+		out[repo] = p.Inner.CanFetch(id, repo, "")
+	}
+	return out
+}
+
 // CanAdmin (auth.AdminChecker): the inner policy's admins — decorators
 // authenticate and narrow, they never widen the management plane.
 func (p passthrough) CanAdmin(id Identity, repo string) bool {

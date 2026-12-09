@@ -117,3 +117,50 @@ func (p *SubtreeRulePolicy) CanPush(id Identity, repo, sub, branch string) bool 
 	}
 	return p.Inner.CanPush(id, repo, sub, branch)
 }
+
+// CanFetchAll (auth.FetchAll): CanFetch at the root anchor for a list. At
+// that anchor the root rule is the only one that covers, so the store is
+// asked for it once (meta.SubtreeRootRules where it has the bulk read), and
+// the repositories it does not keep out are handed on in bulk. A rule plane
+// that cannot be read keeps out everyone but an administrator, as ruleFor
+// does with its empty allowlist.
+func (p *SubtreeRulePolicy) CanFetchAll(id Identity, repos []string) map[string]bool {
+	out := make(map[string]bool, len(repos))
+	inner := make([]string, 0, len(repos))
+	roots := p.rootRules(repos)
+	for _, repo := range repos {
+		out[repo] = false
+		if rule, ruled := roots[repo]; ruled && !p.listed(id, repo, &rule) {
+			continue
+		}
+		inner = append(inner, repo)
+	}
+	admitted := passthrough{Inner: p.Inner}.CanFetchAll(id, inner)
+	for repo, ok := range admitted {
+		out[repo] = ok
+	}
+	return out
+}
+
+// rootRules answers ruleFor at the root anchor for every repository: the
+// rule each carries at "/", nothing where none covers. A store that cannot
+// be read answers ruleFor's empty allowlist for the whole list.
+func (p *SubtreeRulePolicy) rootRules(repos []string) map[string]meta.SubtreeRule {
+	if batch, ok := p.Rules.(meta.SubtreeRootRules); ok {
+		if roots, err := batch.RootSubtreeRules(context.Background(), repos); err == nil {
+			return roots
+		}
+		roots := make(map[string]meta.SubtreeRule, len(repos))
+		for _, repo := range repos {
+			roots[repo] = meta.SubtreeRule{Path: "/"}
+		}
+		return roots
+	}
+	roots := map[string]meta.SubtreeRule{}
+	for _, repo := range repos {
+		if rule := p.ruleFor(repo, ""); rule != nil {
+			roots[repo] = *rule
+		}
+	}
+	return roots
+}

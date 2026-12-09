@@ -59,10 +59,7 @@ func (s *Server) requireStake(w http.ResponseWriter, r *http.Request, repo strin
 	return true
 }
 
-// mayStake is requireStake's question without the answer written. The
-// administrator's standing is asked first: it is a policy question, where
-// fetch permission and ownership each read the member ledger, and a
-// repository listing asks it once per repository.
+// mayStake is requireStake's question without the answer written.
 func (s *Server) mayStake(r *http.Request, repo string) bool {
 	if s.Auth == nil {
 		return true
@@ -79,6 +76,59 @@ func (s *Server) mayStake(r *http.Request, repo string) bool {
 	}
 	oc, ok := s.Auth.(auth.OwnerChecker)
 	return ok && oc.RepoOwner(id, repo)
+}
+
+// stakeRow is what a listing holds of a repository: its name, and the owner
+// on its record.
+type stakeRow struct {
+	ID, Owner string
+}
+
+// stakes answers mayStake's question for a listing — which repositories the
+// caller has a stake in — without asking the policy once per row: fetch
+// permission is asked of the whole list at once (auth.FetchAll: the member
+// ledger and the rule plane read once, where a repository at a time costs
+// three to six store reads each), and the owner is the listing's own record
+// where mayStake asks the policy's owner question. The two differ for an
+// owner the policy alone knows of — one ranked owner in the ledger whom an
+// inner rule keeps from fetching: such an owner reads the repository's
+// management faces by name and does not meet it in a list.
+func (s *Server) stakes(r *http.Request, repos []stakeRow) map[string]bool {
+	out := make(map[string]bool, len(repos))
+	if s.Auth == nil {
+		for _, repo := range repos {
+			out[repo.ID] = true
+		}
+		return out
+	}
+	id := s.Auth.Identify(r)
+	if id.Anonymous() {
+		return out
+	}
+	names := make([]string, 0, len(repos))
+	for _, repo := range repos {
+		names = append(names, repo.ID)
+	}
+	ac, hasAdmin := s.Auth.(auth.AdminChecker)
+	fetch := s.fetchAll(id, names)
+	for _, repo := range repos {
+		out[repo.ID] = fetch[repo.ID] || (repo.Owner != "" && repo.Owner == id.User) ||
+			hasAdmin && ac.CanAdmin(id, repo.ID)
+	}
+	return out
+}
+
+// fetchAll is mayFetch for many repositories at their root anchor, in one
+// go where the policy has the bulk form.
+func (s *Server) fetchAll(id auth.Identity, repos []string) map[string]bool {
+	if fa, ok := s.Auth.(auth.FetchAll); ok {
+		return fa.CanFetchAll(id, repos)
+	}
+	out := make(map[string]bool, len(repos))
+	for _, repo := range repos {
+		out[repo] = !id.Anonymous() && s.Auth.CanFetch(id, repo, "")
+	}
+	return out
 }
 
 // visibleRefs filters a repository's refs to the identity's view — the
