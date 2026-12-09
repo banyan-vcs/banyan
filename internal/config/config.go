@@ -475,6 +475,13 @@ func (c *Config) normalizeAuth() error {
 	if len(c.Auth.ProtectedBranches) > 0 {
 		return fmt.Errorf("config: auth.protected_branches is retired — protect a branch with `banyan branch rule set <branch>`, then remove the key (docs/design/branch-protection.md §7)")
 	}
+	// auth.remote is the gateway role's mode alone: cmd/banyand wires it
+	// there and nowhere else. On another role the key would be silently
+	// dead, and the process would come up on whatever else the section says
+	// — or on nothing.
+	if c.Auth.Remote && c.Role != "gateway" {
+		return fmt.Errorf("config: auth.remote is the gateway role's mode (role: %s here); the other roles do not wire it", c.Role)
+	}
 	if c.Auth.Upstream != "" {
 		if c.Auth.Remote {
 			return fmt.Errorf("config: auth.upstream and auth.remote are mutually exclusive")
@@ -536,12 +543,15 @@ func (c *Config) normalizeAuth() error {
 	// The account table counts as a user source when it is durable
 	// (sqlite/mysql/postgres): a fresh one bootstraps its administrator
 	// (docs/gateway/authorization.md §2a). mem does not — its accounts
-	// would vanish with the process.
+	// would vanish with the process. The gateway's remote policy is an
+	// authentication source of its own: it decides against the snapshot
+	// synced from the refs service (§4), and comes up closed until one
+	// arrives.
 	if !c.Dev {
 		if c.Role == "" || c.Role == "all-in-one" || c.Role == "gateway" {
 			durableMeta := c.MetaBackend == "sqlite" || c.MetaBackend == "mysql" || c.MetaBackend == "postgres"
-			if !c.Demo && !durableMeta && c.Auth.Upstream == "" && c.Auth.GitLabSSO == "" && len(c.Auth.OAuth) == 0 && len(c.Auth.Users) == 0 {
-				return fmt.Errorf("config: production mode requires authentication (auth.upstream, auth.gitlab_sso, auth.oauth, auth.users — or a durable meta (sqlite/mysql/postgres)/demo: true, whose account table is the user source)")
+			if !c.Demo && !durableMeta && !c.Auth.Remote && c.Auth.Upstream == "" && c.Auth.GitLabSSO == "" && len(c.Auth.OAuth) == 0 && len(c.Auth.Users) == 0 {
+				return fmt.Errorf("config: production mode requires authentication (auth.upstream, auth.gitlab_sso, auth.oauth, auth.users, auth.remote on the gateway role — or a durable meta (sqlite/mysql/postgres)/demo: true, whose account table is the user source)")
 			}
 		}
 		if c.Gitaly.Listen != "" && c.Gitaly.Token == "" {

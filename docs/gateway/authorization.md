@@ -15,7 +15,11 @@
   报错，错误信息直接给出出路：`set dev: true for an unauthenticated local
   deployment`。**账号表即用户源**（2026-11-21，§2a）：持久 meta
   （sqlite/mysql/postgres——生产 all-in-one 的缺省即 postgres）与
-  `demo: true` 都算已认证姿态，mem 不算（账号随进程蒸发）；
+  `demo: true` 都算已认证姿态，mem 不算（账号随进程蒸发）；网关角色的
+  `auth.remote` 也是认证来源（2026-12-09，T211）——它对着 refs 同步来的
+  快照裁决，快照没到之前一律 401。此前启动检查没把它算进去，按文档只配
+  `remote: true` 的网关在生产姿态下被拒，绕过去的办法只有 `-dev`，也就是
+  一个不鉴权的网关。这个键只属于网关角色，别的角色配了拒启；
 - `gitaly.listen` 配置了而 `gitaly.token` 为空：同样拒启（gRPC 面同权
   严肃，docs/integration/gitaly-compat.md §3）；
 - `dev: true`（YAML）或 `-dev`（旗标）= **显式开发模式**：免认证本地

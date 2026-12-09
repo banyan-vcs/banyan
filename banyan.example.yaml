@@ -121,7 +121,9 @@ meta: "mem"   # 本示例为 dev 姿态；生产部署删掉此行或改 postgre
 #  subtree_access:
 #    "/secret": [admin]     # 目录级下载控制（子树虚拟仓库粒度）
 
-# gateway 角色：决策走 refs 服务同步的策略快照（集群模式的策略源）
+# gateway 角色：决策走 refs 服务同步的策略快照（集群模式的策略源）。
+# 只属于 gateway 角色（别的角色配了拒启）；生产姿态下它自己就是认证来源，
+# 不必再挂 auth.users，更不必 -dev。快照没到之前网关一律 401。
 #  remote: true
 
 # console 前置模式（docs/web/console.md）：`banyand console` 产品端认证并以签名身份头背书
