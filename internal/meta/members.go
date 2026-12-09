@@ -108,6 +108,16 @@ type MemberStore interface {
 	MemberRank(ctx context.Context, user, repo string) (rank string, managed bool, err error)
 }
 
+// MemberRankBatch answers MemberRank for many repositories in one round:
+// three statements, where one at a time costs two to five per repository —
+// the difference between a listing that scales and one that asks the store
+// once per row. The map carries the governed repositories alone, each with
+// the user's effective rank; a store that cannot answer in bulk is asked
+// through MemberStore.
+type MemberRankBatch interface {
+	MemberRanks(ctx context.Context, user string, repos []string) (map[string]string, error)
+}
+
 func memberValid(m Member, removing bool) error {
 	if m.User == "" || strings.ContainsAny(m.User, " \t\n") {
 		return fmt.Errorf("%w: user required", ErrMemberInvalid)
@@ -226,19 +236,35 @@ func (m *MemoryMetaStore) RepoEffectiveMembers(_ context.Context, repo string) (
 func (m *MemoryMetaStore) MemberRank(_ context.Context, user, repo string) (string, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	group, labeled := m.repoGroups[repo]
-	managed := len(m.repoMembers[repo]) > 0 || (labeled && len(m.groupMembers[group]) > 0)
-	if !managed {
-		return "", false, nil
+	rank, managed := m.rankOn(repo, user)
+	return rank, managed, nil
+}
+
+func (m *MemoryMetaStore) MemberRanks(_ context.Context, user string, repos []string) (map[string]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string]string)
+	for _, repo := range repos {
+		if rank, managed := m.rankOn(repo, user); managed {
+			out[repo] = rank
+		}
 	}
-	rank := ""
+	return out, nil
+}
+
+// rankOn is MemberRank's answer for one repository; the caller holds m.mu.
+func (m *MemoryMetaStore) rankOn(repo, user string) (rank string, managed bool) {
+	group, labeled := m.repoGroups[repo]
+	if len(m.repoMembers[repo]) == 0 && !(labeled && len(m.groupMembers[group]) > 0) {
+		return "", false
+	}
 	if mem, ok := m.repoMembers[repo][user]; ok {
 		rank = mem.Rank
 	}
 	if inh, ok := m.inheritedRank(repo, user); ok && RankVal(inh) > RankVal(rank) {
 		rank = inh
 	}
-	return rank, true, nil
+	return rank, true
 }
 
 // --- SQL (GORM) implementation ---
@@ -397,4 +423,69 @@ func (s *SQLMetaStore) MemberRank(ctx context.Context, user, repo string) (strin
 		}
 	}
 	return rank, true, nil
+}
+
+// MemberRanks reads the listed repositories' direct rows, their group
+// labels and those groups' member rows — three statements, chunked under
+// sqlChunk — and answers what MemberRank would for each.
+func (s *SQLMetaStore) MemberRanks(ctx context.Context, user string, repos []string) (map[string]string, error) {
+	out := make(map[string]string)
+	if len(repos) == 0 {
+		return out, nil
+	}
+	direct := map[string]map[string]string{} // repo → user → rank
+	labelOf := map[string]string{}           // repo → group
+	groups := map[string]bool{}
+	for start := 0; start < len(repos); start += sqlChunk {
+		end := min(start+sqlChunk, len(repos))
+		var rows []repoMemberRow
+		if err := s.orm.WithContext(ctx).Where("repo IN ?", repos[start:end]).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if direct[row.Repo] == nil {
+				direct[row.Repo] = map[string]string{}
+			}
+			direct[row.Repo][row.User] = row.Rank
+		}
+		var labels []repoGroupRow
+		if err := s.orm.WithContext(ctx).Where("repo IN ?", repos[start:end]).Find(&labels).Error; err != nil {
+			return nil, err
+		}
+		for _, label := range labels {
+			labelOf[label.Repo] = label.GroupName
+			groups[label.GroupName] = true
+		}
+	}
+	inherited := map[string]map[string]string{} // group → user → rank
+	names := make([]string, 0, len(groups))
+	for group := range groups {
+		names = append(names, group)
+	}
+	sort.Strings(names)
+	for start := 0; start < len(names); start += sqlChunk {
+		end := min(start+sqlChunk, len(names))
+		var rows []groupMemberRow
+		if err := s.orm.WithContext(ctx).Where("group_name IN ?", names[start:end]).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if inherited[row.GroupName] == nil {
+				inherited[row.GroupName] = map[string]string{}
+			}
+			inherited[row.GroupName][row.User] = row.Rank
+		}
+	}
+	for _, repo := range repos {
+		mine, theirs := direct[repo], inherited[labelOf[repo]]
+		if len(mine) == 0 && len(theirs) == 0 {
+			continue // ungoverned — the policy layer passes through
+		}
+		rank := mine[user]
+		if RankVal(theirs[user]) > RankVal(rank) {
+			rank = theirs[user]
+		}
+		out[repo] = rank
+	}
+	return out, nil
 }

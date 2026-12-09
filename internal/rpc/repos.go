@@ -77,9 +77,14 @@ func (s *Server) handleRepos(w http.ResponseWriter, r *http.Request) {
 		}
 		// The list is the caller's: a repository they may neither fetch nor
 		// manage is not in it (the read gate, docs/gateway/authorization.md §2).
+		rows := make([]stakeRow, 0, len(repos))
+		for _, repo := range repos {
+			rows = append(rows, stakeRow{ID: repo.ID, Owner: repo.Owner})
+		}
+		stake := s.stakes(r, rows)
 		listed := make([]service.RepoSummary, 0, len(repos))
 		for _, repo := range repos {
-			if s.mayStake(r, repo.ID) {
+			if stake[repo.ID] {
 				listed = append(listed, repo)
 			}
 		}

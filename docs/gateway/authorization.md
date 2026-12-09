@@ -84,7 +84,11 @@ nil Service = 授权关闭（**仅 dev 模式下能启动到这一步**，§0；
   仓里有份：取得到、是库 owner、或是管理员。记录上的 owner 没有访问权也读得到
   这些（§8f），与他能改规则相称。
 - **列表只列有份的仓**：`GET /api/v1/repos`、工作区级的
-  `GET /api/v1/merge-requests`、组列表里的 assignments 表。
+  `GET /api/v1/merge-requests`、组列表里的 assignments 表。三个列表把整张单
+  一次问完（`auth.FetchAll`：成员账本与根规则各读一次，T214），不在每一行上
+  问一遍。列表里的 owner 取列表自带的记录，管理面的读仍问策略——账本里是
+  owner 档、却被根规则挡住 fetch 的那种 owner，按名字读得到管理面，列表里
+  见不到自己的仓。
 - **个人分支**：`GET /api/v1/refs` 与 `/timelines` 套广告的同一个过滤（跟着
   分支走的目录时间线一并隐去）；按名字读的（`rev`、`from`、`to`，带 `~`/`^`
   后缀的先看名字）看不见的引用答 404 `NOT_FOUND`，字样与 git 面的

@@ -73,9 +73,24 @@ func (s *Server) handleGroups(w http.ResponseWriter, r *http.Request) {
 			assignments = map[string]string{}
 		}
 		// The assignment table names repositories; one the caller has no
-		// stake in is left out of it.
+		// stake in is left out of it. The stake is asked of the whole table
+		// at once, the owners on the record with it.
+		repos, err := s.Meta.ListRepos(r.Context())
+		if err != nil {
+			writeServiceErr(w, err)
+			return
+		}
+		ownerOf := make(map[string]string, len(repos))
+		rows := make([]stakeRow, 0, len(assignments))
+		for _, repo := range repos {
+			ownerOf[repo.ID] = repo.Owner
+		}
 		for repo := range assignments {
-			if !s.mayStake(r, repo) {
+			rows = append(rows, stakeRow{ID: repo, Owner: ownerOf[repo]})
+		}
+		stake := s.stakes(r, rows)
+		for repo := range assignments {
+			if !stake[repo] {
 				delete(assignments, repo)
 			}
 		}

@@ -48,6 +48,10 @@ func (p *KeyPolicy) CanPush(id Identity, repo, sub, branch string) bool {
 	return passthrough{Inner: p.Inner}.CanPush(id, repo, sub, branch)
 }
 
+func (p *KeyPolicy) CanFetchAll(id Identity, repos []string) map[string]bool {
+	return passthrough{Inner: p.Inner}.CanFetchAll(id, repos)
+}
+
 func (p *KeyPolicy) CanAdmin(id Identity, repo string) bool {
 	return passthrough{Inner: p.Inner}.CanAdmin(id, repo)
 }

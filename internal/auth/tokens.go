@@ -110,6 +110,10 @@ func (p *TokenPolicy) CanFetch(id Identity, repo, sub string) bool {
 	return passthrough{Inner: p.Inner}.CanFetch(id, repo, sub)
 }
 
+func (p *TokenPolicy) CanFetchAll(id Identity, repos []string) map[string]bool {
+	return passthrough{Inner: p.Inner}.CanFetchAll(id, repos)
+}
+
 // CanPush: the token ceiling is write — a read-scoped token can never push
 // even where the inner policy would allow it.
 func (p *TokenPolicy) CanPush(id Identity, repo, sub, branch string) bool {

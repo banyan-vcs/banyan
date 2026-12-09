@@ -73,6 +73,15 @@ type SubtreeRuleStore interface {
 	DeleteSubtreeRule(ctx context.Context, repo, path string) error
 }
 
+// SubtreeRootRules answers the rule at the root path ("/") for many
+// repositories in one statement — the rule a listing has to ask of each,
+// since at the root anchor it is the only one that covers. The map carries
+// the repositories that have such a rule alone; a store without it is asked
+// through SubtreeRules, repository by repository.
+type SubtreeRootRules interface {
+	RootSubtreeRules(ctx context.Context, repos []string) (map[string]SubtreeRule, error)
+}
+
 // --- memory implementation ---
 
 func (m *MemoryMetaStore) SubtreeRules(_ context.Context, repo string) ([]SubtreeRule, error) {
@@ -83,6 +92,18 @@ func (m *MemoryMetaStore) SubtreeRules(_ context.Context, repo string) ([]Subtre
 		out = append(out, SubtreeRule{Path: path, Users: append([]string(nil), users...)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, nil
+}
+
+func (m *MemoryMetaStore) RootSubtreeRules(_ context.Context, repos []string) (map[string]SubtreeRule, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]SubtreeRule{}
+	for _, repo := range repos {
+		if users, ok := m.subtreeRules[repo]["/"]; ok {
+			out[repo] = SubtreeRule{Path: "/", Users: append([]string(nil), users...)}
+		}
+	}
 	return out, nil
 }
 
@@ -128,6 +149,24 @@ func (s *SQLMetaStore) SubtreeRules(ctx context.Context, repo string) ([]Subtree
 	out := make([]SubtreeRule, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, SubtreeRule{Path: r.Path, Users: strings.Split(r.Users, ",")})
+	}
+	return out, nil
+}
+
+// RootSubtreeRules reads the listed repositories' "/" rows in statements
+// chunked under sqlChunk.
+func (s *SQLMetaStore) RootSubtreeRules(ctx context.Context, repos []string) (map[string]SubtreeRule, error) {
+	out := map[string]SubtreeRule{}
+	for start := 0; start < len(repos); start += sqlChunk {
+		end := min(start+sqlChunk, len(repos))
+		var rows []subtreeRuleRow
+		if err := s.orm.WithContext(ctx).Where("repo IN ?", repos[start:end]).
+			Where("path = ?", "/").Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			out[r.Repo] = SubtreeRule{Path: r.Path, Users: strings.Split(r.Users, ",")}
+		}
 	}
 	return out, nil
 }
