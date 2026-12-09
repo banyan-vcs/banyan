@@ -257,6 +257,112 @@ func TestConsoleE2E(t *testing.T) {
 	require.Contains(t, out, "bytes")
 }
 
+// TestConsolePassthroughIsTheCallers (T216, docs/web/console.md §1, §6): a
+// request the console hands to the gateway arrives under the caller's own
+// name, and the gateway's gates answer for that caller — the rules are the
+// root owner's and an administrator's to write, the serving plane an
+// administrator's alone, the content a member's to read. A project the
+// caller cannot read is not there, and what they tried to write does not
+// land.
+func TestConsolePassthroughIsTheCallers(t *testing.T) {
+	support.NeedGit(t)
+	s := newConsoleStack(t)
+	root := s.addUser(t, "root", true)
+	s.addUser(t, "alice", false)
+	s.addUser(t, "dave", false)
+	s.addUser(t, "carol", false)
+	code, out := s.call(t, "POST", "/api/v1/groups", root, map[string]string{"name": "acme"})
+	require.Equal(t, 201, code, "%v", out)
+	code, out = s.call(t, "POST", "/api/v1/repos/acme", root, map[string]string{"name": "app"})
+	require.Equal(t, 201, code, "%v", out)
+	for user, role := range map[string]string{"alice": "developer", "dave": "owner"} {
+		code, out = s.call(t, "PUT", "/api/v1/repos/acme/app/members/"+user, root, map[string]string{"role": role})
+		require.Equal(t, 200, code, "%v", out)
+	}
+	const rules = "/api/v1/repos/acme/app/branch-rules"
+	codeOf := func(out map[string]any) string {
+		e, _ := out["error"].(map[string]any)
+		code, _ := e["code"].(string)
+		return code
+	}
+
+	// The gateway answers to the caller, by name; nobody is vouched for
+	// when no credentials came.
+	for _, name := range []string{"alice", "dave", "carol"} {
+		code, out = s.call(t, "GET", "/api/v1/auth/whoami", s.tokens[name], nil)
+		require.Equal(t, 200, code, "%v", out)
+		require.Equal(t, name, out["user"], "the gateway sees who is calling")
+	}
+	code, out = s.call(t, "GET", "/api/v1/auth/whoami", "", nil)
+	require.Equal(t, 401, code, "%v", out)
+
+	// The content is a member's to read: the repository named in the query.
+	code, out = s.call(t, "GET", "/api/v1/timelines?repo=acme/app", s.tokens["alice"], nil)
+	require.Equal(t, 200, code, "%v", out)
+	// Rules are the root owner's and an administrator's to write — the
+	// gateway's own answer for a developer — and anyone with a stake reads.
+	code, out = s.call(t, "PUT", rules+"/main", s.tokens["alice"], map[string]any{"direct_push": "owner"})
+	require.Equal(t, 403, code, "%v", out)
+	require.Equal(t, "FORBIDDEN", codeOf(out))
+	code, out = s.call(t, "PUT", rules+"/main", s.tokens["dave"], map[string]any{"direct_push": "owner"})
+	require.Equal(t, 200, code, "%v", out)
+	require.Equal(t, "owner", out["direct_push"])
+	code, out = s.call(t, "GET", rules, s.tokens["alice"], nil)
+	require.Equal(t, 200, code, "%v", out)
+	require.Len(t, out["rules"], 1)
+
+	// A member reads what the repository holds, its size included; the
+	// serving plane is an administrator's alone, on the gateway's word.
+	code, out = s.call(t, "GET", "/api/v1/repos/acme/app/size", s.tokens["alice"], nil)
+	require.Equal(t, 200, code, "%v", out)
+	for _, call := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodPost, "/api/v1/repack", map[string]any{"repo": "acme/app"}},
+		{http.MethodGet, "/api/v1/cluster/nodes", nil},
+	} {
+		code, out = s.call(t, call.method, call.path, s.tokens["alice"], call.body)
+		require.Equal(t, 403, code, "%s %s: %v", call.method, call.path, out)
+		require.Equal(t, "FORBIDDEN", codeOf(out), "%s %s", call.method, call.path)
+	}
+	code, out = s.call(t, "GET", "/api/v1/repos/acme/app/size", root, nil)
+	require.Equal(t, 200, code, "%v", out)
+	require.Contains(t, out, "bytes")
+	code, out = s.call(t, "POST", "/api/v1/repack", root, map[string]any{"repo": "acme/app"})
+	require.Equal(t, 200, code, "%v", out)
+
+	// A caller with no role in the project is told it is not there, and the
+	// write they tried does not land; without credentials the project needs
+	// them.
+	code, out = s.call(t, "GET", "/api/v1/timelines?repo=acme/app", s.tokens["carol"], nil)
+	require.Equal(t, 404, code, "%v", out)
+	require.Equal(t, "NOT_FOUND", codeOf(out))
+	code, out = s.call(t, "PUT", rules+"/main", s.tokens["carol"], map[string]any{"direct_push": "developer"})
+	require.Equal(t, 404, code, "%v", out)
+	code, out = s.call(t, "GET", "/api/v1/timelines?repo=acme/app", "", nil)
+	require.Equal(t, 401, code, "%v", out)
+	code, out = s.call(t, "GET", rules, s.tokens["alice"], nil)
+	require.Equal(t, 200, code, "%v", out)
+	rulesNow, _ := out["rules"].([]any)
+	require.Len(t, rulesNow, 1, "%v", out)
+	require.Equal(t, "owner", rulesNow[0].(map[string]any)["direct_push"], "the refused write left the rule as it was")
+
+	// An administrator's own call still gets through the same faces, and the
+	// rule a developer could not write is what refuses their push.
+	src := t.TempDir()
+	support.Git(t, src, "init", "-q", "-b", "main", ".")
+	support.Write(t, filepath.Join(src, "README.md"), "# app\n")
+	support.Git(t, src, "add", "-A")
+	support.Git(t, src, "commit", "-qm", "seed")
+	support.Git(t, src, "push", "-q", s.gitURL("/acme/app.git", "dave"), "main")
+	support.AppendLine(t, filepath.Join(src, "README.md"), "by alice\n")
+	support.Git(t, src, "commit", "-qam", "by alice")
+	pushed, err := support.GitTry(src, "push", "-q", s.gitURL("/acme/app.git", "alice"), "main")
+	require.Error(t, err, "a developer does not push a ruled main: %s", pushed)
+	require.Contains(t, pushed, "protected branch: open a merge request")
+}
+
 // TestConsoleProtectedListsConvert (T170, docs/design/branch-protection.md
 // §7): the protected list a project carries from before becomes the default
 // rule on each named branch of its repository — written once, by the

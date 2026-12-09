@@ -142,7 +142,10 @@ hooks/rename/force-push/merge-requests/branch-rules/owner）与 `members`。
   internal_token 作 HMAC 密钥，±30s 窗）。网关只验签名——**用户表
   与令牌哈希永不下放**，凭据不二跳。公开仓的匿名读者以签名的
   pseudo-identity `anonymous` 通过（单一执行路径，gitwire 不为
-  匿名开口子）。
+  匿名开口子）。管理 API 的透传是同一副做法（2026-12-10，T216）：console
+  认过凭据，就以调用者自己的签名身份转发；没带凭据的不签任何人，网关
+  按它对匿名请求的规则回答。调用者读不到的项目在 console 就答 404，不发往
+  网关——与 console 自己的那几面同一个答案。
 - **快照 v2**：console 暴露 `/internal/authz/policy/v2`（集群内部面），
   按 repo_uid 输出 {public, anchors{锚点→直接成员}}与用户名/admin 集
   （个人分支归属判定）；分支保护不在快照里，自 T170 起是网关的规则。
@@ -163,7 +166,7 @@ hooks/rename/force-push/merge-requests/branch-rules/owner）与 `members`。
 | 项目 | `GET/POST /repos/{group}/{project}`（POST 建项目=产品库+物理仓两跳）、`DELETE`（归档）、`PATCH`（改名/visibility；`protected_branches` 已退役，带了答 400 并指向 branch-rules） |
 | 成员 | `GET/PUT/DELETE /repos/{g}/{p}[/path]/members/{user}`（body 带 role） |
 | 子项目 | `POST /repos/{g}/{p}/{path}`（可选 bootstrap） |
-| 透传 | 存储运维端点（repos 的 placement/size/hooks/repack、objects、fetch-trees…）与分支规则、库 owner（repos 的 branch-rules、owner）console 做**参数映射**（逻辑名→repo_uid）后原样转发网关，CLI 无感切换 |
+| 透传 | 存储运维端点（repos 的 placement/size/hooks/repack、objects、fetch-trees…）与分支规则、库 owner（repos 的 branch-rules、owner）console 做**参数映射**（逻辑名→repo_uid）后原样转发网关，以调用者自己的签名身份（§5）——规则归根锚点上的 Owner 与实例 admin、存储运维归实例 admin，都是网关按这个身份判的；CLI 无感切换 |
 
 错误信封沿用 docs/gateway/service-api.md §3.2；无权限访问不存在的资源同样 404。
 

@@ -211,10 +211,11 @@ func (d *DB) BuildSnapshot(ctx context.Context) (auth.UpstreamSnapshot, error) {
 			snap.Admins = append(snap.Admins, u.Username)
 		}
 	}
-	// The console's service principal ("console") signs the operational
-	// passthroughs (repack/rename/placement, docs/web/console.md §5) after authorizing
-	// the acting admin on its own side — the gateway's AdminChecker admits
-	// it as the management plane itself.
+	// The console's service principal ("console") signs the calls the
+	// console makes on its own behalf — the repository a new project needs,
+	// the rules a retired protected list becomes. The gateway's AdminChecker
+	// admits it as the management plane itself. A caller's request is never
+	// one of these: the passthrough signs the caller.
 	snap.Admins = append(snap.Admins, "console")
 	projects, err := d.ListProjects(ctx)
 	if err != nil {
