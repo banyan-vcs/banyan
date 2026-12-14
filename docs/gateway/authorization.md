@@ -245,6 +245,11 @@ static 拓扑是仅 admin（加上这一条例外）。2026-12-05 核对后没�
 2026-12-08 补齐——此前网关角色上规则接口答 501，读不到规则）。
 console 前置的无状态网关（`auth.upstream` + `RemoteMeta`）走同一条路。
 
+规则读不到的时候（refs 是没有规则接口的旧版本，或者够不着）执法点不放行，读出来的
+是一个错误而不是空集：git 面对分支写入答 `branch rules unavailable`，JSON 的提交与
+改引用答 500；服务管理员在 git 面照旧（2026-12-14，T222，升级次序见
+docs/design/branch-protection.md §7）。
+
 管理员问题也在这份快照里（2026-12-09，T212）：`RemotePolicy.CanAdmin` 读快照的
 `Admins`，网关上改规则、设 owner、改名、删仓这些门与一体化是同一副样子——快照
 里的管理员才过得了管理面，库 owner 只过得了自己的那几样，快照没到之前谁也不是

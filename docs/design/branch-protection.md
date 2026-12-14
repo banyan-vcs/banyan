@@ -215,6 +215,10 @@ force-push 开关、改名、删仓、钩子这些管理面不动，仍是服务
 - 升级不让保护出现空窗：先在旧版本上给要保护的分支建规则，再去掉配置键升级。旧版本
   认 `--level protected` 这条简写，迁移会把它变成缺省规则；清单在旧版本上仍然生效，
   规则在升级之后接着生效。
+- 集群里 refs 先于网关升。网关每次写入从 refs 读规则；refs 是没有规则接口的旧版本时读
+  不到，网关对分支写入一律拒（`branch rules unavailable`），不当作没有规则放行，服务
+  管理员在 git 面照旧，JSON 的提交与改引用这时答 500。旧网关带着自己的清单照常拦，
+  所以这个次序不开空窗。令牌引入之后的次序另见 docs/gateway/service-api.md §5b。
 - `demo/auth-demo.yaml` 去掉清单。演示种子在 demo 仓的 main 上建一条缺省规则，
   `release` 的 merge-request-only 迁成新值。
 - console 的项目保护清单（`protected` 列，默认 `["main"]`）：console 启动时把每个项目
