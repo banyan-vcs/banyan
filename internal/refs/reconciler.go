@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banyan-vcs/banyan/internal/clusterauth"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/storage"
@@ -27,6 +28,9 @@ type Reconciler struct {
 	// (docs/storage/storage.md §6): hashed mode copies/trims under the opaque key while the
 	// registry stays name-keyed. Nil = named (identity).
 	Addressing *meta.Addressing
+	// Token is carried to every storage node the passes call
+	// (internal/clusterauth); the nodes ask for it.
+	Token clusterauth.Token
 
 	clientsMu sync.Mutex
 	clients   map[string]*storage.NodeClient
@@ -57,6 +61,7 @@ func (r *Reconciler) client(addr string) *storage.NodeClient {
 		return c
 	}
 	c := storage.NewNodeClient("http://" + addr)
+	c.Token = r.Token
 	r.clients[addr] = c
 	return c
 }

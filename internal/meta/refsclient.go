@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banyan-vcs/banyan/internal/clusterauth"
 	"github.com/banyan-vcs/banyan/internal/model"
 )
 
@@ -29,7 +30,10 @@ type NodeInfo struct {
 // RefsClient talks to the refs service: the meta RPC and its health surface.
 type RefsClient struct {
 	BaseURL string
-	HTTP    *http.Client
+	// Token is the credential the refs service asks of every caller on
+	// that surface (internal/clusterauth); it rides each request.
+	Token clusterauth.Token
+	HTTP  *http.Client
 }
 
 func NewRefsClient(base string) *RefsClient {
@@ -52,6 +56,7 @@ func (c *RefsClient) post(ctx context.Context, path string, in, out any) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	c.Token.Sign(req)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return err
@@ -107,6 +112,7 @@ func (c *RefsClient) HealthyNodes(ctx context.Context) ([]NodeInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.Token.Sign(req)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, err

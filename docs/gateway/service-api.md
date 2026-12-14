@@ -335,6 +335,25 @@ debug:
 `/internal/keys`（节点存储键清单，sweep 用）、`/internal/pack/clean-tmp`、
 `/internal/pack/rename`·`delete-repo`、`/internal/status`。
 
+**内部令牌**（2026-12-14，T221，docs/storage/ha.md §9）：两套内部面都认
+同一个 `internal_token`，每个请求带 `Authorization: Bearer <token>`，没带
+或带错一律 401，路径存不存在都这么答。生产姿态下 gateway/refs/storage
+三个角色必须配置（同一个值，只有 YAML 键，没有命令行标志），没配即拒启；
+`dev: true` 下可以不配，此时两面照旧不设门，refs 与存储节点的启动日志会
+写明。一体化角色没有这些面，这个键在它那里不起作用。手工调用因此要带
+请求头：
+
+```sh
+curl -s -XPOST -H "Authorization: Bearer $INTERNAL_TOKEN" \
+  http://refs:8102/internal/reconcile
+```
+
+升级次序：旧版本的调用方不带令牌，新版本的 refs 或存储节点一旦配了令牌
+就会拒掉它们。所以先把令牌写进全部角色的配置，再依次升网关、存储节点，
+最后升 refs（新调用方对旧服务端多带一个请求头，没有影响）。存储节点升上去
+之后、refs 还没升的那一段，旧 refs 的对账器不带令牌，调不动新节点：副本的
+补齐与裁剪、fleet 清扫要等 refs 升完才恢复，读写不经过对账器。
+
 **`/metrics`**（Prometheus 文本，每角色：all-in-one/gateway 的主监听 +
 refs 自有监听；零依赖自研 registry，internal/metrics）——值班第一眼
 切的面：

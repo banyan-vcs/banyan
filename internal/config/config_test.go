@@ -139,13 +139,14 @@ func TestDebugRatesRequireAddr(t *testing.T) {
 
 // TestProductionRequiresAuth pins the secure-by-default posture: the
 // client-facing roles refuse to start unauthenticated, the gitaly frontend
-// refuses an empty token, dev mode is the explicit opt-out, and the
-// cluster-internal roles (refs/storage) are not client-facing. Since the
-// account table (docs/gateway/authorization.md §2a), a DURABLE meta
-// (sqlite/mysql/postgres — what production defaults all-in-one to) counts
-// as the user source: the process boots authenticated on the bootstrapped
-// administrator. mem never does — its accounts would vanish with the
-// process.
+// refuses an empty token, the cluster roles refuse to start without the
+// token their /internal/* surfaces are asked for (T221), dev mode is the
+// explicit opt-out, and the cluster-internal roles (refs/storage) are not
+// client-facing. Since the account table (docs/gateway/authorization.md
+// §2a), a DURABLE meta (sqlite/mysql/postgres — what production defaults
+// all-in-one to) counts as the user source: the process boots
+// authenticated on the bootstrapped administrator. mem never does — its
+// accounts would vanish with the process.
 func TestProductionRequiresAuth(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -159,14 +160,23 @@ func TestProductionRequiresAuth(t *testing.T) {
 		{"dev-optout", "dev: true\n", ""},
 		{"dev-gitaly-no-token", "dev: true\ngitaly:\n  listen: 127.0.0.1:8300\n", ""},
 		{"auth-users-ok", "auth:\n  users:\n    ops: pw\n", ""},
-		{"refs-internal-ok", "role: refs\n", ""},
-		{"storage-internal-ok", "role: storage\nrefs_addr: 127.0.0.1:8200\nnode_id: s1\n", ""},
+		// The cluster roles serve or dial the /internal/* surfaces: each
+		// needs the shared token, and each boots with one. The all-in-one
+		// holds no such surface and, like every cluster key, ignores it.
+		{"refs-no-token", "role: refs\n", "internal_token"},
+		{"storage-no-token", "role: storage\nrefs_addr: 127.0.0.1:8200\nnode_id: s1\n", "internal_token"},
+		{"refs-with-token-ok", "role: refs\ninternal_token: cluster-secret\n", ""},
+		{"storage-with-token-ok", "role: storage\nrefs_addr: 127.0.0.1:8200\nnode_id: s1\ninternal_token: cluster-secret\n", ""},
+		{"dev-refs-no-token-ok", "dev: true\nrole: refs\n", ""},
+		{"token-on-allinone-ok", "auth:\n  users:\n    ops: pw\ninternal_token: cluster-secret\n", ""},
+		{"token-padded-refused", "role: refs\ninternal_token: \" cluster-secret\"\n", "whitespace"},
 		// The gateway's remote policy is an authentication source of its
 		// own (T211): the documented cluster gateway — auth.remote and
 		// nothing else — boots in the production posture. The check used to
 		// leave it out, so that gateway was refused and the way around was
 		// -dev, an unauthenticated frontend.
-		{"gateway-remote-ok", "role: gateway\nrefs_addr: 127.0.0.1:8200\nauth:\n  remote: true\n", ""},
+		{"gateway-remote-ok", "role: gateway\nrefs_addr: 127.0.0.1:8200\nauth:\n  remote: true\ninternal_token: cluster-secret\n", ""},
+		{"gateway-remote-no-token", "role: gateway\nrefs_addr: 127.0.0.1:8200\nauth:\n  remote: true\n", "internal_token"},
 		// Only the gateway wires auth.remote; elsewhere the key is refused
 		// rather than ignored, in dev mode too.
 		{"remote-on-allin-one-refused", "auth:\n  remote: true\n", "auth.remote is the gateway role's mode"},
@@ -209,10 +219,10 @@ func TestMetaPostureDefaults(t *testing.T) {
 		{name: "dev-defaults-mem", yaml: "dev: true\n", want: "mem"},
 		{name: "prod-allin-one-defaults-postgres", yaml: "auth:\n  users:\n    ops: pw\n",
 			args: []string{"-db", "postgres://u:p@h:5432/b?sslmode=disable"}, want: "postgres"},
-		{name: "prod-refs-defaults-postgres", yaml: "role: refs\n",
+		{name: "prod-refs-defaults-postgres", yaml: "role: refs\ninternal_token: cluster-secret\n",
 			args: []string{"-db", "postgres://u:p@h:5432/b?sslmode=disable"}, want: "postgres"},
-		{name: "prod-storage-stays-mem", yaml: "role: storage\nrefs_addr: 127.0.0.1:8200\nnode_id: s1\n", want: "mem"},
-		{name: "prod-gateway-stays-mem", yaml: "role: gateway\nrefs_addr: 127.0.0.1:8200\nauth:\n  users:\n    ops: pw\n", want: "mem"},
+		{name: "prod-storage-stays-mem", yaml: "role: storage\nrefs_addr: 127.0.0.1:8200\nnode_id: s1\ninternal_token: cluster-secret\n", want: "mem"},
+		{name: "prod-gateway-stays-mem", yaml: "role: gateway\nrefs_addr: 127.0.0.1:8200\nauth:\n  users:\n    ops: pw\ninternal_token: cluster-secret\n", want: "mem"},
 		{name: "prod-explicit-sqlite-ok", yaml: "auth:\n  users:\n    ops: pw\nmeta: sqlite\n", want: "sqlite"},
 		{name: "prod-explicit-mysql-ok", yaml: "auth:\n  users:\n    ops: pw\nmeta: mysql\n",
 			args: []string{"-db", "u:p@tcp(h:3306)/b"}, want: "mysql"},

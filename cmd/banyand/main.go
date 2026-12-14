@@ -36,6 +36,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/banyan-vcs/banyan/internal/auth"
+	"github.com/banyan-vcs/banyan/internal/clusterauth"
 	"github.com/banyan-vcs/banyan/internal/config"
 	"github.com/banyan-vcs/banyan/internal/debug"
 	"github.com/banyan-vcs/banyan/internal/demoseed"
@@ -475,9 +476,14 @@ func staticPolicy(cfg *config.Config) *auth.StaticPolicy {
 // fetched packs across restarts — the one piece of expendable local state
 // that meaningfully cuts cold-start traffic.
 func runGateway(ctx context.Context, cfg *config.Config) {
+	// One credential for the whole cluster (docs/storage/ha.md §9): every
+	// call this role makes to refs or a storage node carries it.
+	token := clusterauth.Token(cfg.InternalToken)
 	refsClient := meta.NewRefsClient(cfg.RefsAddr)
+	refsClient.Token = token
 	ms := &meta.RemoteMeta{Refs: refsClient}
 	backend := storage.NewScatteredStore(refsClient, cfg.DefaultR, cfg.WriteAcks)
+	backend.Token = token
 	if cfg.Cache.PackDir != "" {
 		cache, err := storage.NewDiskPackCache(cfg.Cache.PackDir, int64(cfg.Cache.PackMaxMB)<<20)
 		if err != nil {
@@ -511,6 +517,7 @@ func runGateway(ctx context.Context, cfg *config.Config) {
 		// refs service (docs/gateway/authorization.md §4) — same abstraction, synced state; the
 		// concrete rules live on refs, never duplicated here.
 		policy := auth.NewRemotePolicy(cfg.RefsAddr)
+		policy.Token = token
 		gw.Auth = policy
 		api.Auth = policy
 		log.Printf("auth: remote policy from %s", cfg.RefsAddr)
@@ -549,8 +556,12 @@ func runRefs(ctx context.Context, cfg *config.Config) {
 		ReconInterval:    time.Duration(cfg.ReconSec) * time.Second,
 		ReconConcurrency: cfg.ReconCurrency,
 		AddressingMode:   cfg.Storage.Mode,
+		InternalToken:    cfg.InternalToken,
 	})
 	srv.Policy = staticPolicy(cfg)
+	if cfg.InternalToken == "" {
+		log.Printf("refs: WARNING no internal token — the internal surface accepts unauthenticated calls (dev mode)")
+	}
 	mux := refsMux(srv)
 	srv.RunBackground(ctx) // health ticker + reconciler stop with the process
 	log.Printf("refs: serving %s (default_replicas=%d suspect=%s dead=%s recon=%s×%d)",
@@ -564,10 +575,12 @@ func runRefs(ctx context.Context, cfg *config.Config) {
 // runStorage serves the pack warehouse and heartbeats to refs.
 func runStorage(ctx context.Context, cfg *config.Config) {
 	node := storenode.New(cfg.NodeID, cfg.Root, cfg.RefsAddr, cfg.Advertise)
-	mux := http.NewServeMux()
-	node.Register(mux)
-	root(mux)
+	node.Token = clusterauth.Token(cfg.InternalToken)
+	mux := storageMux(node)
 	go node.HeartbeatLoop(ctx, time.Duration(cfg.HeartbeatSec)*time.Second)
+	if cfg.InternalToken == "" {
+		log.Printf("storage %s: WARNING no internal token — the internal surface accepts unauthenticated calls (dev mode)", cfg.NodeID)
+	}
 	log.Printf("storage %s: serving %s (advertise=%s → refs %s)", cfg.NodeID, cfg.Listen, cfg.Advertise, cfg.RefsAddr)
 	if err := serveHTTP(ctx, cfg.Listen, mux); err != nil {
 		log.Fatalf("http: %v", err)
@@ -582,6 +595,15 @@ func root(mux *http.ServeMux) {
 	// role. Internal by convention — front it with the same network
 	// boundary as the process's other internal endpoints.
 	mux.Handle("/metrics", metrics.Handler())
+}
+
+// storageMux is what the storage role serves, assembled the way the process
+// assembles it (refsMux's counterpart).
+func storageMux(node *storenode.Server) *http.ServeMux {
+	mux := http.NewServeMux()
+	node.Register(mux)
+	root(mux)
+	return mux
 }
 
 // refsMux is what the refs role serves: its internal RPC surface over the

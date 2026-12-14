@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banyan-vcs/banyan/internal/clusterauth"
 	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/storage"
 )
@@ -26,8 +27,13 @@ type Server struct {
 	Root      string // shard root on local disk
 	Refs      string // refs service address (heartbeat target)
 	Advertise string // address other roles use to reach this node
-	local     *storage.LocalShardStore
-	http      *http.Client
+	// Token is the credential this node asks of every caller on its
+	// /internal/* surface and carries on its heartbeat (internal/clusterauth).
+	// Empty leaves the surface open — dev mode; the production posture
+	// refuses to start without it.
+	Token clusterauth.Token
+	local *storage.LocalShardStore
+	http  *http.Client
 }
 
 func New(nodeID, root, refsAddr, advertise string) *Server {
@@ -41,19 +47,22 @@ func New(nodeID, root, refsAddr, advertise string) *Server {
 	}
 }
 
-// Register mounts the internal pack endpoints.
+// Register mounts the internal pack endpoints behind the cluster token,
+// whole: an endpoint added here stands behind the same gate.
 func (s *Server) Register(mux *http.ServeMux) {
-	mux.HandleFunc("/internal/pack", s.hPack)
-	mux.HandleFunc("/internal/pack/rename", s.hRename)
-	mux.HandleFunc("/internal/pack/delete-repo", s.hDeleteRepo)
-	mux.HandleFunc("/internal/pack/list", s.hListPacks)
-	mux.HandleFunc("/internal/pack/clean-tmp", s.hCleanTmp)
-	mux.HandleFunc("/internal/keys", s.hKeys)
-	mux.HandleFunc("/internal/object", s.hObject)
-	mux.HandleFunc("/internal/status", func(w http.ResponseWriter, _ *http.Request) {
+	inner := http.NewServeMux()
+	inner.HandleFunc("/internal/pack", s.hPack)
+	inner.HandleFunc("/internal/pack/rename", s.hRename)
+	inner.HandleFunc("/internal/pack/delete-repo", s.hDeleteRepo)
+	inner.HandleFunc("/internal/pack/list", s.hListPacks)
+	inner.HandleFunc("/internal/pack/clean-tmp", s.hCleanTmp)
+	inner.HandleFunc("/internal/keys", s.hKeys)
+	inner.HandleFunc("/internal/object", s.hObject)
+	inner.HandleFunc("/internal/status", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"role":"storage"}`))
 	})
+	mux.Handle("/internal/", s.Token.Guard(inner))
 }
 
 // hListPacks enumerates the pack files under one storage key (fleet sweep
@@ -253,6 +262,7 @@ func (s *Server) HeartbeatLoop(ctx context.Context, interval time.Duration) {
 			return
 		}
 		req.Header.Set("Content-Type", "application/json")
+		s.Token.Sign(req)
 		resp, err := s.http.Do(req)
 		if err != nil {
 			log.Printf("storenode %s: heartbeat: %v", s.NodeID, err)

@@ -26,8 +26,11 @@
   跑，`-help` usage 与配置 Describe 均标注。demo 栈即此形态（单体
   compose 挂 auth-demo.yaml 走正路；集群 demo 网关走 `-dev`）。dev 的
   nil-means-open 语义不因持久 meta 而收窄——`-dev` 就是免认证；
-- refs/storage 角色不受此限——集群内部面（自有边界），客户端流量
-  永远经网关；
+- 集群角色（gateway/refs/storage）另有一道同类的检查：生产姿态下必须
+  配置 `internal_token`（2026-12-14，T221，docs/storage/ha.md §9）。refs
+  与存储节点的 `/internal/*` 面只答带它的请求，三个角色对外调用时都带
+  上；没配即拒启，`dev: true` 是显式出路。这几个面不接客户端流量，
+  客户端流量永远经网关，这一条不变；
 - **元数据同姿态**（2026-11-05）：生产（非 dev）下持有元数据的角色
   （all-in-one/refs）`meta` 缺省即 **postgres**（mysql 并列支持、sqlite
   为单机显式选择）；`meta: mem` 内存态仅 dev 合法，生产拒启。缺 DSN
@@ -37,7 +40,8 @@
 
 §1 的"nil Service = 授权关闭"由此收窄：**nil 只在 dev 模式合法**。
 回归：TestProductionRequiresAuth（单测：三种客户端角色 ×
-有/无认证、gitaly token 对、dev 出路、持久 meta 姿态）。
+有/无认证、gitaly token 对、集群角色有无 `internal_token`、dev 出路、
+持久 meta 姿态）。
 
 ## 1. 抽象（internal/auth）
 
@@ -228,7 +232,8 @@ static 拓扑是仅 admin（加上这一条例外）。2026-12-05 核对后没�
 
 ## 4. 集群形态（gateway 抽象控制层）
 
-策略源 = refs 服务（`/internal/authz/policy` 快照端点，集群内部面）；
+策略源 = refs 服务（`/internal/authz/policy` 快照端点，集群内部面，网关
+带 `internal_token` 来取，§0）；
 网关 `auth.remote: true` 接线 `RemotePolicy`：**同一抽象 + 同步的
 状态**（10s 缓存；同步失败保旧快照；从未同步 = fail closed 全
 401）。规则永不复制到网关。一体化 demo 直接进程内 StaticPolicy

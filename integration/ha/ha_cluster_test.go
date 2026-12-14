@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/banyan-vcs/banyan/integration/support"
+	"github.com/banyan-vcs/banyan/internal/clusterauth"
 	"github.com/banyan-vcs/banyan/internal/gitwire"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
@@ -48,7 +49,8 @@ type haCluster struct {
 	beats    map[string]context.CancelFunc // nodeID → heartbeat loop cancel
 	GW       *httptest.Server
 	cancel   context.CancelFunc
-	mode     string // storage addressing mode (docs/storage/storage.md §6): "" = named
+	mode     string            // storage addressing mode (docs/storage/storage.md §6): "" = named
+	token    clusterauth.Token // the credential every role shares (T221); "" = open surfaces
 
 	// Per-node internal request counters (T36: gateway disk-cache effect).
 	packGets atomic.Int32 // GET /internal/pack
@@ -58,12 +60,17 @@ type haCluster struct {
 var haNodeSeq atomic.Int32
 
 // startHACluster boots refs + N storage nodes + one gateway (named
-// addressing). startHAClusterMode covers hashed addressing (T40).
+// addressing). startHAClusterMode covers hashed addressing (T40);
+// startHAClusterWith also hands every role the cluster token (T221).
 func startHACluster(t *testing.T, nodes int) *haCluster {
 	return startHAClusterMode(t, nodes, "")
 }
 
 func startHAClusterMode(t *testing.T, nodes int, mode string) *haCluster {
+	return startHAClusterWith(t, nodes, mode, "")
+}
+
+func startHAClusterWith(t *testing.T, nodes int, mode string, token clusterauth.Token) *haCluster {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &haCluster{
@@ -73,6 +80,7 @@ func startHAClusterMode(t *testing.T, nodes int, mode string) *haCluster {
 		beats:   map[string]context.CancelFunc{},
 		cancel:  cancel,
 		mode:    mode,
+		token:   token,
 	}
 
 	// refs service on a dedicated listener (restartable in T26).
@@ -85,9 +93,7 @@ func startHAClusterMode(t *testing.T, nodes int, mode string) *haCluster {
 	}
 
 	// gateway: gitwire + rpc over RemoteMeta + ScatteredStore.
-	refsClient := meta.NewRefsClient(c.RefsURL)
-	rmeta := &meta.RemoteMeta{Refs: refsClient}
-	backend := storage.NewScatteredStore(refsClient, 3, "quorum")
+	rmeta, backend := c.gatewayClients()
 	objects := storage.NewObjectServiceWithBackend(rmeta, backend, model.SHA1)
 	objects.Addressing = meta.NewAddressing(c.mode, rmeta)
 	gmux := http.NewServeMux()
@@ -112,6 +118,7 @@ func (c *haCluster) startRefs(ctx context.Context) {
 		ReconInterval:    time.Hour, // background loop idle; tests drive RunOnce
 		ReconConcurrency: 4,
 		AddressingMode:   c.mode,
+		InternalToken:    string(c.token),
 	})
 	if c.refsAddr == "" {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -149,6 +156,7 @@ func (c *haCluster) startStorageNode(ctx context.Context) {
 	require.NoError(c.t, err)
 	root := c.t.TempDir()
 	node := storenode.New(id, root, c.RefsURL, ln.Addr().String())
+	node.Token = c.token
 	mux := http.NewServeMux()
 	node.Register(mux)
 	counting := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -173,6 +181,17 @@ func (c *haCluster) startStorageNode(ctx context.Context) {
 	c.beats[id] = ncancel
 }
 
+// gatewayClients is the gateway's view of the cluster, the way cmd/banyand
+// builds it: the refs client, the meta store over it and the scattered
+// backend, each carrying the cluster token when the cluster has one.
+func (c *haCluster) gatewayClients() (*meta.RemoteMeta, *storage.ScatteredStore) {
+	refsClient := meta.NewRefsClient(c.RefsURL)
+	refsClient.Token = c.token
+	backend := storage.NewScatteredStore(refsClient, 3, "quorum")
+	backend.Token = c.token
+	return &meta.RemoteMeta{Refs: refsClient}, backend
+}
+
 // restartGateway replaces the gateway process state (fresh ObjectService,
 // cold memory) — optionally carrying the on-disk pack cache across (T36:
 // the cache is the only state a gateway is allowed to keep, docs/operations/performance.md P2-1).
@@ -181,9 +200,7 @@ func (c *haCluster) restartGateway(cacheDir string) {
 	if c.GW != nil {
 		c.GW.Close()
 	}
-	refsClient := meta.NewRefsClient(c.RefsURL)
-	rmeta := &meta.RemoteMeta{Refs: refsClient}
-	backend := storage.NewScatteredStore(refsClient, 3, "quorum")
+	rmeta, backend := c.gatewayClients()
 	if cacheDir != "" {
 		cache, err := storage.NewDiskPackCache(cacheDir, 1<<30)
 		require.NoError(c.t, err)

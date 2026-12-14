@@ -2,13 +2,16 @@
 #   docker compose -f docker-compose.cluster.yml up -d --build
 #   git push → http://localhost:8100/r/<repo>.git
 # Walkthrough script: demo/cluster-demo.sh
+# Every role runs -dev, so the cluster's /internal/* surfaces answer without
+# the token. A production cluster sets internal_token on gateway, refs and
+# storage alike and boots without -dev (docs/storage/ha.md §9).
 services:
   refs:
     build: .
     image: banyan:dev
     container_name: banyan-refs
     command:
-      ["-role", "refs", "-listen", "0.0.0.0:8102", "-meta", "sqlite",
+      ["-role", "refs", "-listen", "0.0.0.0:8102", "-dev", "-meta", "sqlite",
        "-db", "/var/lib/banyan/refs.db", "-root", "/var/lib/banyan",
        "-default-replicas", "3",
        "-health-suspect-sec", "10", "-health-dead-sec", "30", "-recon-interval-sec", "10"]
@@ -21,7 +24,7 @@ services:
     build: .
     image: banyan:dev
     container_name: banyan-s1
-    command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-node-id", "s1",
+    command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-dev", "-node-id", "s1",
               "-advertise", "s1:8103", "-refs-addr", "refs:8102", "-root", "/var/lib/banyan"]
     volumes: [banyan-s1:/var/lib/banyan]
     depends_on: [refs]
@@ -29,7 +32,7 @@ services:
     build: .
     image: banyan:dev
     container_name: banyan-s2
-    command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-node-id", "s2",
+    command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-dev", "-node-id", "s2",
               "-advertise", "s2:8103", "-refs-addr", "refs:8102", "-root", "/var/lib/banyan"]
     volumes: [banyan-s2:/var/lib/banyan]
     depends_on: [refs]
@@ -37,7 +40,7 @@ services:
     build: .
     image: banyan:dev
     container_name: banyan-s3
-    command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-node-id", "s3",
+    command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-dev", "-node-id", "s3",
               "-advertise", "s3:8103", "-refs-addr", "refs:8102", "-root", "/var/lib/banyan"]
     volumes: [banyan-s3:/var/lib/banyan]
     depends_on: [refs]
@@ -45,7 +48,7 @@ services:
     build: .
     image: banyan:dev
     container_name: banyan-s4
-    command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-node-id", "s4",
+    command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-dev", "-node-id", "s4",
               "-advertise", "s4:8103", "-refs-addr", "refs:8102", "-root", "/var/lib/banyan"]
     volumes: [banyan-s4:/var/lib/banyan]
     depends_on: [refs]
