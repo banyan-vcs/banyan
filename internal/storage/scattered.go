@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banyan-vcs/banyan/internal/clusterauth"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/metrics"
 	"github.com/banyan-vcs/banyan/internal/model"
@@ -25,7 +26,11 @@ import (
 // (docs/storage/ha.md §3): packs are raw bodies, content-addressed by query params.
 type NodeClient struct {
 	Addr string
-	HTTP *http.Client
+	// Token is the credential the node asks of every caller on that
+	// surface (internal/clusterauth). It rides each request, whichever
+	// method sent it: the transport reads the field as the request leaves.
+	Token clusterauth.Token
+	HTTP  *http.Client
 }
 
 // The replica-integrity plane's observability (review fix E): every holder
@@ -49,14 +54,14 @@ var (
 )
 
 func NewNodeClient(addr string) *NodeClient {
-	return &NodeClient{Addr: addr, HTTP: &http.Client{
-		Transport: &http.Transport{
-			DialContext:           (&net.Dialer{Timeout: nodeDialTimeout, KeepAlive: 30 * time.Second}).DialContext,
-			TLSHandshakeTimeout:   nodeTLSHandshakeTimeout,
-			ResponseHeaderTimeout: nodeResponseHeaderWait,
-			IdleConnTimeout:       90 * time.Second,
-		},
-	}}
+	n := &NodeClient{Addr: addr}
+	n.HTTP = &http.Client{Transport: clusterauth.Transport(&n.Token, &http.Transport{
+		DialContext:           (&net.Dialer{Timeout: nodeDialTimeout, KeepAlive: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   nodeTLSHandshakeTimeout,
+		ResponseHeaderTimeout: nodeResponseHeaderWait,
+		IdleConnTimeout:       90 * time.Second,
+	})}
+	return n
 }
 
 func (n *NodeClient) packURL(repo string, packOID model.OID) string {
@@ -385,6 +390,9 @@ type ScatteredStore struct {
 	Refs      *meta.RefsClient
 	DefaultR  int    // cluster default replica target
 	WriteAcks string // "quorum" (default) | "all" | "one"
+	// Token is carried to every node the store places packs on or reads
+	// them from (internal/clusterauth); the nodes ask for it.
+	Token clusterauth.Token
 	// DiskCache persists whole packs on gateway disk (docs/operations/performance.md P2-1): a
 	// restart serves its first clones from disk instead of re-transferring
 	// from storage nodes. Optional — nil disables.
@@ -421,6 +429,7 @@ func (s *ScatteredStore) client(addr string) *NodeClient {
 		return c
 	}
 	c := NewNodeClient("http://" + addr)
+	c.Token = s.Token
 	s.clients[addr] = c
 	return c
 }

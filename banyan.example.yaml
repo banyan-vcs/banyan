@@ -41,6 +41,12 @@ meta: "mem"   # 本示例为 dev 姿态；生产部署删掉此行或改 postgre
 # refs 服务地址（gateway/storage 角色必填）
 # refs_addr: "refs:8102"
 
+# 集群内部令牌（gateway/refs/storage 三个角色填同一个值，docs/storage/ha.md §9）：
+# refs 与存储节点的 /internal/* 面只答带它的请求，三个角色对外调用时都带上。
+# 只能写在这里，没有对应的命令行标志。生产姿态下这三个角色必填，没配即拒启；
+# dev 可以不配。生成一个：openssl rand -hex 32
+# internal_token: "<openssl rand -hex 32>"
+
 # storage 角色：集群身份与对外地址（其他角色回连用）
 # node_id: "s1"
 # advertise: "s1:8103"        # 默认 127.0.0.1:<listen 端口>

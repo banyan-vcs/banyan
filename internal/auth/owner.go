@@ -95,7 +95,12 @@ func (p *RemotePolicy) RepoOwner(id Identity, repo string) bool {
 		return false
 	}
 	query := url.Values{"repo": {repo}, "user": {id.User}}
-	resp, err := p.HTTP.Get(p.RefsURL + "/internal/authz/repo-owner?" + query.Encode())
+	req, err := http.NewRequest(http.MethodGet, p.RefsURL+"/internal/authz/repo-owner?"+query.Encode(), nil)
+	if err != nil {
+		return false
+	}
+	p.Token.Sign(req)
+	resp, err := p.HTTP.Do(req)
 	if err != nil {
 		return false
 	}

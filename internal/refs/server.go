@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/banyan-vcs/banyan/internal/auth"
+	"github.com/banyan-vcs/banyan/internal/clusterauth"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/metrics"
 )
@@ -47,6 +48,11 @@ type Options struct {
 	// "named" (default) or "hashed" — the reconciler must copy/trim packs
 	// under the same key the gateways write them.
 	AddressingMode string
+	// InternalToken is the credential the role asks of every caller on its
+	// /internal/* surface and carries to the storage nodes it repairs and
+	// trims (internal/clusterauth). Empty leaves the surface open — dev
+	// mode; the production posture refuses to start without it.
+	InternalToken string
 }
 
 func (o *Options) fill() {
@@ -79,35 +85,43 @@ type Server struct {
 	// gateways sync their snapshot from /internal/authz/policy. Nil = the
 	// cluster runs open (the pre-M5 behavior).
 	Policy *auth.StaticPolicy
+	// token asks of every caller on the internal surface the role serves
+	// (internal/clusterauth).
+	token clusterauth.Token
 }
 
 func NewServer(ms meta.MetaStore, opt Options) *Server {
 	opt.fill()
 	health := NewHealthTable(opt.SuspectAfter, opt.DeadAfter)
+	token := clusterauth.Token(opt.InternalToken)
 	recon := NewReconciler(ms, health, opt.DefaultReplicas, opt.ReconConcurrency)
 	recon.Addressing = meta.NewAddressing(opt.AddressingMode, ms)
+	recon.Token = token
 	return &Server{
 		Meta:   ms,
 		Opt:    opt,
 		Health: health,
 		Recon:  recon,
+		token:  token,
 	}
 }
 
-// Register mounts the internal RPC surface (not exposed by the gateway).
+// Register mounts the internal RPC surface (not exposed by the gateway)
+// behind the cluster token, whole: an endpoint added below stands behind
+// the same gate the day it is added.
 func (s *Server) Register(mux *http.ServeMux) {
+	inner := http.NewServeMux()
 	// The store's methods, served from one table the gateway's client
 	// shares (meta/wire.go).
-	metaMux := http.NewServeMux()
-	meta.MountRPC(metaMux, s.Meta)
-	mux.Handle("/internal/meta/", metaMux)
-	mux.HandleFunc("/internal/heartbeat", s.hHeartbeat)
-	mux.HandleFunc("/internal/health/nodes", s.hHealthNodes)
-	mux.HandleFunc("/internal/health/maintenance", s.hMaintenance)
-	mux.HandleFunc("/internal/reconcile", s.hReconcile)
-	mux.HandleFunc("/internal/sweep", s.hSweep)
-	mux.HandleFunc("/internal/authz/policy", s.hAuthzPolicy)
-	mux.HandleFunc("/internal/authz/repo-owner", s.hRepoOwner)
+	meta.MountRPC(inner, s.Meta)
+	inner.HandleFunc("/internal/heartbeat", s.hHeartbeat)
+	inner.HandleFunc("/internal/health/nodes", s.hHealthNodes)
+	inner.HandleFunc("/internal/health/maintenance", s.hMaintenance)
+	inner.HandleFunc("/internal/reconcile", s.hReconcile)
+	inner.HandleFunc("/internal/sweep", s.hSweep)
+	inner.HandleFunc("/internal/authz/policy", s.hAuthzPolicy)
+	inner.HandleFunc("/internal/authz/repo-owner", s.hRepoOwner)
+	mux.Handle("/internal/", s.token.Guard(inner))
 }
 
 // hAuthzPolicy serves the cluster's policy snapshot for gateways

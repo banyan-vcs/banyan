@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/banyan-vcs/banyan/internal/clusterauth"
 	"github.com/banyan-vcs/banyan/internal/model"
 )
 
@@ -81,4 +82,33 @@ func TestNodeClientStillTransfersLongBodies(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, len(payload),
 		"a flowing body must stream to completion — progress, not elapsed time, is what counts")
+}
+
+// TestNodeClientCarriesTheToken (T221): the node's /internal/* surface
+// answers the cluster token alone (docs/storage/ha.md §9), and the client
+// carries it whichever method sends the request — set after the client is
+// built, as the stores that build clients do.
+func TestNodeClientCarriesTheToken(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/internal/pack", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("PACK"))
+	})
+	mux.HandleFunc("/internal/keys", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"keys":[]}`))
+	})
+	srv := httptest.NewServer(clusterauth.Token("cluster-secret").Guard(mux))
+	t.Cleanup(srv.Close)
+
+	n := NewNodeClient(srv.URL)
+	_, err := n.GetPack(t.Context(), "r", model.OID("0123456789012345678901234567890123456789"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "status 401", "refused at the surface")
+
+	n.Token = "cluster-secret"
+	raw, err := n.GetPack(t.Context(), "r", model.OID("0123456789012345678901234567890123456789"))
+	require.NoError(t, err)
+	assert.Equal(t, "PACK", string(raw))
+	keys, err := n.ListKeys(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, keys)
 }

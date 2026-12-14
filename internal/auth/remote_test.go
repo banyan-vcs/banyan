@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/banyan-vcs/banyan/internal/clusterauth"
 )
 
 // TestRemotePolicyAnswersTheAdminQuestion (T212): the gateway's policy
@@ -38,4 +40,35 @@ func TestRemotePolicyAnswersTheAdminQuestion(t *testing.T) {
 	gone.Close()
 	assert.False(t, NewRemotePolicy(gone.URL).CanAdmin(Identity{User: "boss"}, ""), "no snapshot: no administrator")
 	assert.False(t, (&RemotePolicy{}).CanAdmin(Identity{User: "boss"}, ""), "no client: nothing is asked")
+}
+
+// TestRemotePolicyCarriesTheToken (T221): both questions the gateway puts
+// to the refs service — the policy snapshot and the owner of a repository —
+// ride with the cluster token the refs service asks for
+// (docs/storage/ha.md §9). Without it no answer arrives, and the policy
+// stays as it was.
+func TestRemotePolicyCarriesTheToken(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/internal/authz/policy", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"Users":{"alice":"pw"},"Admins":["boss"]}`))
+	})
+	mux.HandleFunc("/internal/authz/repo-owner", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("user") == "alice" {
+			_, _ = w.Write([]byte(`{"owner":true}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"owner":false}`))
+	})
+	refs := httptest.NewServer(clusterauth.Token("cluster-secret").Guard(mux))
+	t.Cleanup(refs.Close)
+
+	bare := NewRemotePolicy(refs.URL)
+	assert.False(t, bare.CanAdmin(Identity{User: "boss"}, ""), "refused at the surface: no snapshot")
+	assert.False(t, bare.RepoOwner(Identity{User: "alice"}, "proj"), "refused at the surface: no owner")
+
+	// Set after the policy was built, the way the gateway role sets it.
+	bare.Token = "cluster-secret"
+	assert.True(t, bare.CanAdmin(Identity{User: "boss"}, ""), "the snapshot arrived")
+	assert.True(t, bare.RepoOwner(Identity{User: "alice"}, "proj"))
+	assert.False(t, bare.RepoOwner(Identity{User: "carol"}, "proj"))
 }

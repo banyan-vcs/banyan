@@ -54,6 +54,13 @@ type Config struct {
 	ReconSec      int    `yaml:"recon_interval_sec"`
 	ReconCurrency int    `yaml:"recon_concurrency"`
 	HeartbeatSec  int    `yaml:"heartbeat_sec"`
+	// InternalToken is the credential the cluster roles (gateway, refs,
+	// storage) share on their /internal/* surfaces (docs/storage/ha.md §9):
+	// refs and the storage nodes ask it of every caller, and every role
+	// that dials them carries it. Empty leaves the surfaces open — dev
+	// mode; the production posture refuses to start a cluster role
+	// without it. Like every cluster key, the all-in-one ignores it.
+	InternalToken string `yaml:"internal_token"`
 
 	Auth struct {
 		// Remote selects cluster mode on the gateway role: decisions run
@@ -151,8 +158,9 @@ type Config struct {
 	} `yaml:"gitaly"`
 
 	// Dev opts this deployment into development mode: unauthenticated git
-	// traffic, push auto-create, an unauthenticated gitaly frontend. The
-	// production default (false) refuses to start in these shapes — an
+	// traffic, push auto-create, an unauthenticated gitaly frontend, and
+	// cluster roles whose /internal/* surfaces answer without the token.
+	// The production default (false) refuses to start in these shapes — an
 	// unauthenticated server is a decision, never an accident.
 	Dev bool `yaml:"dev"`
 
@@ -254,7 +262,7 @@ func ServeFlagTable() []ServeFlag {
 		{Name: "recon-interval-sec", Kind: "int", Def: d.ReconSec, Usage: "reconciler interval in seconds"},
 		{Name: "recon-concurrency", Kind: "int", Def: d.ReconCurrency, Usage: "reconciler parallel pack copies"},
 		{Name: "heartbeat-sec", Kind: "int", Def: d.HeartbeatSec, Usage: "storage node heartbeat interval in seconds"},
-		{Name: "dev", Kind: "bool", Def: d.Dev, Usage: "development mode: unauthenticated git traffic, push auto-create, open gitaly frontend (production refuses these)"},
+		{Name: "dev", Kind: "bool", Def: d.Dev, Usage: "development mode: unauthenticated git traffic, push auto-create, open gitaly frontend, open cluster-internal surfaces (production refuses these)"},
 	}
 }
 
@@ -537,9 +545,11 @@ func (c *Config) normalizeAuth() error {
 		}
 	}
 	// Production posture (secure by default): the client-facing roles
-	// refuse to start unauthenticated, and the gitaly frontend refuses an
-	// empty token. Dev mode is the explicit opt-out for local/demo
-	// deployments — an open server must be a decision, never an accident.
+	// refuse to start unauthenticated, the gitaly frontend refuses an
+	// empty token, and the cluster roles refuse to serve their /internal/*
+	// surfaces without the shared token. Dev mode is the explicit opt-out
+	// for local/demo deployments — an open server must be a decision,
+	// never an accident.
 	// The account table counts as a user source when it is durable
 	// (sqlite/mysql/postgres): a fresh one bootstraps its administrator
 	// (docs/gateway/authorization.md §2a). mem does not — its accounts
@@ -557,8 +567,21 @@ func (c *Config) normalizeAuth() error {
 		if c.Gitaly.Listen != "" && c.Gitaly.Token == "" {
 			return fmt.Errorf("config: gitaly.listen requires gitaly.token in production mode; set dev: true for an unauthenticated frontend")
 		}
+		// The cluster roles' /internal/* surfaces stand behind the same
+		// rule as the gitaly frontend: the shared token (docs/storage/ha.md
+		// §9) is asked of every caller, and a role that serves or dials
+		// those surfaces without one is a deployment mistake, not a mode.
+		if clusterRole(c.Role) && c.InternalToken == "" {
+			return fmt.Errorf("config: production mode requires internal_token on the %s role (the credential the roles share on their /internal/* surfaces, docs/storage/ha.md §9); set dev: true to leave them open", c.Role)
+		}
 	}
 	return nil
+}
+
+// clusterRole reports whether the role serves or dials the cluster's
+// /internal/* surfaces. The all-in-one keeps all of them in-process.
+func clusterRole(role string) bool {
+	return role == "gateway" || role == "refs" || role == "storage"
 }
 
 func (c *Config) normalizeRoleRequirements() error {
@@ -579,6 +602,11 @@ func (c *Config) normalizeRoleRequirements() error {
 		}
 	}
 	c.RefsAddr = withScheme(c.RefsAddr)
+	if strings.TrimSpace(c.InternalToken) != c.InternalToken {
+		// The credential rides an HTTP header, which trims its ends: a
+		// token with a stray space around it would never match itself.
+		return fmt.Errorf("config: internal_token must not carry whitespace around it")
+	}
 	if c.Cache.PackDir != "" && c.Role != "gateway" {
 		// The cache serves the scattered-store read path; other roles either
 		// hold packs locally (all-in-one/storage) or never fetch them (refs).

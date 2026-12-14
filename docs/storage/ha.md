@@ -64,6 +64,9 @@ pack 存储（散布 + 多副本）               ← 字节仓库：零共识�
 - `banyand [serve] -role all-in-one(默认) | gateway | refs | storage`（serve 子命令显式；裸旗标历史拼法继续受支持）；
 - **一体化** = 三角色同进程（ref = 进程内 SQLite 直调；storage = 单节点，
   R=1）——无特例代码路径；
+- 角色之间的调用都带集群内部令牌 `internal_token`（§9，2026-12-14，
+  T221）：网关问 refs、网关与 refs 调存储节点、存储节点发心跳，refs 与
+  存储节点的 `/internal/*` 面只答带它的请求；
 - git smart HTTP v1 每请求自包含 ⇒ 网关无会话粘滞，任意增删。
 
 ## 3. pack 存储：散布 + 随机多副本
@@ -270,6 +273,7 @@ tmp 残片全清，grace 内新文件保留，dry-run 只计数，活数据 clon
 role: all-in-one            # all-in-one（默认）| gateway | refs | storage
 listen: 0.0.0.0:8080
 root: /var/lib/banyan       # storage 角色：pack 数据
+internal_token: "<openssl rand -hex 32>"   # gateway/refs/storage 同一个值；生产必填
 refs:                       # refs 角色
   backend: mysql            # mysql | postgres | raft | sqlite（一体化）
   dsn: "user:pass@host/db"
@@ -289,8 +293,10 @@ health:                     # 节点状态机阈值（§8.1）
   recovery_concurrency: 4   # 欠副本补齐的有界并发
 ```
 
-内部端口（raft 8101 / ref 8102 / storage 8103）不对外；互信 v1 共享 token
-（随 M5 认证升级 mTLS）。
+内部端口（raft 8101 / ref 8102 / storage 8103）不对外；角色之间的互信是
+一把共享令牌 `internal_token`（2026-12-14 落地，T221）：refs 与存储节点的
+`/internal/*` 面只答带它的请求，生产姿态下三个集群角色没配即拒启，
+`dev: true` 可以不配。mTLS 未做，端口本身的边界仍然靠部署来守。
 
 ## 10. 与现有代码的映射
 

@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/banyan-vcs/banyan/internal/clusterauth"
 )
 
 // RemotePolicy serves the gateway role (docs/gateway/authorization.md §4): decisions run against
@@ -15,7 +17,10 @@ import (
 // with no snapshot every decision fails CLOSED (anonymous/denied).
 type RemotePolicy struct {
 	RefsURL string // refs service base URL (http://host:port)
-	HTTP    *http.Client
+	// Token is the credential the refs service asks of every caller on
+	// that surface (internal/clusterauth); it rides both questions.
+	Token clusterauth.Token
+	HTTP  *http.Client
 
 	mu   sync.Mutex
 	snap *StaticPolicy
@@ -37,7 +42,12 @@ func (p *RemotePolicy) snapshot() *StaticPolicy {
 	if p.snap != nil && time.Since(p.at) < policySyncTTL {
 		return p.snap
 	}
-	resp, err := p.HTTP.Get(p.RefsURL + "/internal/authz/policy")
+	req, err := http.NewRequest(http.MethodGet, p.RefsURL+"/internal/authz/policy", nil)
+	if err != nil {
+		return p.snap
+	}
+	p.Token.Sign(req)
+	resp, err := p.HTTP.Do(req)
 	if err != nil {
 		return p.snap // keep the last known policy; nil = fail closed
 	}
