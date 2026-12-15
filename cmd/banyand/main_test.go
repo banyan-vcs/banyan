@@ -1,9 +1,9 @@
 package main
 
-// The cobra seam on the server side: the bare-flag legacy shim, the
-// single-dash rewriter, and the stdlib-vs-pflag conformance over the same
-// ServeFlagTable (the precedence defaults < YAML < explicit flags must not
-// depend on which parser fed LoadFromFlags).
+// The cobra seam on the server side: the bare-flag legacy shim, and the
+// stdlib-vs-pflag conformance over the same ServeFlagTable with the
+// single-dash legacy included (the precedence defaults < YAML < explicit
+// flags must not depend on which parser fed LoadFromFlags).
 import (
 	"os"
 	"path/filepath"
@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/banyan-vcs/banyan/internal/config"
+	"github.com/banyan-vcs/banyan/internal/legacyflag"
 )
 
 func TestPrependServe(t *testing.T) {
@@ -45,14 +46,6 @@ func TestPrependServe(t *testing.T) {
 	}
 }
 
-func TestBanyandNormalizeLegacyDash(t *testing.T) {
-	in := []string{"serve", "-config", "banyan.yaml", "-listen", "0.0.0.0:8080", "-root", "/var/lib/banyan", "-meta", "sqlite", "--", "-positional"}
-	want := []string{"serve", "--config", "banyan.yaml", "--listen", "0.0.0.0:8080", "--root", "/var/lib/banyan", "--meta", "sqlite", "--", "-positional"}
-	if got := normalizeLegacyDash(in); !reflect.DeepEqual(got, want) {
-		t.Fatalf("normalizeLegacyDash(%v)\n got %v\nwant %v", in, got, want)
-	}
-}
-
 // TestServePflagMatchesStdlibLoad is the conformance pin: for the same
 // argv (single-dash legacy included), the pflag-built serve command and
 // config.Load's stdlib set must resolve to the identical Config.
@@ -78,7 +71,7 @@ func TestServePflagMatchesStdlibLoad(t *testing.T) {
 		}
 		fl := pflag.NewFlagSet("serve", pflag.ContinueOnError)
 		registerServeFlags(fl)
-		if err := fl.Parse(normalizeLegacyDash(argv)); err != nil {
+		if err := fl.Parse(legacyflag.Normalize(argv)); err != nil {
 			t.Fatalf("pflag parse %v: %v", argv, err)
 		}
 		got, err := config.LoadFromFlags(pflagSource{fl})
