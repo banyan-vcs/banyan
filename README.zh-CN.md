@@ -190,6 +190,8 @@ git clone http://alice:demo@localhost:8100/r/demo.git/tree/frameworks/base  # �
 
 受限网络可走镜像构建：
 `docker compose build --build-arg GOPROXY=https://mirrors.aliyun.com/goproxy/`。
+集群走查脚本自己构建，镜像源从环境变量给：
+`GOPROXY=https://mirrors.aliyun.com/goproxy/ bash demo/cluster-demo.sh`。
 
 ### GitLab-CE 跑在 banyan 存储上
 

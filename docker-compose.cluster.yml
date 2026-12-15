@@ -2,12 +2,19 @@
 #   docker compose -f docker-compose.cluster.yml up -d --build
 #   git push → http://localhost:8100/r/<repo>.git
 # Walkthrough script: demo/cluster-demo.sh
+# Constrained networks point the build at a Go module mirror:
+#   GOPROXY=https://mirrors.aliyun.com/goproxy/ bash demo/cluster-demo.sh
 # Every role runs -dev, so the cluster's /internal/* surfaces answer without
 # the token. A production cluster sets internal_token on gateway, refs and
 # storage alike and boots without -dev (docs/storage/ha.md §9).
+x-build: &build
+  context: .
+  args:
+    GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+
 services:
   refs:
-    build: .
+    build: *build
     image: banyan:dev
     container_name: banyan-refs
     command:
@@ -21,7 +28,7 @@ services:
       - "8102:8102" # demo visibility: health table + manual reconcile
 
   s1:
-    build: .
+    build: *build
     image: banyan:dev
     container_name: banyan-s1
     command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-dev", "-node-id", "s1",
@@ -29,7 +36,7 @@ services:
     volumes: [banyan-s1:/var/lib/banyan]
     depends_on: [refs]
   s2:
-    build: .
+    build: *build
     image: banyan:dev
     container_name: banyan-s2
     command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-dev", "-node-id", "s2",
@@ -37,7 +44,7 @@ services:
     volumes: [banyan-s2:/var/lib/banyan]
     depends_on: [refs]
   s3:
-    build: .
+    build: *build
     image: banyan:dev
     container_name: banyan-s3
     command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-dev", "-node-id", "s3",
@@ -45,7 +52,7 @@ services:
     volumes: [banyan-s3:/var/lib/banyan]
     depends_on: [refs]
   s4:
-    build: .
+    build: *build
     image: banyan:dev
     container_name: banyan-s4
     command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-dev", "-node-id", "s4",
@@ -54,7 +61,7 @@ services:
     depends_on: [refs]
 
   gateway:
-    build: .
+    build: *build
     image: banyan:dev
     container_name: banyan-gateway
     # -dev: the demo gateway runs unauthenticated; production posture
