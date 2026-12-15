@@ -5,3 +5,9 @@ banyan.yaml
 *.db
 *.db-wal
 *.db-shm
+# Host build leftovers neither image copies: the images compile the daemon
+# and build the SPA themselves, and these are most of a developer checkout.
+*.exe
+web/node_modules
+web/dist
+web/server-dist
