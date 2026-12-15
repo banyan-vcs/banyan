@@ -3,6 +3,7 @@ package gitwire
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/banyan-vcs/banyan/internal/model"
@@ -39,17 +40,30 @@ func (s *Server) ResolveRefs(ctx context.Context, vr VirtualRepo) ([]Ref, error)
 		isAux := func(name string) bool {
 			return strings.HasPrefix(name, "refs/") // tags/notes/custom: stored under the full ref name
 		}
+		// A branch whose view cannot be woven fails the advertisement:
+		// skipping it would present a populated repository as empty, where
+		// git's upload-pack dies on a ref it cannot read.
+		tip := func(branch string) (model.OID, error) {
+			t, err := s.Views.RootTip(ctx, vr.Repo, branch)
+			if err != nil {
+				return "", fmt.Errorf("branch %s: %w", branch, err)
+			}
+			return t, nil
+		}
 		var refs []Ref
 		for _, tl := range tls {
 			if isAux(tl.Name) {
 				continue // advertised below, verbatim
 			}
-			tip, terr := s.Views.RootTip(ctx, vr.Repo, tl.Name)
-			if terr != nil || tip.IsZero() {
+			head, terr := tip(tl.Name)
+			if terr != nil {
+				return nil, terr
+			}
+			if head.IsZero() {
 				continue
 			}
 			if tl.Name == defaultBranch {
-				refs = append(refs, Ref{Name: "HEAD", OID: tip})
+				refs = append(refs, Ref{Name: "HEAD", OID: head})
 			}
 		}
 		for _, tl := range tls {
@@ -63,11 +77,14 @@ func (s *Server) ResolveRefs(ctx context.Context, vr VirtualRepo) ([]Ref, error)
 				refs = append(refs, Ref{Name: tl.Name, OID: st.Head})
 				continue
 			}
-			tip, terr := s.Views.RootTip(ctx, vr.Repo, tl.Name)
-			if terr != nil || tip.IsZero() {
+			head, terr := tip(tl.Name)
+			if terr != nil {
+				return nil, terr
+			}
+			if head.IsZero() {
 				continue
 			}
-			refs = append(refs, Ref{Name: tl.RefName(), OID: tip})
+			refs = append(refs, Ref{Name: tl.RefName(), OID: head})
 		}
 		// Projection refs join the advertisement unless a verbatim aux
 		// ref already owns the name (UpdateReferences could have written
