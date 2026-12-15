@@ -17,11 +17,11 @@ import (
 // answers what was stored (empty stream when nothing was), Set/Restore
 // persist the bytes verbatim in the metadata plane.
 
-// GetCustomHooks streams the stored custom-hooks tarball; an empty stream
-// answers "no hooks present" (upstream: an empty tar is equivalent).
-func (rs *repositoryService) GetCustomHooks(req *gitalypb.GetCustomHooksRequest, stream gitalypb.RepositoryService_GetCustomHooksServer) error {
-	ctx := stream.Context()
-	name, err := rs.ExistingRepo(ctx, req.GetRepository())
+// streamCustomHooks is GetCustomHooks and BackupCustomHooks' body: the
+// stored tarball in message-sized chunks, nothing when none was stored
+// (upstream: an empty tar is equivalent).
+func (rs *repositoryService) streamCustomHooks(ctx context.Context, repo *gitalypb.Repository, send func([]byte) error) error {
+	name, err := rs.ExistingRepo(ctx, repo)
 	if err != nil {
 		return err
 	}
@@ -32,7 +32,12 @@ func (rs *repositoryService) GetCustomHooks(req *gitalypb.GetCustomHooksRequest,
 	if !found || len(data) == 0 {
 		return nil
 	}
-	return kit.StreamBytes(data, func(p []byte) error {
+	return kit.StreamBytes(data, send)
+}
+
+// GetCustomHooks streams the stored custom-hooks tarball.
+func (rs *repositoryService) GetCustomHooks(req *gitalypb.GetCustomHooksRequest, stream gitalypb.RepositoryService_GetCustomHooksServer) error {
+	return rs.streamCustomHooks(stream.Context(), req.GetRepository(), func(p []byte) error {
 		return stream.Send(&gitalypb.GetCustomHooksResponse{Data: p})
 	})
 }
