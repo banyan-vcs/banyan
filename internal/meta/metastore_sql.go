@@ -147,9 +147,7 @@ func (s *SQLMetaStore) BeginRename(ctx context.Context, from, to string) error {
 		// only a DIFFERENT overlapping rename is refused. Completed renames
 		// (tombstones) never match: their source repo no longer exists.
 		q := txq(tx).Model(&renameFenceRow{}).Select("dst").Where("frm = ? AND done = 0", from).Limit(1)
-		if s.d.rowLock != "" {
-			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
+		q = s.locked(q)
 		var dst string
 		switch err := q.Row().Scan(&dst); {
 		case err == nil:
@@ -225,6 +223,36 @@ func (s *SQLMetaStore) SetDefaultBranch(ctx context.Context, repo string, branch
 		Where("name = ?", repo).Update("default_branch", branch).Error
 }
 
+// lockRepoRow is the locked existence check every fenced repo write shares:
+// the repo row is locked and must be there. On the MVCC backends two writers
+// to one repo take their turn on that lock; SQLite serializes writers on the
+// file lock, so a deferred tx is equally safe there.
+func (s *SQLMetaStore) lockRepoRow(tx *gorm.DB, repo string) error {
+	q := s.locked(txq(tx).Model(&repoRow{}).Select("1").Where("name = ?", repo).Limit(1))
+	var one int
+	switch err := q.Row().Scan(&one); {
+	case errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("%w: %s", ErrRepoNotFound, repo)
+	case err != nil:
+		return err
+	}
+	return nil
+}
+
+// updateRepoColumn is the fenced single-column update: the rename fence is
+// probed, the repo row is locked and must exist, then the column is set.
+func (s *SQLMetaStore) updateRepoColumn(ctx context.Context, repo, column string, value any) error {
+	return s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.ormFenceReject(tx, repo); err != nil {
+			return err
+		}
+		if err := s.lockRepoRow(tx, repo); err != nil {
+			return err
+		}
+		return txq(tx).Model(&repoRow{}).Where("name = ?", repo).Update(column, value).Error
+	})
+}
+
 // SetRepoParent re-homes a repo in the hierarchy (docs/design/data-model.md §14). The
 // ancestor walk and the UPDATE share one transaction whose chain reads take
 // row locks on the MVCC backends: two opposite-direction links racing each
@@ -236,28 +264,13 @@ func (s *SQLMetaStore) SetRepoParent(ctx context.Context, repo string, parent st
 		if err := s.ormFenceReject(tx, repo); err != nil {
 			return err
 		}
-		exists := func(name string) error {
-			q := txq(tx).Model(&repoRow{}).Select("1").Where("name = ?", name).Limit(1)
-			if s.d.rowLock != "" {
-				q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-			}
-			var one int
-			switch err := q.Row().Scan(&one); {
-			case errors.Is(err, sql.ErrNoRows):
-				return fmt.Errorf("%w: %s", ErrRepoNotFound, name)
-			default:
-				return err
-			}
-		}
-		if err := exists(repo); err != nil {
+		if err := s.lockRepoRow(tx, repo); err != nil {
 			return err
 		}
 		var walkErr error
 		if err := ValidateReparent(repo, parent, func(name string) (string, bool) {
 			q := txq(tx).Model(&repoRow{}).Select("parent").Where("name = ?", name).Limit(1)
-			if s.d.rowLock != "" {
-				q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-			}
+			q = s.locked(q)
 			var p string
 			switch err := q.Row().Scan(&p); {
 			case err == nil:
@@ -278,48 +291,14 @@ func (s *SQLMetaStore) SetRepoParent(ctx context.Context, repo string, parent st
 	})
 }
 
-// SetRepoDescription sets the display one-liner; the fence and existence
-// checks ride the same transaction shape as the hierarchy link.
+// SetRepoDescription sets the display one-liner; SetRepoOwner records the
+// repository owner. Both are the fenced column update.
 func (s *SQLMetaStore) SetRepoDescription(ctx context.Context, repo string, description string) error {
-	return s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := s.ormFenceReject(tx, repo); err != nil {
-			return err
-		}
-		q := txq(tx).Model(&repoRow{}).Select("1").Where("name = ?", repo).Limit(1)
-		if s.d.rowLock != "" {
-			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
-		var one int
-		switch err := q.Row().Scan(&one); {
-		case errors.Is(err, sql.ErrNoRows):
-			return fmt.Errorf("%w: %s", ErrRepoNotFound, repo)
-		case err != nil:
-			return err
-		}
-		return txq(tx).Model(&repoRow{}).Where("name = ?", repo).Update("description", description).Error
-	})
+	return s.updateRepoColumn(ctx, repo, "description", description)
 }
 
-// SetRepoOwner records the repository owner; the fence and existence checks
-// ride the same transaction shape as the description.
 func (s *SQLMetaStore) SetRepoOwner(ctx context.Context, repo string, owner string) error {
-	return s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := s.ormFenceReject(tx, repo); err != nil {
-			return err
-		}
-		q := txq(tx).Model(&repoRow{}).Select("1").Where("name = ?", repo).Limit(1)
-		if s.d.rowLock != "" {
-			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
-		var one int
-		switch err := q.Row().Scan(&one); {
-		case errors.Is(err, sql.ErrNoRows):
-			return fmt.Errorf("%w: %s", ErrRepoNotFound, repo)
-		case err != nil:
-			return err
-		}
-		return txq(tx).Model(&repoRow{}).Where("name = ?", repo).Update("owner", owner).Error
-	})
+	return s.updateRepoColumn(ctx, repo, "owner", owner)
 }
 
 func boolInt(b bool) int {
@@ -839,9 +818,7 @@ func (s *SQLMetaStore) CASHead(ctx context.Context, tl model.Timeline, expected,
 		}
 		q := txq(tx).Model(&timelineRow{}).
 			Where("repo = ? AND anchor = ? AND name = ?", tl.Repo, string(tl.Anchor), tl.Name)
-		if s.d.rowLock != "" {
-			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
+		q = s.locked(q)
 		var row timelineRow
 		err := q.Take(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {

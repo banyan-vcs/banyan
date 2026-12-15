@@ -16,7 +16,6 @@ import (
 	"sort"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // Comment kinds.
@@ -211,9 +210,7 @@ func (s *SQLMetaStore) CreateMergeRequestComment(ctx context.Context, in MergeRe
 			}
 			q := txq(tx).Model(&mergeRequestCommentRow{}).Select("id").
 				Where("repo = ? AND iid = ?", in.Repo, in.IID)
-			if s.d.rowLock != "" {
-				q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-			}
+			q = s.locked(q)
 			q = q.Order("id DESC").Limit(1)
 			if err := q.Scan(&id).Error; err != nil {
 				return err
@@ -249,9 +246,7 @@ func (s *SQLMetaStore) SetMergeRequestCommentResolved(ctx context.Context, repo 
 	return s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var row mergeRequestCommentRow
 		q := txq(tx).Where("repo = ? AND iid = ? AND id = ?", repo, iid, id)
-		if s.d.rowLock != "" {
-			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
+		q = s.locked(q)
 		if err := q.Take(&row).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return fmt.Errorf("%w: %s!%d c%d", ErrCommentUnknown, repo, iid, id)

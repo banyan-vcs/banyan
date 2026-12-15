@@ -157,15 +157,20 @@ func (m *MemoryMetaStore) SetGroupMember(_ context.Context, group string, mem Me
 	return nil
 }
 
-func (m *MemoryMetaStore) GroupMembers(_ context.Context, group string) ([]Member, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]Member, 0, len(m.groupMembers[group]))
-	for _, mem := range m.groupMembers[group] {
+// sortedMembers lists one member table by user name.
+func sortedMembers(table map[string]*Member) []Member {
+	out := make([]Member, 0, len(table))
+	for _, mem := range table {
 		out = append(out, *mem)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].User < out[j].User })
-	return out, nil
+	return out
+}
+
+func (m *MemoryMetaStore) GroupMembers(_ context.Context, group string) ([]Member, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return sortedMembers(m.groupMembers[group]), nil
 }
 
 func (m *MemoryMetaStore) inheritedRank(repo, user string) (string, bool) {
@@ -206,12 +211,7 @@ func (m *MemoryMetaStore) SetRepoMember(_ context.Context, repo string, mem Memb
 func (m *MemoryMetaStore) RepoMembers(_ context.Context, repo string) ([]Member, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]Member, 0, len(m.repoMembers[repo]))
-	for _, mem := range m.repoMembers[repo] {
-		out = append(out, *mem)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].User < out[j].User })
-	return out, nil
+	return sortedMembers(m.repoMembers[repo]), nil
 }
 
 func (m *MemoryMetaStore) RepoEffectiveMembers(_ context.Context, repo string) ([]EffectiveMember, error) {
