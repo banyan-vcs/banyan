@@ -587,9 +587,23 @@ func runStorage(ctx context.Context, cfg *config.Config) {
 	}
 }
 
+// root mounts what every role carries: a banner naming what the process
+// serves, and the metrics handler. This is the client-facing spelling, for
+// all-in-one and gateway — the git and JSON faces.
 func root(mux *http.ServeMux) {
+	rootBanner(mux, "banyan — endpoints: /r/<repo>[/info/refs|/git-upload-pack|/git-receive-pack], /api/v1/*, /metrics")
+}
+
+// internalRoot is the same root for the roles without client-facing faces:
+// the banner names the role and the one surface it has, so a probe landing
+// on the port knows what answered.
+func internalRoot(mux *http.ServeMux, role string) {
+	rootBanner(mux, "banyan "+role+" — endpoints: /internal/*, /metrics")
+}
+
+func rootBanner(mux *http.ServeMux, banner string) {
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintln(w, "banyan — endpoints: /r/<repo>[/info/refs|/git-upload-pack|/git-receive-pack], /api/v1/*, /metrics")
+		fmt.Fprintln(w, banner)
 	})
 	// Process telemetry (Prometheus text format): scrape target for every
 	// role. Internal by convention — front it with the same network
@@ -602,7 +616,7 @@ func root(mux *http.ServeMux) {
 func storageMux(node *storenode.Server) *http.ServeMux {
 	mux := http.NewServeMux()
 	node.Register(mux)
-	root(mux)
+	internalRoot(mux, "storage")
 	return mux
 }
 
@@ -614,6 +628,6 @@ func storageMux(node *storenode.Server) *http.ServeMux {
 func refsMux(srv *refs.Server) *http.ServeMux {
 	mux := http.NewServeMux()
 	srv.Register(mux)
-	root(mux)
+	internalRoot(mux, "refs")
 	return mux
 }

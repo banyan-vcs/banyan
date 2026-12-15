@@ -230,3 +230,37 @@ func TestClusterRolesAskForTheToken(t *testing.T) {
 		})
 	}
 }
+
+// TestRoleBannersNameTheirOwnFaces (T224): the banner at / says what the
+// role serves. It was one text for every role — the client-facing git and
+// JSON faces — so the refs and storage roles advertised endpoints that
+// answer 404 on their ports.
+func TestRoleBannersNameTheirOwnFaces(t *testing.T) {
+	banner := func(mux *http.ServeMux) string {
+		hs := httptest.NewServer(mux)
+		t.Cleanup(hs.Close)
+		resp, err := http.Get(hs.URL + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return string(body)
+	}
+	node := storenode.New("s1", t.TempDir(), "http://127.0.0.1:1", "127.0.0.1:1")
+	for role, got := range map[string]string{
+		"refs":    banner(refsMux(refs.NewServer(meta.NewMemoryMetaStore(), refs.Options{}))),
+		"storage": banner(storageMux(node)),
+	} {
+		if want := "banyan " + role + " — endpoints: /internal/*, /metrics\n"; got != want {
+			t.Fatalf("%s: banner = %q, want %q", role, got, want)
+		}
+	}
+
+	// The client-facing roles keep theirs.
+	mux := http.NewServeMux()
+	root(mux)
+	if got, want := banner(mux), "banyan — endpoints: /r/<repo>[/info/refs|/git-upload-pack|/git-receive-pack], /api/v1/*, /metrics\n"; got != want {
+		t.Fatalf("client-facing banner = %q, want %q", got, want)
+	}
+}
