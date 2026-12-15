@@ -1,7 +1,9 @@
 package model
 
 import (
+	"errors"
 	"fmt"
+	"sort"
 )
 
 // Assembly algorithm (upstream write path) — docs/design/data-model.md §4.
@@ -32,7 +34,14 @@ func ReplaceSubtree(store TreeStore, algo HashAlgo, baseRoot OID, path AnchorPat
 func replaceAt(store TreeStore, algo HashAlgo, treeOID OID, segs []string, subtree OID) (OID, error) {
 	tree, err := store.Tree(treeOID)
 	if err != nil {
-		return "", fmt.Errorf("replace subtree %s: %w", treeOID, err)
+		// git does not store an empty tree unless asked to, so no pack holds
+		// that content address: one that is not there is the empty tree. A
+		// view built from nothing and a directory whose parent is missing
+		// both graft onto it.
+		if treeOID != emptyTreeOID(algo) || !errors.Is(err, ErrObjectNotFound) {
+			return "", fmt.Errorf("replace subtree %s: %w", treeOID, err)
+		}
+		tree = &Tree{}
 	}
 	name := segs[0]
 	replaced := false
@@ -127,3 +136,103 @@ func AssembleRoot(store TreeStore, heads HeadResolver, algo HashAlgo, repo, root
 // EmptyTreeOID exposes the content-addressed empty tree (the fold-genesis
 // base for view weaving, docs/design/data-model.md §13).
 func EmptyTreeOID(algo HashAlgo) OID { return emptyTreeOID(algo) }
+
+// FoldChange returns the tree theirs describes once its change against base
+// has landed on ours — at tree level, what a rebase applies. An entry only
+// theirs touched takes theirs (a deletion included), an entry only ours
+// touched stays ours, and a directory both touched is merged entry by entry.
+// Where the two changed one entry differently, theirs stands: the caller
+// folds in order, and theirs is the later commit.
+func FoldChange(store TreeStore, algo HashAlgo, base, ours, theirs OID) (OID, error) {
+	read := func(oid OID) (*Tree, error) {
+		if oid.IsZero() {
+			return &Tree{}, nil
+		}
+		t, err := store.Tree(oid)
+		if err != nil {
+			if oid == emptyTreeOID(algo) && errors.Is(err, ErrObjectNotFound) {
+				return &Tree{}, nil
+			}
+			return nil, err
+		}
+		return t, nil
+	}
+	b, err := read(base)
+	if err != nil {
+		return "", fmt.Errorf("fold change: base %s: %w", base, err)
+	}
+	o, err := read(ours)
+	if err != nil {
+		return "", fmt.Errorf("fold change: ours %s: %w", ours, err)
+	}
+	t, err := read(theirs)
+	if err != nil {
+		return "", fmt.Errorf("fold change: theirs %s: %w", theirs, err)
+	}
+	return foldTrees(store, algo, b, o, t)
+}
+
+func foldTrees(store TreeStore, algo HashAlgo, base, ours, theirs *Tree) (OID, error) {
+	byName := func(t *Tree) map[string]TreeEntry {
+		m := make(map[string]TreeEntry, len(t.Entries))
+		for _, e := range t.Entries {
+			m[e.Name] = e
+		}
+		return m
+	}
+	b, o, t := byName(base), byName(ours), byName(theirs)
+	names := make([]string, 0, len(o)+len(t))
+	seen := map[string]bool{}
+	for _, m := range []map[string]TreeEntry{o, t, b} {
+		for name := range m {
+			if !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+			}
+		}
+	}
+	sort.Strings(names)
+
+	same := func(x TreeEntry, xok bool, y TreeEntry, yok bool) bool {
+		return xok == yok && (!xok || x == y)
+	}
+	var out []TreeEntry
+	for _, name := range names {
+		be, bok := b[name]
+		oe, ook := o[name]
+		te, tok := t[name]
+		switch {
+		case same(te, tok, be, bok): // theirs did not touch it
+			if ook {
+				out = append(out, oe)
+			}
+		case same(oe, ook, be, bok): // only theirs touched it
+			if tok {
+				out = append(out, te)
+			}
+		case same(oe, ook, te, tok): // both made the same change
+			if ook {
+				out = append(out, oe)
+			}
+		case bok && ook && tok && be.IsDir && oe.IsDir && te.IsDir:
+			child, err := FoldChange(store, algo, be.Target, oe.Target, te.Target)
+			if err != nil {
+				return "", err
+			}
+			mode := oe.Mode
+			if mode == "" {
+				mode = te.Mode
+			}
+			out = append(out, TreeEntry{Name: name, Mode: mode, Target: child, IsDir: true})
+		default: // both changed it, differently: theirs stands
+			if tok {
+				out = append(out, te)
+			}
+		}
+	}
+	merged := &Tree{Entries: out}
+	if merged.OID(algo) == ours.OID(algo) {
+		return ours.OID(algo), nil // nothing of theirs was new: no tree to write
+	}
+	return store.PutTree(merged), nil
+}
