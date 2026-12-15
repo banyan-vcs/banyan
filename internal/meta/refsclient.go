@@ -103,6 +103,15 @@ func answered(err error, status int) bool {
 	return errors.As(err, &se) && se.status == status
 }
 
+// Heartbeat registers or refreshes one storage node in the refs health
+// table (docs/storage/ha.md §3); the node calls it on its own interval.
+func (c *RefsClient) Heartbeat(ctx context.Context, nodeID, addr string) error {
+	return c.post(ctx, "/internal/heartbeat", struct {
+		NodeID string `json:"node_id"`
+		Addr   string `json:"addr"`
+	}{nodeID, addr}, nil)
+}
+
 // HealthyNodes lists storage nodes currently eligible for placement.
 func (c *RefsClient) HealthyNodes(ctx context.Context) ([]NodeInfo, error) {
 	var out struct {
