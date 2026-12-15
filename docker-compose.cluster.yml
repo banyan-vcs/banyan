@@ -12,11 +12,26 @@ x-build: &build
   args:
     GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
 
+# The image's HEALTHCHECK probes the all-in-one's port (8080). The refs and
+# storage roles listen elsewhere, so each service probes the port it serves on.
+x-storage-health: &storage-health
+  test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8103/"]
+  interval: 10s
+  timeout: 3s
+  start_period: 5s
+  retries: 3
+
 services:
   refs:
     build: *build
     image: banyan:dev
     container_name: banyan-refs
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8102/"]
+      interval: 10s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
     command:
       ["-role", "refs", "-listen", "0.0.0.0:8102", "-dev", "-meta", "sqlite",
        "-db", "/var/lib/banyan/refs.db", "-root", "/var/lib/banyan",
@@ -31,6 +46,7 @@ services:
     build: *build
     image: banyan:dev
     container_name: banyan-s1
+    healthcheck: *storage-health
     command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-dev", "-node-id", "s1",
               "-advertise", "s1:8103", "-refs-addr", "refs:8102", "-root", "/var/lib/banyan"]
     volumes: [banyan-s1:/var/lib/banyan]
@@ -39,6 +55,7 @@ services:
     build: *build
     image: banyan:dev
     container_name: banyan-s2
+    healthcheck: *storage-health
     command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-dev", "-node-id", "s2",
               "-advertise", "s2:8103", "-refs-addr", "refs:8102", "-root", "/var/lib/banyan"]
     volumes: [banyan-s2:/var/lib/banyan]
@@ -47,6 +64,7 @@ services:
     build: *build
     image: banyan:dev
     container_name: banyan-s3
+    healthcheck: *storage-health
     command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-dev", "-node-id", "s3",
               "-advertise", "s3:8103", "-refs-addr", "refs:8102", "-root", "/var/lib/banyan"]
     volumes: [banyan-s3:/var/lib/banyan]
@@ -55,6 +73,7 @@ services:
     build: *build
     image: banyan:dev
     container_name: banyan-s4
+    healthcheck: *storage-health
     command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-dev", "-node-id", "s4",
               "-advertise", "s4:8103", "-refs-addr", "refs:8102", "-root", "/var/lib/banyan"]
     volumes: [banyan-s4:/var/lib/banyan]
