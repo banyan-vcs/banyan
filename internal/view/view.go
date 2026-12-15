@@ -188,6 +188,31 @@ func (s *Service) subtreeTip(repo string, sub model.AnchorPath, branch string, r
 // it gives up. A variable so a test can lower it.
 var ancestryWalkLimit = 100000
 
+// reachable walks the commit parents from `from` breadth-first and calls
+// visit for every commit outside stop. A commit whose info cannot be read
+// ends its branch there.
+func (s *Service) reachable(repo string, from model.OID, stop map[model.OID]bool, visit func(model.OID)) {
+	if from.IsZero() {
+		return
+	}
+	q := []model.OID{from}
+	seen := map[model.OID]bool{}
+	for len(q) > 0 {
+		oid := q[0]
+		q = q[1:]
+		if seen[oid] || stop[oid] {
+			continue
+		}
+		seen[oid] = true
+		visit(oid)
+		ci, err := s.Objects.CommitInfo(repo, oid)
+		if err != nil {
+			continue
+		}
+		q = append(q, ci.Parents...)
+	}
+}
+
 // descends reports whether target is an ancestor of from. Generation numbers
 // (git commit-graph semantics) prune the walk: a parent with gen < gen(target)
 // cannot lead to target, and gen(from) ≤ gen(target) rules out ancestry
@@ -378,30 +403,9 @@ func (s *Service) weave(ctx context.Context, repo, branch string, scope model.An
 		}
 		entries[oid] = &weaveEntry{oid: oid, kind: kind, rel: rel, when: ci.When, ci: ci}
 	}
-	reachable := func(from model.OID, stop map[model.OID]bool, visit func(model.OID)) {
-		if from.IsZero() {
-			return
-		}
-		q := []model.OID{from}
-		seen := map[model.OID]bool{}
-		for len(q) > 0 {
-			oid := q[0]
-			q = q[1:]
-			if seen[oid] || stop[oid] {
-				continue
-			}
-			seen[oid] = true
-			visit(oid)
-			ci, err := s.Objects.CommitInfo(repo, oid)
-			if err != nil {
-				continue
-			}
-			q = append(q, ci.Parents...)
-		}
-	}
 	if scope.IsRoot() {
 		_, stop := s.markerStop(ctx, repo, branch, scope, model.RootAnchor, rootLocal)
-		reachable(rootLocal, stop, func(oid model.OID) { addEntry(oid, kindFull, "") })
+		s.reachable(repo, rootLocal, stop, func(oid model.OID) { addEntry(oid, kindFull, "") })
 	} else if !rootLocal.IsZero() {
 		res, serr := model.SplitHistory(s.Objects.Lookup(repo), s.Algo, rootLocal, scope)
 		if serr != nil {
@@ -433,7 +437,7 @@ func (s *Service) weave(ctx context.Context, repo, branch string, scope model.An
 			}
 		}
 		stop := map[model.OID]bool{}
-		reachable(p0, nil, func(oid model.OID) { stop[oid] = true })
+		s.reachable(repo, p0, nil, func(oid model.OID) { stop[oid] = true })
 		if _, mstop := s.markerStop(ctx, repo, branch, scope, ss.anchor, ss.head); mstop != nil {
 			mergeStop(stop, mstop)
 		}
@@ -446,7 +450,7 @@ func (s *Service) weave(ctx context.Context, repo, branch string, scope model.An
 				rel = model.AnchorPath(strings.TrimPrefix(string(ss.anchor), string(scope)+"/"))
 			}
 		}
-		reachable(ss.head, stop, func(oid model.OID) { addEntry(oid, kind, rel) })
+		s.reachable(repo, ss.head, stop, func(oid model.OID) { addEntry(oid, kind, rel) })
 	}
 
 	// Rewrite-space append anchor (docs/design/data-model.md §13): the persisted woven tip.
