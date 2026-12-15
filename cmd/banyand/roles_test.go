@@ -3,10 +3,14 @@ package main
 // The refs role's mux, assembled the way the process assembles it.
 import (
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -75,20 +79,24 @@ func TestRefsRoleMuxAssembles(t *testing.T) {
 	}
 }
 
-// TestClusterDemoCommandsLoad: every service's command line in the cluster
-// demo's compose file loads as this binary's configuration. The demo's refs
-// and storage roles booted in the production posture without -dev; the day
-// that posture asks for something they do not carry (T221 asked for the
-// cluster token) only a real `docker compose up` would have shown it.
-func TestClusterDemoCommandsLoad(t *testing.T) {
+// demoService is what the cluster demo's compose file says about one
+// service: the command line it boots with and the probe that watches it.
+type demoService struct {
+	Command     []string `yaml:"command"`
+	Healthcheck struct {
+		Test []string `yaml:"test"`
+	} `yaml:"healthcheck"`
+}
+
+// clusterDemo reads docker-compose.cluster.yml from the repo root.
+func clusterDemo(t *testing.T) map[string]demoService {
+	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "docker-compose.cluster.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var compose struct {
-		Services map[string]struct {
-			Command []string `yaml:"command"`
-		} `yaml:"services"`
+		Services map[string]demoService `yaml:"services"`
 	}
 	if err := yaml.Unmarshal(raw, &compose); err != nil {
 		t.Fatal(err)
@@ -96,10 +104,68 @@ func TestClusterDemoCommandsLoad(t *testing.T) {
 	if len(compose.Services) != 6 {
 		t.Fatalf("services = %d, want the demo's six", len(compose.Services))
 	}
-	for name, svc := range compose.Services {
+	return compose.Services
+}
+
+// TestClusterDemoCommandsLoad: every service's command line in the cluster
+// demo's compose file loads as this binary's configuration. The demo's refs
+// and storage roles booted in the production posture without -dev; the day
+// that posture asks for something they do not carry (T221 asked for the
+// cluster token) only a real `docker compose up` would have shown it.
+func TestClusterDemoCommandsLoad(t *testing.T) {
+	for name, svc := range clusterDemo(t) {
 		t.Run(name, func(t *testing.T) {
 			if _, err := config.Load(svc.Command); err != nil {
 				t.Fatalf("%v: %v", svc.Command, err)
+			}
+		})
+	}
+}
+
+// imageProbePort is the port the image's own HEALTHCHECK probes. A compose
+// service that listens there needs no override of its own.
+func imageProbePort(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?s)HEALTHCHECK.*?127\.0\.0\.1:(\d+)/`).FindSubmatch(raw)
+	if m == nil {
+		t.Fatal("Dockerfile: no HEALTHCHECK probing 127.0.0.1:<port>")
+	}
+	return string(m[1])
+}
+
+// TestClusterDemoHealthchecksFollowListen (T223): every service of the
+// cluster demo is probed on the port it listens on. The image's probe is
+// the all-in-one's 8080; the refs and storage roles listen on 8102 and
+// 8103, and a cluster serving every request showed them "unhealthy".
+func TestClusterDemoHealthchecksFollowListen(t *testing.T) {
+	imagePort := imageProbePort(t)
+	for name, svc := range clusterDemo(t) {
+		t.Run(name, func(t *testing.T) {
+			i := slices.Index(svc.Command, "-listen")
+			if i < 0 || i+1 >= len(svc.Command) {
+				t.Fatalf("%s: no -listen in %v", name, svc.Command)
+			}
+			_, listenPort, err := net.SplitHostPort(svc.Command[i+1])
+			if err != nil {
+				t.Fatalf("%s: -listen %q: %v", name, svc.Command[i+1], err)
+			}
+			probePort := imagePort
+			if test := svc.Healthcheck.Test; len(test) > 0 {
+				u, err := url.Parse(test[len(test)-1])
+				if err != nil {
+					t.Fatalf("%s: healthcheck %v: %v", name, test, err)
+				}
+				if _, probePort, err = net.SplitHostPort(u.Host); err != nil {
+					t.Fatalf("%s: healthcheck %v: %v", name, test, err)
+				}
+			}
+			if probePort != listenPort {
+				t.Fatalf("%s listens on %s but is probed on %s: give it a healthcheck, or move -listen",
+					name, listenPort, probePort)
 			}
 		})
 	}
