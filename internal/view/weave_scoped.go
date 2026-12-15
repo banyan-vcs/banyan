@@ -102,27 +102,6 @@ func (s *Service) weaveScopedAppend(ctx context.Context, repo, branch string, sc
 	// complete before each family is visited.
 	embedded := map[model.OID]bool{}
 	children := map[model.OID][]model.OID{}
-	reachable := func(from model.OID, stop map[model.OID]bool, visit func(model.OID)) {
-		if from.IsZero() {
-			return
-		}
-		q := []model.OID{from}
-		seen := map[model.OID]bool{}
-		for len(q) > 0 {
-			oid := q[0]
-			q = q[1:]
-			if seen[oid] || stop[oid] {
-				continue
-			}
-			seen[oid] = true
-			visit(oid)
-			ci, err := s.Objects.CommitInfo(repo, oid)
-			if err != nil {
-				continue
-			}
-			q = append(q, ci.Parents...)
-		}
-	}
 	// forkCut materializes the projection zone of a timeline's fork point and
 	// returns the stop set for its local-zone walk.
 	forkCut := func(anchor model.AnchorPath, base model.OID) map[model.OID]bool {
@@ -134,7 +113,7 @@ func (s *Service) weaveScopedAppend(ctx context.Context, repo, branch string, sc
 			for _, pc := range res.Commits {
 				s.Objects.PutSynthetic(repo, pc.OID(s.Algo), model.CommitType, pc.Encode())
 			}
-			reachable(res.Head, nil, func(oid model.OID) { stop[oid] = true })
+			s.reachable(repo, res.Head, nil, func(oid model.OID) { stop[oid] = true })
 		}
 		return stop
 	}
@@ -166,7 +145,7 @@ func (s *Service) weaveScopedAppend(ctx context.Context, repo, branch string, sc
 				}
 			}
 			rel := model.AnchorPath(strings.TrimPrefix(string(scope), string(as.anchor)+"/"))
-			reachable(as.head, stop, func(oid model.OID) {
+			s.reachable(repo, as.head, stop, func(oid model.OID) {
 				if _, dup := entries[oid]; dup {
 					return
 				}
@@ -213,7 +192,7 @@ func (s *Service) weaveScopedAppend(ctx context.Context, repo, branch string, sc
 			skip := map[model.OID]bool{}
 			// The prefix walk also seeds the provenance set: adopted scoped
 			// outputs (locals) and their folds record what is already woven.
-			reachable(baseHead, nil, func(oid model.OID) {
+			s.reachable(repo, baseHead, nil, func(oid model.OID) {
 				skip[oid] = true
 				if ci, cerr := s.Objects.CommitInfo(repo, oid); cerr == nil && ci.WovenFrom != "" {
 					embedded[ci.WovenFrom] = true
@@ -226,7 +205,7 @@ func (s *Service) weaveScopedAppend(ctx context.Context, repo, branch string, sc
 						for _, pc := range resm.Commits {
 							s.Objects.PutSynthetic(repo, pc.OID(s.Algo), model.CommitType, pc.Encode())
 						}
-						reachable(resm.Head, nil, func(oid model.OID) { skip[oid] = true })
+						s.reachable(repo, resm.Head, nil, func(oid model.OID) { skip[oid] = true })
 					}
 				}
 			}
@@ -260,7 +239,7 @@ func (s *Service) weaveScopedAppend(ctx context.Context, repo, branch string, sc
 			}
 		}
 		rel := model.AnchorPath(strings.TrimPrefix(string(ss.anchor), string(scope)+"/"))
-		reachable(ss.head, stop, func(oid model.OID) {
+		s.reachable(repo, ss.head, stop, func(oid model.OID) {
 			if _, dup := entries[oid]; dup {
 				return
 			}
