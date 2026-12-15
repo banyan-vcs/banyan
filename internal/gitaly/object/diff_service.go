@@ -160,17 +160,22 @@ func (ds *diffService) rawDiffText(ctx context.Context, name, left, right string
 	return string(b), nil
 }
 
+// streamRawDiff is RawDiff and RawPatch's shared body: the tree diff
+// between two commits as git-diff-style text, sent in message-sized chunks.
+func (ds *diffService) streamRawDiff(ctx context.Context, repo *gitalypb.Repository, left, right string, send func([]byte) error) error {
+	name, err := ds.ExistingRepo(ctx, repo)
+	if err != nil {
+		return err
+	}
+	text, err := ds.rawDiffText(ctx, name, left, right)
+	if err != nil {
+		return err
+	}
+	return kit.StreamBytes([]byte(text), send)
+}
+
 func (ds *diffService) RawDiff(req *gitalypb.RawDiffRequest, stream gitalypb.DiffService_RawDiffServer) error {
-	ctx := stream.Context()
-	name, err := ds.ExistingRepo(ctx, req.GetRepository())
-	if err != nil {
-		return err
-	}
-	text, err := ds.rawDiffText(ctx, name, req.GetLeftCommitId(), req.GetRightCommitId())
-	if err != nil {
-		return err
-	}
-	return kit.StreamBytes([]byte(text), func(b []byte) error {
+	return ds.streamRawDiff(stream.Context(), req.GetRepository(), req.GetLeftCommitId(), req.GetRightCommitId(), func(b []byte) error {
 		return stream.Send(&gitalypb.RawDiffResponse{Data: b})
 	})
 }
@@ -178,16 +183,7 @@ func (ds *diffService) RawDiff(req *gitalypb.RawDiffRequest, stream gitalypb.Dif
 // RawPatch mirrors RawDiff (the format-packet headers of `git format-patch`
 // are a presentation concern of the caller; the patch body is identical).
 func (ds *diffService) RawPatch(req *gitalypb.RawPatchRequest, stream gitalypb.DiffService_RawPatchServer) error {
-	ctx := stream.Context()
-	name, err := ds.ExistingRepo(ctx, req.GetRepository())
-	if err != nil {
-		return err
-	}
-	text, err := ds.rawDiffText(ctx, name, req.GetLeftCommitId(), req.GetRightCommitId())
-	if err != nil {
-		return err
-	}
-	return kit.StreamBytes([]byte(text), func(b []byte) error {
+	return ds.streamRawDiff(stream.Context(), req.GetRepository(), req.GetLeftCommitId(), req.GetRightCommitId(), func(b []byte) error {
 		return stream.Send(&gitalypb.RawPatchResponse{Data: b})
 	})
 }
