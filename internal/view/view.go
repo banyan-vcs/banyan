@@ -365,6 +365,9 @@ func (s *Service) weave(ctx context.Context, repo, branch string, scope model.An
 		kindGraft = 1
 	)
 	entries := map[model.OID]*weaveEntry{}
+	// Which root-local commit each directory entry's timeline forked from.
+	type fork struct{ base, oid model.OID }
+	var forked []fork
 	// Provenance-embedded sources (docs/design/data-model.md §13): every visited input commit
 	// records which source commit it folds (banyan-woven-from). After
 	// ResetWoven the per-source markers are gone, but the root-local spine
@@ -450,7 +453,12 @@ func (s *Service) weave(ctx context.Context, repo, branch string, scope model.An
 				rel = model.AnchorPath(strings.TrimPrefix(string(ss.anchor), string(scope)+"/"))
 			}
 		}
-		s.reachable(repo, ss.head, stop, func(oid model.OID) { addEntry(oid, kind, rel) })
+		s.reachable(repo, ss.head, stop, func(oid model.OID) {
+			addEntry(oid, kind, rel)
+			if !base.IsZero() {
+				forked = append(forked, fork{base, oid})
+			}
+		})
 	}
 
 	// Rewrite-space append anchor (docs/design/data-model.md §13): the persisted woven tip.
@@ -470,6 +478,21 @@ func (s *Service) weave(ctx context.Context, repo, branch string, scope model.An
 				children[p] = append(children[p], e.oid)
 				e.deps++
 			}
+		}
+	}
+	// A directory's entries wait for the root-local commit its timeline
+	// forked from: the commit is the root of their projection lineage, and
+	// committer time does not know that. A subtree history dated before the
+	// root's first commit would otherwise fold first in a rebuild — graft
+	// onto the empty tree, and leave the root's commit to answer the view
+	// with a tree recorded without it (T228). A base that is not an entry
+	// was folded in an earlier batch: nothing left to wait for.
+	for _, f := range forked {
+		e, isEntry := entries[f.oid]
+		_, isBase := entries[f.base]
+		if isEntry && isBase && f.base != f.oid {
+			children[f.base] = append(children[f.base], f.oid)
+			e.deps++
 		}
 	}
 	h := &entryHeap{}
@@ -525,6 +548,27 @@ func (s *Service) weave(ctx context.Context, repo, branch string, scope model.An
 			if !prevWoven.IsZero() && s.descends(repo, prevWoven, e.oid) {
 				unlock(e.oid)
 				continue
+			}
+			// An entry that does not continue the woven chain — its parent is
+			// not the commit just folded — lands as its change, the way a
+			// rebase applies a commit. The entries folded before it in this
+			// batch changed the tree, and this entry's own whole tree was
+			// recorded without them: a root commit made beside an earlier
+			// subtree commit (one receive-pack, or two pushes inside the
+			// weave's warm-up window) would otherwise undo that change in
+			// the root view, and stay undone (T227). An entry that starts
+			// the view keeps its whole tree, and so does a merge: its tree
+			// is the resolution of two sides, not a change against one
+			// parent.
+			if scope.IsRoot() && len(e.ci.Parents) == 1 && !prev.IsZero() && prev != e.ci.Parents[0] {
+				// A parent that cannot be read leaves no change to apply:
+				// the entry keeps its whole tree, as it always did.
+				if pci, perr := s.Objects.CommitInfo(repo, e.ci.Parents[0]); perr == nil {
+					tree, err = model.FoldChange(store, s.Algo, pci.Tree, cur, e.ci.Tree)
+					if err != nil {
+						return "", err
+					}
+				}
 			}
 		default:
 			base := cur
