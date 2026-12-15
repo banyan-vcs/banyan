@@ -18,20 +18,20 @@ import (
 	"github.com/banyan-vcs/banyan/internal/storage"
 )
 
-// serveReceivePack serves push (docs/gateway/git-compat.md ÃÂ§5, write path docs/storage/storage.md ÃÂ§4).
+// serveReceivePack serves push (docs/gateway/git-compat.md §5, write path docs/storage/storage.md §4).
 //
 // v1 session (mirrors receive-pack.c):
 //
 //	client POST body:
-//	  <old> <new> <refname> [caps]     Ã¢ÂÂ ref command lines, capabilities trail the first one
+//	  <old> <new> <refname> [caps]     ← ref command lines, capabilities trail the first one
 //	  ...
 //	  flush
 //	  packfile bytes (delete-only pushes carry no pack section)
 //	server:
-//	  Ã¢ÂÂ  pack validation and ingest (chunked CAS, not disassembled)
-//	  Ã¢ÂÂ¡ verify the new head is in the pack and is a commit
-//	  Ã¢ÂÂ¢ head CAS (all-zero old = create, all-zero new = delete; failure reports non-fast-forward)
-//	  Ã¢ÂÂ£ report-status receipt
+//	  ① pack validation and ingest (chunked CAS, not disassembled)
+//	  ② verify the new head is in the pack and is a commit
+//	  ③ head CAS (all-zero old = create, all-zero new = delete; failure reports non-fast-forward)
+//	  ④ report-status receipt
 func (s *Server) serveReceivePack(w http.ResponseWriter, r *http.Request, vr VirtualRepo) {
 	w.Header().Set("Content-Type", "application/x-git-receive-pack-result")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -596,16 +596,16 @@ func (s *Server) handleAuxRefUpdate(ctx context.Context, out *bufWriter, vr Virt
 	return true
 }
 
-// adoptSubtreePush is the v5 write path for subtree pushes (docs/design/data-model.md ÃÂ§13):
+// adoptSubtreePush is the v5 write path for subtree pushes (docs/design/data-model.md §13):
 //
-//	Ã¢ÂÂ  content-level check (race-window guard, unchanged): admit only when old's X-view tree == the current merged
-//	  head's X-view tree Ã¢ÂÂ consecutive pushes admitted / stale cross-view rejected (prevents silent rollback) /
+//	① content-level check (race-window guard, unchanged): admit only when old's X-view tree == the current merged
+//	  head's X-view tree — consecutive pushes admitted / stale cross-view rejected (prevents silent rollback) /
 //	  post-pull admitted;
-//	Ã¢ÂÂ¡ subtree timeline CAS advance: the first push anchors via EnsureTimeline
+//	② subtree timeline CAS advance: the first push anchors via EnsureTimeline
 //	  (head=merged head, base=root divergence point); later pushes use the current local head as expected.
 //
 // No root-side write: the root view is derived on read (view.RootTip), so a
-// subtree push contends on exactly one CAS Ã¢ÂÂ its own directory's timeline.
+// subtree push contends on exactly one CAS — its own directory's timeline.
 func (s *Server) adoptSubtreePush(ctx context.Context, vr VirtualRepo, branch string, old, newHead model.OID, gate *pushRules) error {
 	curTip, rootLocal, err := s.Views.SubtreeHead(ctx, vr.Repo, vr.Sub, branch)
 	if err != nil {
@@ -642,7 +642,7 @@ func (s *Server) adoptSubtreePush(ctx context.Context, vr VirtualRepo, branch st
 		}
 	}
 
-	// Ã¢ÂÂ¡ subtree timeline CAS. First push: EnsureTimeline anchors at the merged head
+	// ② subtree timeline CAS. First push: EnsureTimeline anchors at the merged head
 	// (head=curTip, base=root divergence point); expected is that anchored head.
 	localTL := model.Timeline{Repo: vr.Repo, Anchor: vr.Sub, Name: branch}
 	localTip := curTip
@@ -720,8 +720,8 @@ func (s *Server) rootLocalHead(ctx context.Context, repo, branch string) model.O
 var ErrForceRewind = fmt.Errorf("non-fast-forward: update would rewind the timeline (fetch & rebase, or revert)")
 
 // sameXView is the content-level fast-forward check: whether two commits have the same
-// tree under the path-X view (X-view normalization: a full-repo tree maps to its X subtree; a tree lacking X's first segment Ã¢ÂÂ the tree itself
-// is the X-view root tree Ã¢ÂÂ the mixed scope of subtree-side commits / view tips).
+// tree under the path-X view (X-view normalization: a full-repo tree maps to its X subtree; a tree lacking X's first segment ⇒ the tree itself
+// is the X-view root tree — the mixed scope of subtree-side commits / view tips).
 func (s *Server) sameXView(vr VirtualRepo, a, b model.OID) bool {
 	ia, err := s.Objects.CommitInfo(vr.Repo, a)
 	if err != nil {
@@ -736,7 +736,7 @@ func (s *Server) sameXView(vr VirtualRepo, a, b model.OID) bool {
 	return !ta.IsZero() && ta == tb
 }
 
-// xviewTree normalizes a tree to the X view (docs/design/data-model.md ÃÂ§10 mixed scope).
+// xviewTree normalizes a tree to the X view (docs/design/data-model.md §10 mixed scope).
 // treeKnownXView reports whether the X-view tree of tip is already recorded
 // somewhere in head's ancestry — the rollback guard's content-preserving
 // rewrite recognition (cross-view rewrites carry identical X trees).
@@ -767,5 +767,5 @@ func (s *Server) xviewTree(vr VirtualRepo, tree model.OID) model.OID {
 			return model.SubtreeAt(lookup, tree, vr.Sub)
 		}
 	}
-	return tree // tree lacks X's first segment Ã¢ÂÂ it is itself the X-view root tree
+	return tree // tree lacks X's first segment ⇒ it is itself the X-view root tree
 }
