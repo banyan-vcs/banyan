@@ -1,7 +1,11 @@
 package storage
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/banyan-vcs/banyan/internal/clusterauth"
+	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
 )
 
@@ -111,4 +116,64 @@ func TestNodeClientCarriesTheToken(t *testing.T) {
 	keys, err := n.ListKeys(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, keys)
+}
+
+// TestNodeClientSpeaksThroughOnePath (T225): every call rides one request
+// path. The warehouse bodies are JSON the node decodes, the two PUT
+// spellings arrive with the idx header and a declared length, and a status
+// the call did not want comes back naming the call and what the node
+// answered — the reason a bare 409 used to lose.
+func TestNodeClientSpeaksThroughOnePath(t *testing.T) {
+	const oid = model.OID("0123456789012345678901234567890123456789")
+	var seen []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/internal/pack/rename", func(w http.ResponseWriter, r *http.Request) {
+		var body renameBody
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		seen = append(seen, "rename "+body.From+"→"+body.To)
+		http.Error(w, "rename alpha: target beta already exists", http.StatusConflict)
+	})
+	mux.HandleFunc("/internal/pack/clean-tmp", func(w http.ResponseWriter, r *http.Request) {
+		var body cleanTmpBody
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		seen = append(seen, fmt.Sprintf("clean %s after %ds", body.Repo, body.MinAgeSec))
+		_, _ = w.Write([]byte(`{"removed":2,"bytes":4096}`))
+	})
+	mux.HandleFunc("/internal/pack", func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		seen = append(seen, fmt.Sprintf("%s %s len=%d body=%q idx=%v",
+			r.Method, r.URL.Query().Get("oid"), r.ContentLength, raw, r.Header.Get("X-Banyan-Idx")))
+	})
+	mux.HandleFunc("/internal/pack/list", func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, "list repo="+r.URL.Query().Get("repo"))
+		_, _ = w.Write([]byte(`{"packs":[{"oid":"abc","mtime":7}]}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	n := NewNodeClient(srv.URL)
+
+	// A refused rename: the node's reason travels with the status.
+	err := n.RenameRepo(t.Context(), "alpha", "beta")
+	require.Error(t, err)
+	assert.Equal(t, "storage "+srv.URL+" rename alpha→beta: status 409: rename alpha: target beta already exists", err.Error())
+
+	// The JSON endpoints: bodies the node decodes, answers the client decodes.
+	removed, reclaimed, err := n.CleanTmp(t.Context(), "demo", 90*time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, 2, removed)
+	assert.Equal(t, int64(4096), reclaimed)
+	packs, err := n.ListRepoPacks(t.Context(), "a/b c")
+	require.NoError(t, err)
+	assert.Equal(t, []NodePackEntry{{OID: "abc", ModUnix: 7}}, packs)
+	assert.Equal(t, []string{"rename alpha→beta", "clean demo after 90s", "list repo=a/b c"}, seen)
+
+	// The two PUT spellings land the same request: idx header, declared length.
+	idx := []byte("idx-bytes")
+	seen = nil
+	require.NoError(t, n.PutPack(t.Context(), "r", oid, []byte("PACK"), idx))
+	require.NoError(t, n.PutPackStream(t.Context(), "r", oid, 4, func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader([]byte("PACK"))), nil
+	}, idx))
+	want := fmt.Sprintf("PUT %s len=4 body=%q idx=%v", oid, "PACK", meta.EncodeIdxHeader(idx))
+	assert.Equal(t, []string{want, want}, seen)
 }
