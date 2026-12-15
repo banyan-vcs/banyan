@@ -9,17 +9,17 @@
 // The command tree is spf13/cobra (newRootCmd); this file is the seam that
 // keeps the historical contract on top of it: injected writers, diagnostics
 // in the "error:" shape, body-chosen exit codes, and the legacy single-dash
-// long flags still parsing (normalizeLegacyDash).
+// long flags still parsing (internal/legacyflag).
 package cli
 
 import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
-	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/banyan-vcs/banyan/internal/legacyflag"
 )
 
 // Run executes one CLI invocation and returns the process exit code.
@@ -33,7 +33,7 @@ func Run(argv []string, stdout, stderr io.Writer) int {
 	}
 	root.SetOut(stdout)
 	root.SetErr(stderr)
-	root.SetArgs(normalizeLegacyDash(argv))
+	root.SetArgs(legacyflag.Normalize(argv))
 	if err := root.Execute(); err != nil {
 		var ec *exitError
 		if errors.As(err, &ec) {
@@ -83,40 +83,6 @@ func familyRun(stderr io.Writer, bare, unknown string) func(*cobra.Command, []st
 		}
 		return &exitError{usageErr(stderr, unknown, args[0])}
 	}
-}
-
-// legacyLongDash matches the historical single-dash long flags (-listen,
-// -config, -max-mb): a dash, a lowercase letter, then at least one more
-// letter/digit/hyphen. True shorthands (-C, -b, -m — exactly two characters)
-// and negative numbers (a digit first) do not match.
-var legacyLongDash = regexp.MustCompile(`^-[a-z][a-z0-9-]+$`)
-
-// normalizeLegacyDash rewrites single-dash long flags to their --form so
-// pflag accepts every documented command line verbatim — README examples,
-// the Dockerfile CMD, the compose files and the demo scripts all spell
-// `-listen 0.0.0.0:8080`. Tokens after the `--` terminator are positional
-// and pass through untouched.
-func normalizeLegacyDash(argv []string) []string {
-	out := make([]string, 0, len(argv))
-	positional := false
-	for _, a := range argv {
-		name := a
-		if i := strings.IndexByte(a, '='); i >= 0 { // -max-mb=512 → name -max-mb
-			name = a[:i]
-		}
-		switch {
-		case positional, a == "-", !strings.HasPrefix(a, "-"):
-			out = append(out, a)
-		case a == "--":
-			positional = true
-			out = append(out, a)
-		case strings.HasPrefix(a, "--") || !legacyLongDash.MatchString(name):
-			out = append(out, a)
-		default:
-			out = append(out, "-"+a)
-		}
-	}
-	return out
 }
 
 // newRootCmd builds one invocation's command tree over the injected

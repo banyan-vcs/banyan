@@ -28,7 +28,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 
@@ -42,6 +41,7 @@ import (
 	"github.com/banyan-vcs/banyan/internal/demoseed"
 	"github.com/banyan-vcs/banyan/internal/gitaly"
 	"github.com/banyan-vcs/banyan/internal/gitwire"
+	"github.com/banyan-vcs/banyan/internal/legacyflag"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/metrics"
 	"github.com/banyan-vcs/banyan/internal/model"
@@ -81,7 +81,7 @@ Configuration resolves as defaults < YAML (-config) < explicit flags
 	root.AddCommand(newServeCmd(), newWebCmd(), newConsoleCmd(), newBenchCmd())
 
 	argv := prependServe(os.Args[1:])
-	root.SetArgs(normalizeLegacyDash(argv))
+	root.SetArgs(legacyflag.Normalize(argv))
 	ctx, stop := signalContext()
 	defer stop()
 	if err := root.ExecuteContext(ctx); err != nil {
@@ -106,38 +106,6 @@ func prependServe(argv []string) []string {
 		return append([]string{"serve"}, argv...)
 	}
 	return argv
-}
-
-// legacyLongDash matches the historical single-dash long flags (-config,
-// -listen): a dash, a lowercase letter, then at least one more
-// letter/digit/hyphen. True shorthands (-h) and negative numbers (a digit
-// first) do not match.
-var legacyLongDash = regexp.MustCompile(`^-[a-z][a-z0-9-]+$`)
-
-// normalizeLegacyDash rewrites single-dash long flags to their --form so
-// pflag accepts them verbatim. Tokens after the `--` terminator are
-// positional and pass through untouched.
-func normalizeLegacyDash(argv []string) []string {
-	out := make([]string, 0, len(argv))
-	positional := false
-	for _, a := range argv {
-		name := a
-		if i := strings.IndexByte(a, '='); i >= 0 { // -listen=:8080 → name -listen
-			name = a[:i]
-		}
-		switch {
-		case positional, a == "-", !strings.HasPrefix(a, "-"):
-			out = append(out, a)
-		case a == "--":
-			positional = true
-			out = append(out, a)
-		case strings.HasPrefix(a, "--") || !legacyLongDash.MatchString(name):
-			out = append(out, a)
-		default:
-			out = append(out, "-"+a)
-		}
-	}
-	return out
 }
 
 // newServeCmd builds the serving command: the 18-flag surface registers

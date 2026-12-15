@@ -1,9 +1,10 @@
 package cli
 
 // The cobra seam: the legacy contract on top of the new dispatch —
-// single-dash long flags still parse, exit codes keep their meaning,
-// help lands on stdout with 0, families keep their bare/unknown posture,
-// and the merge-request alias survives.
+// exit codes keep their meaning, help lands on stdout with 0, families
+// keep their bare/unknown posture, and the merge-request alias survives.
+// The single-dash rewriter itself is pinned in internal/legacyflag; here
+// it is exercised end to end.
 import (
 	"strings"
 	"testing"
@@ -11,30 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func TestNormalizeLegacyDash(t *testing.T) {
-	cases := []struct {
-		name string
-		in   []string
-		want []string
-	}{
-		{"empty", nil, []string{}},
-		{"long single-dash", []string{"serve", "-listen", "0.0.0.0:8080"}, []string{"serve", "--listen", "0.0.0.0:8080"}},
-		{"mixed length", []string{"-dev", "-root", "/tmp"}, []string{"--dev", "--root", "/tmp"}},
-		{"already double", []string{"--config=x"}, []string{"--config=x"}},
-		{"true shorthands stay", []string{"-C", "/ws", "commit", "-m", "x"}, []string{"-C", "/ws", "commit", "-m", "x"}},
-		{"negative number stays", []string{"log", "-n", "-3"}, []string{"log", "-n", "-3"}},
-		{"bare dash is positional", []string{"cat", "-"}, []string{"cat", "-"}},
-		{"terminator stops rewriting", []string{"cat", "--", "-weird"}, []string{"cat", "--", "-weird"}},
-		{"uppercase not a long flag", []string{"-N"}, []string{"-N"}},
-		{"equals form rewritten", []string{"-max-mb=512"}, []string{"--max-mb=512"}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, normalizeLegacyDash(tc.in))
-		})
-	}
-}
 
 func TestCobraExitContract(t *testing.T) {
 	// The framework's own failures (unknown command, bad flag, arity) all
