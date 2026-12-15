@@ -77,7 +77,7 @@ config, derived}`——图中每一格都有对应包；**平台适配格当前�
 | 层 | 内容 | 状态 |
 |---|---|---|
 | L1 协议兼容 | GitLab 的一切 git 操作（mirror/CI fetch/开发者 remote）把 banyan 当普通远端 | **已完成**（git 2.50 实测矩阵 T13–T16：v2 客户端降级、partial 回退、浅化全通） |
-| L2 数据互通 | **直连（gitaly 模式，已落地）**：GitLab 前端原样，存储节点换成 banyan（163/163 RPC，真 GitLab-CE 活体验收，[docs/integration/gitaly-compat.md](../integration/gitaly-compat.md)/[20](../integration/gitlab-integration.md)）；镜像拓扑（A/B）作为形态备选 | 直连 ✅（demo/gitlab 一键栈 + T83）；镜像管理工具待 banyan CLI |
+| L2 数据互通 | **直连（gitaly 模式，已落地）**：GitLab 前端原样，存储节点换成 banyan（163/163 RPC，真 GitLab-CE 活体验收，[docs/integration/gitaly-compat.md](../integration/gitaly-compat.md)/[docs/integration/gitlab-integration.md](../integration/gitlab-integration.md)）；镜像拓扑（A/B）作为形态备选 | 直连 ✅（demo/gitlab 一键栈 + T83）；镜像管理工具待 banyan CLI |
 | L3 流程集成 | 认证桥接 / 命名空间映射 / webhook 触发 CI | 部分：token auth + RPC 分级 ✅（docs/gateway/authorization.md §8）；webhook/post-receive 适配 **待建**（见 3.3） |
 
 ### 3.2 集成拓扑（L2）：写路径在哪，真相源在哪

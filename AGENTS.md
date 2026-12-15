@@ -2,7 +2,8 @@
 
 Banyan: a git-compatible version-control **server** built for large-scale
 subtree-parallel iteration in monorepos (design doc `docs/`, current model:
-v4 timeline-first, see `docs/design/data-model.md`).
+v5, timelines on the write path and weaving on the read path — see
+`docs/design/data-model.md` §13).
 
 ## Design Goal (top constraint)
 
@@ -16,10 +17,13 @@ v4 timeline-first, see `docs/design/data-model.md`).
    both directions byte-level) plus `GIT_TRACE_PACKET` on the client side.
    Protocol-level cases replay via hand-crafted pkt-line requests
    (`rawPush` in `integration/`).
-3. go-git is a library, not a boundary. Only `internal/storage/packfile.go`
-   uses it (pack decode + no-delta encode). Where it falls short (protocol
-   v2, server-side filter, deltas), implement against the git source instead.
-   Acceptance for any replacement: byte-level behavioral parity with git.
+3. go-git is a library, not a boundary. It decodes packs
+   (`internal/storage/packfile.go`, `shardstore.go`) and is the client
+   when banyan talks to another git server (`internal/importer`, the
+   gitaly remote mirror); the serving path is banyan's own. Where it falls
+   short (protocol v2, server-side filter, deltas), implement against the
+   git source instead. Acceptance for any replacement: byte-level
+   behavioral parity with git.
 4. Advertise only fully implemented capabilities (not advertising a
    capability makes git clients disable or downgrade it). Track accepted
    divergences in `docs/gateway/git-compat.md` §8–§10; register new ones there.

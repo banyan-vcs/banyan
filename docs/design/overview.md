@@ -58,8 +58,9 @@ git wire 协议语义，服务端内部自由重构。
    子树即仓库）、banyan CLI 薄工作区（无 .git，历史在服务端）、Web 管理面；
 2. **接入层**——gitwire（git 协议服务核心：有状态 v0 协商 / v2 命令面 /
    thin pack / 服务阶梯 / 子树投影 ref）与 rpc `/api/v1` 薄层（三前端之一
-   是 Gitaly 兼容层——GitLab 直连存储节点，[19](../integration/gitaly-compat.md)/
-   [20](../integration/gitlab-integration.md)）；
+   是 Gitaly 兼容层——GitLab 直连存储节点，
+   [gitaly-compat](../integration/gitaly-compat.md)/
+   [gitlab-integration](../integration/gitlab-integration.md)）；
    两类端点都只做协议编解码，无业务逻辑；
 3. **授权切面**——`auth.Service` 贯穿所有端点：Basic / SSH 公钥同源解析
    身份，VisibleRefs / CanFetch / CanPush 三粒度决策（nil = 关闭；
@@ -83,17 +84,11 @@ reconciler/sweep）。
 
 ## 文档地图（总分序）
 
-阅读顺序即设计展开的顺序：
+全部文档的索引在 [docs/README.md](../README.md)：按"理解设计、协作与保护、
+部署与运维、接入与使用、参与开发"分组，每篇一句话说明它回答什么问题。
 
-| 段 | 文档 | 一句话 |
-|---|---|---|
-| **总** | [overview](overview.md) · [big-picture](big-picture.md) | banyan 是什么；站在哪里（通用代码存储层 + 平台集成拓扑） |
-| **核心设计**（自底向上） | [data-model](data-model.md) · [storage](../storage/storage.md) · [git-compat](../gateway/git-compat.md) · [service-api](../gateway/service-api.md) · [cli](../client/cli.md) | 目录锚定时间线 → 分片 pack 存储 → git 兼容层（HTTP+SSH）→ 服务层与前端 → 薄客户端 |
-| **横切能力** | [authorization](../gateway/authorization.md) · [derived-data](derived-data.md) · [indexing-packing](../storage/indexing-packing.md) · [workflow](workflow.md) · [console](../web/console.md) | 授权与个人分支可见性（含安全默认）；派生数据；索引与打包；目录级高并发工作流（M4）；产品侧控制台（banyans） |
-| **运行与演进** | [ha](../storage/ha.md) · [performance](../operations/performance.md) · [docker-demo](../operations/docker-demo.md) · [testing](../operations/testing.md) · [roadmap](../project/roadmap.md) · [gitaly-compat](../integration/gitaly-compat.md) · [gitlab-integration](../integration/gitlab-integration.md) | 高可用集群；性能与基准门（多轮实测与劣化归因并入 §3a）；demo 走查；测试矩阵；里程碑与生产主轴；Gitaly 协议兼容层（研究稿并入 §0）；GitLab 集成操作手册（接入/验证/排查） |
-
-编号有洞（16/18）= 已合并：16 并入 11 §3a、18 并入 19 §0——编号稳定
-优先于连续性（docs/integration/gitaly-compat.md 被 50+ 文件引用），外链不因合并失效。
+早期文档带过编号，编号已退役、路径不变。被合并的两篇（16 并入
+performance.md §3a、18 并入 gitaly-compat.md §0）旧链接仍然有效。
 
 ## 基座选型：go-git
 
@@ -127,4 +122,4 @@ reconciler/sweep）。
 
 ## 阅读顺序
 
-先读 [data-model.md](data-model.md)（理解模型分歧点），再读 [storage.md](../storage/storage.md) 与 [git-compat.md](../gateway/git-compat.md)（两个承诺：分布式与兼容性），最后 [04](derived-data.md)、[05](../client/cli.md)、[06](../project/roadmap.md)；定位与平台集成看 [big-picture.md](big-picture.md)。
+先读 [data-model.md](data-model.md)（理解模型分歧点），再读 [storage.md](../storage/storage.md) 与 [git-compat.md](../gateway/git-compat.md)（两个承诺：分布式与兼容性），最后 [derived-data.md](derived-data.md)、[cli.md](../client/cli.md)、[roadmap.md](../project/roadmap.md)；定位与平台集成看 [big-picture.md](big-picture.md)。
