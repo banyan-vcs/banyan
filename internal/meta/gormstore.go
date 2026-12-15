@@ -379,6 +379,16 @@ func txq(tx *gorm.DB) *gorm.DB { return tx.Session(&gorm.Session{NewDB: true}) }
 // caller opened, schema management stays the caller's raw DDL.
 func GormOpen(backend string, db *sql.DB) (*gorm.DB, error) { return gormOpen(backend, db) }
 
+// locked is a read that precedes a write in the same transaction: it takes
+// the row lock on the MVCC backends, where only that lock orders two
+// writers; SQLite serializes writers wholesale and keeps the plain read.
+func (s *SQLMetaStore) locked(q *gorm.DB) *gorm.DB {
+	if s.d.rowLock == "" {
+		return q
+	}
+	return q.Clauses(clause.Locking{Strength: "UPDATE"})
+}
+
 // ormFenceHit is the GORM-side fence probe for mutating transactions: run as
 // the first statement of the transaction it takes a locking read (rowLock on
 // the MVCC backends; SQLite serializes writers wholesale — _txlock=immediate
@@ -387,11 +397,8 @@ func GormOpen(backend string, db *sql.DB) (*gorm.DB, error) { return gormOpen(ba
 // transaction settles.
 func (s *SQLMetaStore) ormFenceHit(tx *gorm.DB, names ...string) (bool, error) {
 	for _, n := range names {
-		q := txq(tx).Table("rename_fence").Select("1").
-			Where("(frm = ? OR dst = ?) AND done = 0", n, n).Limit(1)
-		if s.d.rowLock != "" {
-			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
+		q := s.locked(txq(tx).Table("rename_fence").Select("1").
+			Where("(frm = ? OR dst = ?) AND done = 0", n, n).Limit(1))
 		var one int
 		switch err := q.Row().Scan(&one); {
 		case err == nil:

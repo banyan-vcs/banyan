@@ -318,14 +318,11 @@ func (s *SQLMetaStore) CreateMergeRequest(ctx context.Context, in MergeRequestIn
 	err := mergeRequestAllocate(ctx, "iid", mergeRequestCreateTries, func() error {
 		var iid int64
 		return s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if s.d.rowLock != "" {
-				if err := txq(tx).Model(&mergeRequestRow{}).Select("iid").
-					Where("repo = ?", in.Repo).Clauses(clause.Locking{Strength: "UPDATE"}).
-					Order("iid DESC").Limit(1).Scan(&iid).Error; err != nil {
-					return err
-				}
-			} else if err := txq(tx).Model(&mergeRequestRow{}).Select("iid").
-				Where("repo = ?", in.Repo).Order("iid DESC").Limit(1).Scan(&iid).Error; err != nil {
+			// The highest IID is read under the row lock: two creations in
+			// one repo take their numbers in turn.
+			q := s.locked(txq(tx).Model(&mergeRequestRow{}).Select("iid").
+				Where("repo = ?", in.Repo)).Order("iid DESC").Limit(1)
+			if err := q.Scan(&iid).Error; err != nil {
 				return err
 			}
 			in.IID = iid + 1
@@ -370,9 +367,7 @@ func (s *SQLMetaStore) TransitionMergeRequest(ctx context.Context, repo string, 
 	var out MergeRequestInfo
 	err := s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		q := txq(tx).Where("repo = ? AND iid = ?", repo, iid)
-		if s.d.rowLock != "" {
-			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
+		q = s.locked(q)
 		var row mergeRequestRow
 		if err := q.Take(&row).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
