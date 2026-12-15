@@ -5,6 +5,8 @@
 #
 # Requirements: docker (compose v2), git, curl. Run from the repo root:
 #   bash demo/cluster-demo.sh
+# A network that cannot reach proxy.golang.org points the build at a mirror:
+#   GOPROXY=https://mirrors.aliyun.com/goproxy/ bash demo/cluster-demo.sh
 #
 # Verified end to end on Docker 29.x (push scatter → node kill → writes during
 # failure → automatic recovery → rejoin → dynamic R). The same flows are

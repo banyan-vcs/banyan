@@ -224,6 +224,8 @@ Wiring an existing GitLab-CE (config, verification checklist, troubleshooting):
 
 Constrained networks can build through a mirror:
 `docker compose build --build-arg GOPROXY=https://mirrors.aliyun.com/goproxy/`.
+The cluster walkthrough builds on its own, so it takes the mirror from the
+environment: `GOPROXY=https://mirrors.aliyun.com/goproxy/ bash demo/cluster-demo.sh`.
 
 ### HA cluster demo
 
