@@ -26,6 +26,7 @@ var (
 	mReconTrimmed = metrics.GetCounter("banyan_reconciler_trimmed_total", "over-replicated packs trimmed")
 	mSweepKeys    = metrics.GetCounter("banyan_sweep_keys_reclaimed_total", "storage keys reclaimed by fleet sweeps")
 	mSweepPacks   = metrics.GetCounter("banyan_sweep_packs_reclaimed_total", "packs reclaimed by fleet sweeps")
+	mSweepStaged  = metrics.GetCounter("banyan_sweep_staged_reclaimed_total", "staged pack registrations taken back by fleet sweeps")
 )
 
 // observeRecon records one convergence pass's outcome.
@@ -276,6 +277,7 @@ func (s *Server) hSweep(w http.ResponseWriter, r *http.Request) {
 	if !req.DryRun {
 		mSweepKeys.With().Add(int64(res.KeysDropped))
 		mSweepPacks.With().Add(int64(res.PacksDropped))
+		mSweepStaged.With().Add(int64(res.StagedDropped))
 	}
 	writeJSON(w, res)
 }

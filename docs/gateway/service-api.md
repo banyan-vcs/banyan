@@ -327,7 +327,8 @@ debug:
 | 端点 | 用途 |
 |---|---|
 | `POST /internal/meta/begin-rename` · `abort-rename` | rename 写屏障两段式（docs/storage/storage.md §6b：围栏+墓碑） |
-| `POST /internal/sweep {"min_age_sec":n,"dry_run":b}` | fleet GC 两阶段（docs/storage/ha.md §8.7）；周期化见 docs/project/roadmap.md P1 |
+| `POST /internal/meta/stage-pack` · `commit-pack` · `drop-staged-pack` · `staged-packs` | 收到的包先暂存后转正（docs/storage/distribution.md §5）：暂存只有持有者行与对象位置、没有 pack 行，`list-packs` 不列它 |
+| `POST /internal/sweep {"min_age_sec":n,"dry_run":b}` | fleet GC 三段（暂存、整键、pack；docs/storage/ha.md §8.7）；周期化见 docs/project/roadmap.md P1 |
 | `/internal/heartbeat` · `/internal/health/nodes` · `/internal/reconcile` · `/internal/authz/policy` · `/internal/meta/*` | 既有平面（docs/storage/ha.md） |
 
 **存储节点内部面**（storenode）：`/internal/pack`（GET 整包/流式）、
@@ -370,7 +371,7 @@ refs 自有监听；零依赖自研 registry，internal/metrics）——值班�
 | `banyan_pack_holder_fallbacks_total` | counter | 散布存储 holder 校验失败回退（抽取终验击中即计数——腐坏副本信号） |
 | `banyan_reconciler_under_replicated` / `banyan_reconciler_failed` | gauge | 最近的欠副本仓数/失败数 |
 | `banyan_reconciler_copied_total` / `banyan_reconciler_trimmed_total` | counter | 副本修复字节数/裁剪数 |
-| `banyan_sweep_keys_reclaimed_total` / `banyan_sweep_packs_reclaimed_total` | counter | fleet GC 回收量 |
+| `banyan_sweep_keys_reclaimed_total` / `banyan_sweep_packs_reclaimed_total` / `banyan_sweep_staged_reclaimed_total` | counter | fleet GC 回收量（键 / pack 文件 / 收回的暂存登记） |
 
 运维面层级由此定型：`/debug/*`（pprof/stats/expvar）独立辅助监听、
 部署决策开关；`/metrics` 在主监听、随进程常开（只读、无仓库内容，

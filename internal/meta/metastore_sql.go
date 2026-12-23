@@ -598,19 +598,18 @@ func (s *SQLMetaStore) PutPack(ctx context.Context, repo string, packOID model.O
 
 func (s *SQLMetaStore) GetPack(ctx context.Context, repo string, packOID model.OID) (PackInfo, error) {
 	orm := s.orm.WithContext(ctx)
-	var one int
-	switch err := orm.Model(&packRow{}).Select("1").
-		Where("repo = ? AND pack_oid = ?", repo, string(packOID)).Limit(1).Row().Scan(&one); {
-	case errors.Is(err, sql.ErrNoRows):
-		return PackInfo{}, fmt.Errorf("%w: %s/%s", ErrPackNotFound, repo, packOID)
-	case err != nil:
-		return PackInfo{}, err
-	}
 	var nodes []string
 	if err := orm.Model(&packNodeRow{}).
 		Where("repo = ? AND pack_oid = ?", repo, string(packOID)).
 		Order("node_id").Pluck("node_id", &nodes).Error; err != nil {
 		return PackInfo{}, err
+	}
+	// Holders without a pack row: a staged pack, readable like any other.
+	var one int
+	live := orm.Model(&packRow{}).Select("1").
+		Where("repo = ? AND pack_oid = ?", repo, string(packOID)).Limit(1).Row().Scan(&one) == nil
+	if !live && len(nodes) == 0 {
+		return PackInfo{}, fmt.Errorf("%w: %s/%s", ErrPackNotFound, repo, packOID)
 	}
 	return PackInfo{PackOID: packOID, Nodes: nodes}, nil
 }
@@ -724,6 +723,152 @@ func (s *SQLMetaStore) SetPackNodes(ctx context.Context, repo string, packOID mo
 		}
 		return nil
 	})
+}
+
+// StagePack, CommitPack and DropStagedPack are a received pack's quarantine
+// (docs/storage/distribution.md §5). A staged pack is holders without a pack
+// row: readable by every request, invisible to the maintenance that walks
+// the pack table.
+func (s *SQLMetaStore) StagePack(ctx context.Context, repo string, packOID model.OID, objects []model.OID, nodes []string) (bool, error) {
+	if len(nodes) == 0 {
+		return false, fmt.Errorf("stagepack %s/%s: no nodes", repo, packOID)
+	}
+	err := s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.ormFenceReject(tx, repo); err != nil {
+			return err
+		}
+		var one int
+		switch err := txq(tx).Model(&repoRow{}).Select("1").Where("name = ?", repo).Limit(1).Row().Scan(&one); {
+		case errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("%w: %s", ErrRepoNotFound, repo)
+		case err != nil:
+			return err
+		}
+		holderRows := make([]packNodeRow, len(nodes))
+		for i, n := range nodes {
+			holderRows[i] = packNodeRow{Repo: repo, PackOID: string(packOID), NodeID: n}
+		}
+		if err := txq(tx).Clauses(clause.OnConflict{DoNothing: true}).
+			CreateInBatches(holderRows, sqlChunk).Error; err != nil {
+			return err
+		}
+		if len(objects) == 0 {
+			return nil
+		}
+		objRows := make([]objectRow, len(objects))
+		for i, o := range objects {
+			objRows[i] = objectRow{Repo: repo, OID: string(o), PackOID: string(packOID), NodeID: nodes[0]}
+		}
+		// Insert-ignore where PutPack upserts: an object the repository
+		// already locates keeps its row.
+		return txq(tx).Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(objRows, sqlChunk).Error
+	})
+	return true, err
+}
+
+func (s *SQLMetaStore) CommitPack(ctx context.Context, repo string, packOID model.OID, objects []model.OID) (owned bool, err error) {
+	err = s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.ormFenceReject(tx, repo); err != nil {
+			return err
+		}
+		var nodes []string
+		if err := txq(tx).Model(&packNodeRow{}).
+			Where("repo = ? AND pack_oid = ?", repo, string(packOID)).
+			Order("node_id").Pluck("node_id", &nodes).Error; err != nil {
+			return err
+		}
+		if len(nodes) == 0 {
+			return fmt.Errorf("%w: %s/%s: the staged pack is gone", ErrPackNotFound, repo, packOID)
+		}
+		live := false // committed already: a retried call keeps it as it is
+		switch err := txq(tx).Model(&packRow{}).Select("1").
+			Where("repo = ? AND pack_oid = ?", repo, string(packOID)).Limit(1).Row().Scan(new(int)); {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return err
+		default:
+			live = true
+		}
+		for start := 0; start < len(objects); start += sqlChunk {
+			batch := objects[start:min(start+sqlChunk, len(objects))]
+			// A row that points at another staged pack leaves it for this
+			// pack; one at a live pack stays, and so does the row staging
+			// already wrote for this one. Committing rewrites only what
+			// moved — the rows it does not touch are written once, at staging.
+			if derr := txq(tx).Where("repo = ? AND oid IN ? AND objects.pack_oid <> ? AND NOT EXISTS (SELECT 1 FROM packs p WHERE p.repo = objects.repo AND p.pack_oid = objects.pack_oid)",
+				repo, batch, string(packOID)).Delete(&objectRow{}).Error; derr != nil {
+				return derr
+			}
+			objRows := make([]objectRow, len(batch))
+			for i, o := range batch {
+				objRows[i] = objectRow{Repo: repo, OID: string(o), PackOID: string(packOID), NodeID: nodes[0]}
+			}
+			if ierr := txq(tx).Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(objRows, sqlChunk).Error; ierr != nil {
+				return ierr
+			}
+		}
+		if live {
+			owned = true
+			return nil
+		}
+		var n int64
+		if cerr := txq(tx).Model(&objectRow{}).
+			Where("repo = ? AND pack_oid = ?", repo, string(packOID)).Count(&n).Error; cerr != nil {
+			return cerr
+		}
+		if n == 0 {
+			// The repository already had every object: nothing names the
+			// pack. It is not the repository's, and no longer staged — the
+			// caller takes its bytes back.
+			return txq(tx).Where("repo = ? AND pack_oid = ?", repo, string(packOID)).Delete(&packNodeRow{}).Error
+		}
+		if perr := txq(tx).Clauses(clause.OnConflict{DoNothing: true}).
+			Create(&packRow{Repo: repo, PackOID: string(packOID)}).Error; perr != nil {
+			return perr
+		}
+		owned = true
+		return nil
+	})
+	return owned, err
+}
+
+func (s *SQLMetaStore) DropStagedPack(ctx context.Context, repo string, packOID model.OID) error {
+	return s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.ormFenceReject(tx, repo); err != nil {
+			return err
+		}
+		var one int
+		switch err := txq(tx).Model(&packRow{}).Select("1").
+			Where("repo = ? AND pack_oid = ?", repo, string(packOID)).Limit(1).Row().Scan(&one); {
+		case err == nil:
+			return fmt.Errorf("%w: %s/%s", ErrPackNotStaged, repo, packOID)
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return err
+		}
+		for _, m := range []any{&objectRow{}, &packNodeRow{}} {
+			if err := txq(tx).Where("repo = ? AND pack_oid = ?", repo, string(packOID)).Delete(m).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *SQLMetaStore) StagedPacks(ctx context.Context, repo string) ([]model.OID, error) {
+	var oids []string
+	err := s.orm.WithContext(ctx).Raw(
+		"SELECT DISTINCT n.pack_oid FROM pack_nodes n LEFT JOIN packs p ON p.repo = n.repo AND p.pack_oid = n.pack_oid WHERE n.repo = ? AND p.pack_oid IS NULL",
+		repo).Scan(&oids).Error
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(oids)
+	out := make([]model.OID, len(oids))
+	for i, o := range oids {
+		out[i] = model.OID(o)
+	}
+	return out, nil
 }
 
 func (s *SQLMetaStore) SetPlacement(ctx context.Context, repo string, replicas int) error {

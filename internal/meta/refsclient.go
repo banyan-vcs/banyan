@@ -366,6 +366,40 @@ func (m *RemoteMeta) DropPack(ctx context.Context, repo string, packOID model.OI
 	return err
 }
 
+// StagePack stages a received pack. A refs service from before staging has
+// no such endpoint: for it the pack is registered outright, as every pack
+// used to be, and staged answers false — the caller settles nothing.
+// Gateways upgrade before refs (docs/storage/ha.md §9), so pushes go
+// through here until refs follows.
+func (m *RemoteMeta) StagePack(ctx context.Context, repo string, packOID model.OID, objects []model.OID, nodes []string) (bool, error) {
+	_, err := rpc(ctx, m.Refs, epStagePack, putPackReq{packReq{repo, packOID}, objects, nodes})
+	if err == nil {
+		return true, nil
+	}
+	if !answered(err, http.StatusNotFound) {
+		return false, err
+	}
+	return false, m.PutPack(ctx, repo, packOID, objects, nodes)
+}
+
+func (m *RemoteMeta) CommitPack(ctx context.Context, repo string, packOID model.OID, objects []model.OID) (bool, error) {
+	out, err := rpc(ctx, m.Refs, epCommitPack, commitPackReq{packReq{repo, packOID}, objects})
+	return out.Owned, err
+}
+
+func (m *RemoteMeta) DropStagedPack(ctx context.Context, repo string, packOID model.OID) error {
+	_, err := rpc(ctx, m.Refs, epDropStagedPack, packReq{repo, packOID})
+	return err
+}
+
+func (m *RemoteMeta) StagedPacks(ctx context.Context, repo string) ([]model.OID, error) {
+	out, err := rpc(ctx, m.Refs, epStagedPacks, repoReq{repo})
+	if answered(err, http.StatusNotFound) {
+		return nil, nil // a refs service from before staging has none
+	}
+	return out.Objects, err
+}
+
 func (m *RemoteMeta) SetPackNodes(ctx context.Context, repo string, packOID model.OID, nodes []string) error {
 	_, err := rpc(ctx, m.Refs, epSetPackNodes, setPackNodesReq{packReq{repo, packOID}, nodes})
 	return err

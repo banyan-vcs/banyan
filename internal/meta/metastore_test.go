@@ -83,6 +83,7 @@ func TestMetaStoreConformance(t *testing.T) {
 			m, done := o(t)
 			defer done()
 			runMetaConformance(t, m)
+			runStagedPacks(t, m)
 			tr, ok := m.(TokenRegistry)
 			if !ok {
 				t.Fatal("metadata-owning store must implement TokenRegistry")

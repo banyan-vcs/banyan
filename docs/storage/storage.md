@@ -238,9 +238,14 @@ receive-pack 收到 (ref 命令行, pack 流)
      不解算不驻内存；随机 R 副本）；节点侧同样窗口化——
      PUT 请求体直接流式落盘（临时文件 + 滑动窗口哈希校验 trailer
      + OID 同一性 + Content-Length 核对，原子 rename）   ← 不解散！
+     落地后暂存（docs/storage/distribution.md §5）：登记持有者与
+     对象位置（仓库已定位的对象不动），不登记 pack 行——策略门与
+     钩子读得到新对象，repack、补副本、裁剪看不见它
   ⑤ 元数据事务（WAL 单写者）：
-       ObjectIndex 批量 upsert（oids → 新 pack）
        Timelines head CAS 前进
+     暂存的包在首个引用落地之前转正：补 pack 行，对象行里指向暂存
+     包的转过来，指向已有 pack 的不动。策略门拒绝、或没有一个引用
+     落地，就收回：删登记、删文件
   ⑥ commit/tree 索引惰性回填：首次读取时从 idx 偏移按需解压
      （CommitInfo/TreeEntries 的 miss→解包→回填路径）；
      整包解码缓存不预热——大仓导入的常驻内存 ∝ 对象数元数据

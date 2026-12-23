@@ -109,6 +109,10 @@ func probeEnvelopes(t *testing.T, ms meta.MetaStore) {
 		{"list-timeline-tips empty", "/internal/meta/list-timeline-tips", `{"repo":"none"}`},
 		{"set-placement", "/internal/meta/set-placement", `{"repo":"r","replicas":2}`},
 		{"get-placement", "/internal/meta/get-placement", `{"repo":"r"}`},
+		{"stage-pack", "/internal/meta/stage-pack", `{"repo":"r","pack_oid":"sp","objects":["o9"],"nodes":["n1"]}`},
+		{"commit-pack", "/internal/meta/commit-pack", `{"repo":"r","pack_oid":"sp","objects":["o9"]}`},
+		{"drop-staged-pack", "/internal/meta/drop-staged-pack", `{"repo":"r","pack_oid":"sp"}`},
+		{"staged-packs", "/internal/meta/staged-packs", `{"repo":"r"}`},
 		{"undecodable body", "/internal/meta/get-repo", `{repo`},
 	}
 	// Baseline taken from the hand-written handlers before the endpoint
@@ -176,6 +180,10 @@ func probeEnvelopes(t *testing.T, ms meta.MetaStore) {
 		"list-timeline-tips empty":    "200 timelines",
 		"set-placement":               "200 ok",
 		"get-placement":               "200 replicas",
+		"stage-pack":                  "200 ok",
+		"commit-pack":                 "200 owned",
+		"drop-staged-pack":            "409 PACK_NOT_STAGED",
+		"staged-packs":                "200 objects",
 		"undecodable body":            "500 INTERNAL",
 	}
 

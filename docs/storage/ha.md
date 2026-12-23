@@ -249,29 +249,36 @@ reconciler 只收敛**注册表认领的**字节；没有行背书的字节—�
 落地、trim 删失败残留、被删仓库的不可变键（hashed，docs/storage/storage.md §6 "until
 fleet GC" 的承诺）、rename 旧名目录（named）、崩溃落地的 `.put-*` 残
 片——此前无人回收。`Reconciler.SweepOnce` 补上这条清扫通道（驱动端点
-`POST /internal/sweep {"min_age_sec":n,"dry_run":b}`，逐节点两阶段，
-全部以注册表为基准）：
+`POST /internal/sweep {"min_age_sec":n,"dry_run":b}`，先收暂存、再逐节点
+两阶段，全部以注册表为基准）：
 
+- **暂存阶段**（2026-12-23）：receive-pack 暂存的包（docs/storage/distribution.md §5）
+  只有持有者行、没有 pack 行，是推送死在落地之前留下的登记，没有别的
+  路径来收它。每个持有者上的文件都没有了、或都过了 grace，就收回它的
+  登记，文件由 pack 阶段按未登记接着收。先登记后文件：反过来的话，中
+  间时刻转正的包带着登记、文件已经没了。任一持有者上还有 grace 内的
+  文件，两个阶段都不动它。
 - **整键阶段**：节点列出自身存储键（`GET /internal/keys`；named 一层
   目录、hashed 四层 fanout），键不被任何仓库行解析（经 Addressing）
   → 键内无新文件时整键删除。乱序安全：仓库行先于其键下任何字节存在。
 - **pack 阶段**：活键内逐 pack（`GET /internal/pack/list`，带 mtime）
   对照注册表——注册表不认识，或认识但持有集**不含本节点**（trim 的
-  删失败残留）→ 删除。
+  删失败残留）→ 删除。暂存中的包不在此列。
 - **tmp 清理**：`.put-*` 残片按同 grace 移除（tmp+rename 落盘协议的
   碎片侧）。
 
-**在途保护靠 grace 而非围栏**：字节落地→注册是同一次顺序调用链
-（毫秒级），`MinAge`（默认 1 小时）对它有约 5 个数量级的余量——比在
-清扫路径上引入写围栏便宜且足够。风险声明（诚实）：若单次 push 的落地
-到注册被外部拖延超过 grace（极端 GC 停顿/网络分区恰好跨节点），清扫
-可能误删其已落地字节；此时注册照常完成，读走副本 fallback，reconciler
-下一轮补齐副本——不丢 ACK，只多一次复制。
+**在途保护靠 grace 而非围栏**：字节落地→登记是同一次顺序调用链
+（毫秒级），暂存的包从落地到推送落地要跨过策略门（含钩子），`MinAge`
+（默认 1 小时）对两者都有数量级上的余量——比在清扫路径上引入写围栏便
+宜且足够。风险声明（诚实）：推送在暂存之后被拖过 grace，它暂存的包会
+被收回。这时推送转正失败，引用答 `ng`（`ingest: pack not found`），客
+户端重试；引用不会指向已被清走的字节。
 
 回归：`TestHAFleetSweepOrphans`（孤儿 pack/去持有化残留/整键幽灵/
 tmp 残片全清，grace 内新文件保留，dry-run 只计数，活数据 clone+fsck
 无损）、`TestHAFleetSweepHashedDeletedRepo`（hashed 删除仓库的键全节
-点回收，存活仓库键不动且可 clone）。
+点回收，存活仓库键不动且可 clone）、`TestHADeclinedPushLeavesNoBytes`
+（暂存包 grace 内不动，过期后 dry-run 只计数、真跑先收登记后收文件）。
 
 ## 9. 配置形态（banyan.yaml）
 
