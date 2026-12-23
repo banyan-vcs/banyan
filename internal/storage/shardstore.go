@@ -390,62 +390,87 @@ func (s *ObjectService) IngestPack(ctx context.Context, repo string, packBytes [
 // cache stays cold and commit/tree indexes back-fill lazily on first touch
 // (CommitInfo/TreeEntries), so a multi-hundred-GB import costs the same
 // resident window as a small push.
+//
+// The pack becomes the repository's at once. A push that still has policy
+// gates to pass stages instead (StagePackFile), so that a decline can take
+// the bytes back; this is for the callers with no gate behind them — an
+// import, a bundle — and for repack, whose merged pack must take over the
+// rows of the shards it replaces.
 func (s *ObjectService) IngestPackFile(ctx context.Context, repo, path string, size int64) (model.OID, error) {
-	f, err := os.Open(path)
+	scan, err := s.scanSpool(path, size)
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
-	obs := &idxObserver{}
-	parser, err := packfile.NewParser(packfile.NewScanner(f), obs)
-	if err != nil {
-		return "", err
-	}
-	checksum, err := parser.Parse()
-	if err != nil {
-		return "", fmt.Errorf("scan pack: %w", err)
-	}
-	// Shape gate (see IngestPack): one extra sequential pass over the
-	// freshly spooled file — page-cache hot — rejects a stream whose entry
-	// count overshoots its header before registration makes it load-bearing.
-	if serr := VerifyPackShapeStream(f, size); serr != nil {
-		return "", fmt.Errorf("scan pack: %w", serr)
-	}
-	if len(obs.order) == 0 {
-		// A zero-object pack is legal wire traffic: the client pushes refs
-		// whose objects the server already holds and git sends the empty
-		// pack anyway. Nothing to place or register.
-		return model.OID(checksum.String()), nil
-	}
-	packOID := model.OID(checksum.String())
-
-	var idxBytes []byte
-	if len(obs.offsets) == len(obs.order) {
-		if b, err := EncodeIdx(s.Algo, packOID, obs.offsets, obs.crcs); err == nil {
-			idxBytes = b
-		} else {
-			log.Printf("ingest %s: idx encode failed (skip): %v", repo, err)
-		}
+	if scan.empty {
+		return scan.packOID, nil
 	}
 	key, kerr := s.storeKey(ctx, repo)
 	if kerr != nil {
 		return "", kerr
 	}
 	open := func() (io.ReadCloser, error) { return os.Open(path) }
-	confirmed, err := s.Backend.PutPackStream(ctx, key, packOID, size, open, idxBytes)
+	confirmed, err := s.Backend.PutPackStream(ctx, key, scan.packOID, size, open, scan.idxBytes)
 	if err != nil {
 		return "", err
 	}
-	s.packs.rememberSize(repo, packOID, size)
-	if err := s.Meta.PutPack(ctx, repo, packOID, obs.order, confirmed); err != nil {
+	s.packs.rememberSize(repo, scan.packOID, size)
+	if err := s.Meta.PutPack(ctx, repo, scan.packOID, scan.order, confirmed); err != nil {
 		return "", err
 	}
 	// packOrder feeds ExactPackHit; the decoded-pack cache stays cold by
 	// design (see the doc note above).
-	s.packs.recordOrder(repo, packOID, obs.order)
+	s.packs.recordOrder(repo, scan.packOID, scan.order)
 	mIngestPacks.With().Inc()
 	mIngestBytes.With().Add(size)
-	return packOID, nil
+	return scan.packOID, nil
+}
+
+// spoolScan is what one pass over a spooled pack file yields.
+type spoolScan struct {
+	packOID  model.OID
+	order    []model.OID
+	idxBytes []byte // nil when the scan could not index the pack
+	// empty: a zero-object pack. It is legal wire traffic — the client
+	// pushes refs whose objects the server already holds and git sends the
+	// empty pack anyway — with nothing to place or register.
+	empty bool
+}
+
+// scanSpool makes the one metadata-only pass over a spooled pack file.
+func (s *ObjectService) scanSpool(path string, size int64) (spoolScan, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return spoolScan{}, err
+	}
+	defer f.Close()
+	obs := &idxObserver{}
+	parser, err := packfile.NewParser(packfile.NewScanner(f), obs)
+	if err != nil {
+		return spoolScan{}, err
+	}
+	checksum, err := parser.Parse()
+	if err != nil {
+		return spoolScan{}, fmt.Errorf("scan pack: %w", err)
+	}
+	// Shape gate (see IngestPack): one extra sequential pass over the
+	// freshly spooled file — page-cache hot — rejects a stream whose entry
+	// count overshoots its header before registration makes it load-bearing.
+	if serr := VerifyPackShapeStream(f, size); serr != nil {
+		return spoolScan{}, fmt.Errorf("scan pack: %w", serr)
+	}
+	out := spoolScan{packOID: model.OID(checksum.String()), order: obs.order}
+	if len(obs.order) == 0 {
+		out.empty = true
+		return out, nil
+	}
+	if len(obs.offsets) == len(obs.order) {
+		if b, err := EncodeIdx(s.Algo, out.packOID, obs.offsets, obs.crcs); err == nil {
+			out.idxBytes = b
+		} else {
+			log.Printf("ingest %s: idx encode failed (skip): %v", path, err)
+		}
+	}
+	return out, nil
 }
 
 // ExactPackHit implements the hot-path whole-pack direct serve (docs/storage/storage.md §5):
@@ -579,7 +604,10 @@ func (s *ObjectService) OpenPackStream(ctx context.Context, repo string, packOID
 // behind the full-clone budget (docs/operations/performance.md §6) and the hook payload's
 // repo_bytes field (docs/gateway/git-compat.md §7). Sizes are content-immutable and
 // probe-cached (ingest primes them), so after the first ask this is map
-// lookups over the pack registry.
+// lookups over the pack registry. A staged pack is not one of the
+// repository's and is not counted: it is not what a clone would transfer,
+// and it may still be taken back. The push that staged it adds the pack's
+// bytes to its own hook payload (StagedPack.PendingBytes).
 func (s *ObjectService) RepoBytes(ctx context.Context, repo string) (int64, error) {
 	packs, err := s.Meta.ListPacks(ctx, repo)
 	if err != nil {

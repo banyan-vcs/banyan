@@ -201,9 +201,10 @@ func (r *Reconciler) nodeKey(ctx context.Context, repo string) string {
 // SweepOptions tunes one fleet-sweep pass (docs/storage/ha.md §8.7).
 type SweepOptions struct {
 	// MinAge protects in-flight writes: a byte-land → register span is one
-	// sequential call chain measured in milliseconds, while a sweep pass is
+	// sequential call chain measured in milliseconds, a staged pack spans
+	// its push's gates (hooks included) before it lands, and a sweep pass is
 	// an operator/batch concern — files younger than MinAge are never
-	// touched. The default (an hour) buys ~5 orders of magnitude of margin.
+	// touched. The default (an hour) buys orders of magnitude of margin.
 	MinAge time.Duration
 	// DryRun reports what a pass would reclaim without deleting.
 	DryRun bool
@@ -213,6 +214,9 @@ type SweepOptions struct {
 type SweepResult struct {
 	KeysDropped  int `json:"keys_dropped"`  // whole storage keys removed (deleted/renamed-away repos)
 	PacksDropped int `json:"packs_dropped"` // unregistered or unheld packs removed
+	// StagedDropped counts staged packs whose registration was taken back
+	// (their files are counted in PacksDropped like any unregistered pack's).
+	StagedDropped int `json:"staged_dropped"`
 	// Failed counts per-node sweep errors (a node listing badly does not
 	// stop the rest of the fleet).
 	Failed int `json:"failed"`
@@ -226,8 +230,14 @@ func (o *SweepOptions) fill() {
 
 // SweepOnce reclaims orphan bytes across the fleet (docs/storage/ha.md §8.7) — the GC
 // arm the reconciler never had: bytes a registry row no longer vouches for.
-// Two phases per node, registry-driven:
+// Staged packs first, then two phases per node, registry-driven:
 //
+//	staged:      a staged pack (docs/storage/distribution.md §5) with no file
+//	             younger than the grace on any holder belongs to a push that
+//	             is not coming back for it — its rows go first, and the pack
+//	             phase collects its files as unregistered. The other order
+//	             would leave a committed pack whose bytes are gone. A staged
+//	             pack with a young file is left alone by both phases.
 //	whole-key:   a storage key no live repo resolves to (a deleted repo —
 //	             hashed keeps its immutable key; named keeps its directory —
 //	             or a rename laggard) is removed whole. Safe unordered: a
@@ -267,6 +277,7 @@ func (r *Reconciler) SweepOnce(ctx context.Context, opt SweepOptions) SweepResul
 	}
 
 	cutoff := time.Now().Add(-opt.MinAge)
+	stagedByRepo := r.sweepStaged(ctx, repos, healthy, cutoff, opt, &res)
 	for _, n := range healthy {
 		keys, err := r.client(n.Addr).ListKeys(ctx)
 		if err != nil {
@@ -311,7 +322,11 @@ func (r *Reconciler) SweepOnce(ctx context.Context, opt SweepOptions) SweepResul
 				}
 				registry[p.PackOID] = holders
 			}
+			staged := stagedByRepo[repo]
 			for _, e := range packs {
+				if staged[e.OID] {
+					continue // staged and not stale: its push may still land it
+				}
 				if !time.Unix(e.ModUnix, 0).Before(cutoff) {
 					continue // younger than the grace: possibly in flight
 				}
@@ -345,6 +360,99 @@ func newestOf(packs []storage.NodePackEntry) time.Time {
 		}
 	}
 	return t
+}
+
+// sweepStaged takes back the registration of the staged packs no push is
+// coming back for: every holder's file gone or past the grace
+// (docs/storage/distribution.md §5). A push that dies between staging and
+// landing leaves rows that locate objects no ref names, and nothing else
+// removes them. Returns the staged packs that stay, by repo, for the pack
+// phase to leave alone.
+func (r *Reconciler) sweepStaged(ctx context.Context, repos []meta.RepoInfo, healthy []meta.NodeInfo,
+	cutoff time.Time, opt SweepOptions, res *SweepResult) map[string]map[model.OID]bool {
+	nodes := map[string]meta.NodeInfo{}
+	for _, n := range healthy {
+		nodes[n.ID] = n
+	}
+	stay := map[string]map[model.OID]bool{}
+	for _, info := range repos {
+		staged, err := r.Meta.StagedPacks(ctx, info.ID)
+		if err != nil {
+			log.Printf("sweep %s: staged packs: %v", info.ID, err)
+			res.Failed++
+			continue
+		}
+		if len(staged) == 0 {
+			continue
+		}
+		key, kerr := r.Addressing.Key(ctx, info.ID)
+		keep := map[model.OID]bool{}
+		for _, oid := range staged {
+			if kerr != nil {
+				keep[oid] = true // the key is not resolved: nothing to judge by
+				continue
+			}
+			stale, serr := r.stagedIsStale(ctx, info.ID, key, oid, nodes, cutoff)
+			if serr != nil {
+				log.Printf("sweep %s %s: staged pack: %v", info.ID, oid, serr)
+				res.Failed++
+			}
+			if !stale {
+				// A holder still has a young file: its push may land it.
+				keep[oid] = true
+				continue
+			}
+			if !opt.DryRun {
+				if err := r.Meta.DropStagedPack(ctx, info.ID, oid); err != nil {
+					if !errors.Is(err, meta.ErrPackNotStaged) {
+						log.Printf("sweep %s %s: drop staged pack: %v", info.ID, oid, err)
+						res.Failed++
+					}
+					// Committed meanwhile — a ref may name it — or not
+					// taken back: either way the pack phase leaves its
+					// files alone.
+					keep[oid] = true
+					continue
+				}
+			}
+			res.StagedDropped++
+		}
+		if len(keep) > 0 {
+			stay[info.ID] = keep
+		}
+	}
+	return stay
+}
+
+// stagedIsStale reports whether no healthy holder of the staged pack has its
+// file younger than the cutoff. A holder the fleet cannot ask holds nothing
+// as far as it can tell; a holder that answers badly fails the check — the
+// pack stays, and the next pass judges it with the listing in hand.
+func (r *Reconciler) stagedIsStale(ctx context.Context, repo, key string, oid model.OID,
+	nodes map[string]meta.NodeInfo, cutoff time.Time) (bool, error) {
+	info, err := r.Meta.GetPack(ctx, repo, oid)
+	if errors.Is(err, meta.ErrPackNotFound) {
+		return false, nil // taken back since the listing: nothing to judge
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, id := range info.Nodes {
+		n, ok := nodes[id]
+		if !ok {
+			continue
+		}
+		packs, err := r.client(n.Addr).ListRepoPacks(ctx, key)
+		if err != nil {
+			return false, fmt.Errorf("%s: %w", n.ID, err)
+		}
+		for _, e := range packs {
+			if e.OID == oid && time.Unix(e.ModUnix, 0).After(cutoff) {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
 }
 
 // copyPack repairs one pack's replicas without ever holding it: the source

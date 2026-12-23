@@ -209,29 +209,60 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 		defer os.Remove(spoolPath)
 	}
 
-	// Streaming ingest (error if no pack yet non-delete updates exist):
-	// one metadata-only scan of the spooled file, streaming placement to
-	// storage, lazy index back-fill on first read.
+	// The pack is placed and readable, and staged rather than already the
+	// repository's (docs/storage/distribution.md §5): the gates below, and
+	// the hooks they run, read its objects through requests of their own. It
+	// becomes the repository's right before the first ref that lands, and a
+	// push none of whose refs land takes it back — git's quarantine.
+	var staged *storage.StagedPack
 	if spoolPath != "" {
-		if _, err := s.Objects.IngestPackFile(ctx, vr.Repo, spoolPath, spoolSize); err != nil {
-			fail("ingest: " + err.Error())
+		p, serr := s.Objects.StagePackFile(ctx, vr.Repo, spoolPath, spoolSize)
+		if serr != nil {
+			fail("ingest: " + serr.Error())
 			return nil
 		}
+		staged = p
 	}
 
-	hookBytes, declined := s.pushPolicyGate(ctx, id, vr, updates, spoolSize, out)
+	hookBytes, declined := s.pushPolicyGate(ctx, id, vr, updates, spoolSize, staged, out)
 	if declined {
+		s.takeBack(ctx, vr, staged)
 		return nil
 	}
 
 	// Per-ref validation + head CAS. Branch rules are judged per ref; the
 	// gate's inputs are read once here.
 	gate := s.loadPushRules(ctx, id, vr)
-	applied := s.applyPushUpdates(ctx, id, vr, updates, hookBytes, gate, out)
+	applied := s.applyPushUpdates(ctx, id, vr, updates, hookBytes, gate, out, staged)
+	if len(applied) == 0 {
+		s.takeBack(ctx, vr, staged)
+	}
 
 	s.reportPush(ctx, id, vr, hookBytes, applied)
 	_ = WriteFlush(out)
 	return nil
+}
+
+// land commits the push's staged pack: the ref about to be written names
+// its objects, and they must be the repository's first. Nothing to do for
+// a push with no pack (deletions) or one already landed.
+func landStaged(ctx context.Context, staged *storage.StagedPack) error {
+	if staged == nil {
+		return nil
+	}
+	return staged.Commit(ctx)
+}
+
+// takeBack drops the staged pack of a push that landed nothing.
+func (s *Server) takeBack(ctx context.Context, vr VirtualRepo, staged *storage.StagedPack) {
+	if staged == nil {
+		return
+	}
+	if err := staged.Drop(ctx); err != nil {
+		// The registry still stages it: the sweep's stale-staging pass
+		// collects it (docs/storage/ha.md §8.7).
+		log.Printf("receive-pack %s%s: take back %s: %v", vr.Repo, vr.Sub, staged.OID(), err)
+	}
 }
 
 // pushPolicyGate runs the whole-push gates before any ref moves (the
@@ -242,10 +273,13 @@ func (s *Server) finishPush(ctx context.Context, id auth.Identity, br *bufio.Rea
 // dies). A decline answers declineReceipt and ends the push; it reaches
 // neither the local update hooks nor the /pre_receive counter pair (the
 // paired DECR lives in the post-receive below). Returns the repo byte
-// count the hook payloads carry.
-func (s *Server) pushPolicyGate(ctx context.Context, id auth.Identity, vr VirtualRepo, updates []refUpdate, spoolSize int64, out *bufWriter) (hookBytes int64, declined bool) {
+// count the hook payloads carry: the repository's packs, plus the push's
+// own pack while it is still staged — on storage, not one of the
+// repository's yet, and the size a hook judges the push by.
+func (s *Server) pushPolicyGate(ctx context.Context, id auth.Identity, vr VirtualRepo, updates []refUpdate, spoolSize int64, staged *storage.StagedPack, out *bufWriter) (hookBytes int64, declined bool) {
+	hookBytes = staged.PendingBytes()
 	if b, berr := s.Objects.RepoBytes(ctx, vr.Repo); berr == nil {
-		hookBytes = b
+		hookBytes += b
 	}
 	if aerr := s.gitlabAllowed(ctx, vr, updates, spoolSize); aerr != nil {
 		declineReceipt(out, updates, strings.ReplaceAll(aerr.Error(), "\n", " "))
@@ -261,9 +295,19 @@ func (s *Server) pushPolicyGate(ctx context.Context, id auth.Identity, vr Virtua
 
 // applyPushUpdates is the per-ref apply phase: report-status mandates the
 // first pkt "unpack ok", followed by per-ref statuses (mirrors
-// receive-pack.c). Returns the applied set.
-func (s *Server) applyPushUpdates(ctx context.Context, id auth.Identity, vr VirtualRepo, updates []refUpdate, hookBytes int64, gate *pushRules, out *bufWriter) (applied []refUpdate) {
+// receive-pack.c). Returns the applied set. The push's staged pack becomes
+// the repository's right before the first ref that lands.
+func (s *Server) applyPushUpdates(ctx context.Context, id auth.Identity, vr VirtualRepo, updates []refUpdate, hookBytes int64, gate *pushRules, out *bufWriter, staged *storage.StagedPack) (applied []refUpdate) {
 	_ = WritePacket(out, []byte("unpack ok\n"))
+	// land is called at every point a ref is about to be written. A pack
+	// whose staging was taken back fails the ref that needed it.
+	land := func(ref string) bool {
+		if err := landStaged(ctx, staged); err != nil {
+			writeNG(out, ref, "ingest: "+err.Error())
+			return false
+		}
+		return true
+	}
 	for _, u := range updates {
 		// Ref namespaces: refs/heads/* are branch timelines (weave on read);
 		// any other refs/<ns>/<name> (tags, notes, custom) is an auxiliary
@@ -280,7 +324,7 @@ func (s *Server) applyPushUpdates(ctx context.Context, id auth.Identity, vr Virt
 			// parent's ref space so whole-repo front ends (GitLab) can use
 			// it with one URL and one credential.
 			if strings.HasPrefix(u.Name, projectionRefPrefix) {
-				s.reportProjectionPush(ctx, out, id, vr, u, hookBytes, gate, &applied)
+				s.reportProjectionPush(ctx, out, id, vr, u, hookBytes, gate, &applied, land)
 				continue
 			}
 			if s.Auth != nil && !s.Auth.CanPush(id, vr.Repo, string(vr.Sub), "") {
@@ -291,7 +335,7 @@ func (s *Server) applyPushUpdates(ctx context.Context, id auth.Identity, vr Virt
 				writeNG(out, u.Name, strings.ReplaceAll(herr.Error(), "\n", " "))
 				continue
 			}
-			if s.handleAuxRefUpdate(ctx, out, vr, u.Old, u.New, u.Name) {
+			if s.handleAuxRefUpdate(ctx, out, vr, u.Old, u.New, u.Name, land) {
 				applied = append(applied, u)
 			}
 			continue
@@ -358,6 +402,9 @@ func (s *Server) applyPushUpdates(ctx context.Context, id auth.Identity, vr Virt
 			// per-timeline FIFO and divergent chains converge server-side;
 			// otherwise the pre-M4 adopt path runs inline.
 			if s.Convergence {
+				if !land(u.Name) {
+					continue
+				}
 				res := s.runSubtreeJob(ctx, vr, name, u.Old, u.New, gate)
 				if res.err != nil {
 					writeNG(out, u.Name, res.err.Error())
@@ -366,6 +413,9 @@ func (s *Server) applyPushUpdates(ctx context.Context, id auth.Identity, vr Virt
 				_ = WritePacket(out, []byte("ok "+u.Name+"\n"))
 				applied = append(applied, u)
 				s.warmView(vr.Repo, vr.Sub, name)
+				continue
+			}
+			if !land(u.Name) {
 				continue
 			}
 			if aerr := s.adoptSubtreePush(ctx, vr, name, u.Old, u.New, gate); aerr != nil {
@@ -395,6 +445,9 @@ func (s *Server) applyPushUpdates(ctx context.Context, id auth.Identity, vr Virt
 				continue
 			}
 			expected = st.Head
+		}
+		if !land(u.Name) {
+			continue
 		}
 		if err := s.Meta.CASHead(ctx, tl, expected, u.New); err != nil {
 			writeNG(out, u.Name, err.Error())
@@ -509,8 +562,9 @@ func (s *Server) hookUpdates(list []refUpdate) []hookUpdateInfo {
 // the subtree view's default (what the /tree/<dir> face pushes), and every
 // guard of that path applies — per-directory auth policy, update hooks,
 // rollback protection, upward assembly. Deletions and nested paths are
-// declined with the same semantics the /tree/ face has.
-func (s *Server) reportProjectionPush(ctx context.Context, out *bufWriter, id auth.Identity, vr VirtualRepo, u refUpdate, hookBytes int64, gate *pushRules, applied *[]refUpdate) {
+// declined with the same semantics the /tree/ face has. land commits the
+// push's staged pack before the timeline is written.
+func (s *Server) reportProjectionPush(ctx context.Context, out *bufWriter, id auth.Identity, vr VirtualRepo, u refUpdate, hookBytes int64, gate *pushRules, applied *[]refUpdate, land func(ref string) bool) {
 	dir, ok := projectionRefPath(u.Name)
 	if !ok {
 		_ = WritePacket(out, []byte("ng "+u.Name+" projection refs address one top-level directory (refs/banyan/tree/<dir>)\n"))
@@ -548,6 +602,9 @@ func (s *Server) reportProjectionPush(ctx context.Context, out *bufWriter, id au
 		_ = WritePacket(out, []byte("ng "+u.Name+" "+strings.ReplaceAll(herr.Error(), "\n", " ")+"\n"))
 		return
 	}
+	if !land(u.Name) {
+		return
+	}
 	if s.Convergence {
 		if res := s.runSubtreeJob(ctx, subVR, branch, u.Old, u.New, gate); res.err != nil {
 			_ = WritePacket(out, []byte("ng "+u.Name+" "+res.err.Error()+"\n"))
@@ -567,8 +624,9 @@ func (s *Server) reportProjectionPush(ctx context.Context, out *bufWriter, id au
 // annotated tags point at tag objects, lightweight tags at commits. The
 // timeline name IS the full ref name; the head is the raw OID with no
 // derived-view semantics; deletion mirrors the branch path's expected
-// mapping (the advertised value equals the stored head).
-func (s *Server) handleAuxRefUpdate(ctx context.Context, out *bufWriter, vr VirtualRepo, old, newHead model.OID, refName string) bool {
+// mapping (the advertised value equals the stored head). A ref that names
+// an object lands the push's staged pack first; a deletion needs none.
+func (s *Server) handleAuxRefUpdate(ctx context.Context, out *bufWriter, vr VirtualRepo, old, newHead model.OID, refName string, land func(ref string) bool) bool {
 	if !vr.Sub.IsRoot() {
 		_ = WritePacket(out, []byte("ng "+refName+" auxiliary refs only supported in the root repo\n"))
 		return false
@@ -579,6 +637,9 @@ func (s *Server) handleAuxRefUpdate(ctx context.Context, out *bufWriter, vr Virt
 		// already-stored object).
 		if _, _, rerr := s.Objects.Raw(ctx, vr.Repo, newHead); rerr != nil {
 			_ = WritePacket(out, []byte("ng "+refName+" target object missing\n"))
+			return false
+		}
+		if !land(refName) {
 			return false
 		}
 	}

@@ -190,6 +190,36 @@ type PackRegistry interface {
 	// holder swap after re-replication / trim — docs/storage/ha.md §8.3). The pack must
 	// already be registered.
 	SetPackNodes(ctx context.Context, repo string, packOID model.OID, nodes []string) error
+
+	// StagePack places a received pack where every request can read it and
+	// no maintenance touches it (docs/storage/distribution.md §5): its
+	// holders are recorded and its objects are located, but the pack is not
+	// one of the repository's — ListPacks does not name it, so repack,
+	// replication and trimming leave it alone — until CommitPack or
+	// DropStagedPack settles it. An object the repository already locates
+	// keeps its row: a pack that is dropped later must not take a live
+	// location with it. staged answers false when the pack was registered
+	// outright instead — a refs service from before staging knows no other
+	// way, and the caller then settles nothing.
+	StagePack(ctx context.Context, repo string, packOID model.OID, objects []model.OID, nodes []string) (staged bool, err error)
+	// CommitPack makes a staged pack one of the repository's. Objects of the
+	// pack whose row still points at a staged pack take this pack instead —
+	// a staged pack can be dropped, and a ref about to land must not name
+	// its objects — and rows that point at the repository's own packs stay.
+	// owned reports whether any row names the pack afterwards. A pack every
+	// object of which the repository already had owns none: the registry
+	// keeps nothing of it — not the repository's, no longer staged — and the
+	// caller takes its bytes back. A pack that was dropped answers
+	// ErrPackNotFound; one committed already is left as it is and owns.
+	CommitPack(ctx context.Context, repo string, packOID model.OID, objects []model.OID) (owned bool, err error)
+	// DropStagedPack forgets a staged pack: its holders and the object rows
+	// that point at it. Those rows name objects no pack of the repository
+	// has — CommitPack moved the rest — so nothing left behind loses a
+	// location. A pack that is the repository's is refused (ErrPackNotStaged):
+	// a ref may name it.
+	DropStagedPack(ctx context.Context, repo string, packOID model.OID) error
+	// StagedPacks lists the packs staged and not yet committed or dropped.
+	StagedPacks(ctx context.Context, repo string) ([]model.OID, error)
 }
 
 // PlacementStore is the per-repo replica target (docs/storage/ha.md §3/§6): 0 or a
@@ -318,6 +348,8 @@ var (
 	ErrRepoExists      = fmt.Errorf("repo already exists")
 	ErrTimelineUnknown = fmt.Errorf("timeline unknown")
 	ErrPackNotFound    = fmt.Errorf("pack not found")
+	// ErrPackNotStaged: DropStagedPack met a pack that is the repository's.
+	ErrPackNotStaged = fmt.Errorf("pack is not staged")
 	// ErrRepoRenaming: a rename fence covers this name (docs/storage/storage.md §6b) — the
 	// caller retries; pushes surface it as a retryable failure so the client
 	// re-negotiates under the settled name.

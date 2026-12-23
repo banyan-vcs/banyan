@@ -23,6 +23,7 @@ func TestWireMetaStoreConformance(t *testing.T) {
 			run  func(*testing.T, meta.MetaStore)
 		}{
 			{"store", meta.RunConformance},
+			{"staged packs", meta.RunStagedPacks},
 			{"branch rules", func(t *testing.T, m meta.MetaStore) { meta.RunBranchRules(t, m.(meta.BranchRuleStore)) }},
 			{"repo hierarchy", meta.RunRepoHierarchy},
 			{"rename fence", meta.RunRenameFence},
