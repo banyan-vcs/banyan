@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -53,6 +54,24 @@ func NewNodeClient(addr string) *NodeClient {
 
 // --- the one request path every call takes ---
 
+// StatusError is an answer the node gave that the call did not want. The
+// text names the node, the call and the status; Code lets a caller tell
+// one refusal from another — a 404 on the idx endpoint is a node that
+// predates it, a 409 is a refused rename.
+type StatusError struct {
+	Addr   string
+	Op     string
+	Code   int
+	Reason string
+}
+
+func (e *StatusError) Error() string {
+	if e.Reason != "" {
+		return fmt.Sprintf("storage %s %s: status %d: %s", e.Addr, e.Op, e.Code, e.Reason)
+	}
+	return fmt.Sprintf("storage %s %s: status %d", e.Addr, e.Op, e.Code)
+}
+
 // checked hands back the answer once its status is one of want; any other
 // status becomes an error carrying what the node said. op names the call in
 // that error: a bare 409 cannot be told apart from a vanished source and an
@@ -69,10 +88,8 @@ func (n *NodeClient) checked(req *http.Request, op string, want ...int) (*http.R
 	}
 	defer resp.Body.Close()
 	reason, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-	if reason = bytes.TrimSpace(reason); len(reason) > 0 {
-		return nil, fmt.Errorf("storage %s %s: status %d: %s", n.Addr, op, resp.StatusCode, reason)
-	}
-	return nil, fmt.Errorf("storage %s %s: status %d", n.Addr, op, resp.StatusCode)
+	reason = bytes.TrimSpace(reason)
+	return nil, &StatusError{Addr: n.Addr, Op: op, Code: resp.StatusCode, Reason: string(reason)}
 }
 
 // send is checked over a request built from its parts.
@@ -189,24 +206,54 @@ func (n *NodeClient) packURL(repo string, packOID model.OID) string {
 }
 
 func (n *NodeClient) PutPack(ctx context.Context, repo string, packOID model.OID, packBytes, idxBytes []byte) error {
-	return n.put(ctx, repo, packOID, bytes.NewReader(packBytes), 0, idxBytes)
+	return n.put(ctx, repo, packOID, func() (io.Reader, error) { return bytes.NewReader(packBytes), nil }, 0, idxBytes)
 }
 
 // PutPackStream streams the pack body from open() (one pass, no buffering)
 // with ContentLength set so the node can size-check the landing file.
 func (n *NodeClient) PutPackStream(ctx context.Context, repo string, packOID model.OID, size int64, open func() (io.ReadCloser, error), idxBytes []byte) error {
-	src, err := open()
+	return n.put(ctx, repo, packOID, func() (io.Reader, error) { return open() }, size, idxBytes)
+}
+
+// idxHeaderMax is the largest idx still sent in the pack PUT's X-Banyan-Idx
+// header. net/http refuses a request whose headers pass 1 MiB, and an idx
+// v2 is 28 bytes an object before base64 — a pack of some 28,000 objects
+// or more had its whole write refused.
+const idxHeaderMax = 768 << 10
+
+// put lands one pack and its idx on the node. An idx that fits the request
+// header rides it, and one request carries both: the spelling every node
+// has always understood. One that does not is sent as a body to
+// /internal/pack/idx, after the pack. A node that predates that endpoint
+// answers 404 to it; for such a node the pack is sent again with the
+// header, the only transport it has.
+func (n *NodeClient) put(ctx context.Context, repo string, packOID model.OID, open func() (io.Reader, error), size int64, idxBytes []byte) error {
+	h := meta.EncodeIdxHeader(idxBytes)
+	if len(h) <= idxHeaderMax {
+		return n.putOnce(ctx, repo, packOID, open, size, h)
+	}
+	if err := n.putOnce(ctx, repo, packOID, open, size, ""); err != nil {
+		return err
+	}
+	err := n.PutIdx(ctx, repo, packOID, idxBytes)
+	var se *StatusError
+	if err == nil || !errors.As(err, &se) || se.Code != http.StatusNotFound {
+		return err
+	}
+	return n.putOnce(ctx, repo, packOID, open, size, h)
+}
+
+// putOnce sends one pack PUT. A size above zero is declared as
+// Content-Length — the number the node checks its landing file against; a
+// reader that knows its own length declares it for itself.
+func (n *NodeClient) putOnce(ctx context.Context, repo string, packOID model.OID, open func() (io.Reader, error), size int64, idxHeader string) error {
+	body, err := open()
 	if err != nil {
 		return err
 	}
-	defer src.Close()
-	return n.put(ctx, repo, packOID, src, size, idxBytes)
-}
-
-// put lands one pack body on the node. A size above zero is declared as
-// Content-Length — the number the node checks its landing file against; a
-// reader that knows its own length declares it for itself.
-func (n *NodeClient) put(ctx context.Context, repo string, packOID model.OID, body io.Reader, size int64, idxBytes []byte) error {
+	if c, ok := body.(io.Closer); ok {
+		defer c.Close()
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, n.packURL(repo, packOID), body)
 	if err != nil {
 		return err
@@ -214,8 +261,8 @@ func (n *NodeClient) put(ctx context.Context, repo string, packOID model.OID, bo
 	if size > 0 {
 		req.ContentLength = size
 	}
-	if h := meta.EncodeIdxHeader(idxBytes); h != "" {
-		req.Header.Set("X-Banyan-Idx", h)
+	if idxHeader != "" {
+		req.Header.Set("X-Banyan-Idx", idxHeader)
 	}
 	resp, err := n.checked(req, "put "+string(packOID), http.StatusOK)
 	if err != nil {
@@ -224,6 +271,42 @@ func (n *NodeClient) put(ctx context.Context, repo string, packOID model.OID, bo
 	defer resp.Body.Close()
 	io.Copy(io.Discard, resp.Body)
 	return nil
+}
+
+// PutIdx lands a pack's idx beside the pack, as a body. The pack is landed
+// first; the node refuses an idx with no pack under it.
+func (n *NodeClient) PutIdx(ctx context.Context, repo string, packOID model.OID, idxBytes []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, n.idxURL(repo, packOID), bytes.NewReader(idxBytes))
+	if err != nil {
+		return err
+	}
+	resp, err := n.checked(req, "put idx "+string(packOID), http.StatusOK)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, resp.Body)
+	return nil
+}
+
+// GetIdx reads a pack's idx from the node — the half of a pack a replica
+// needs beside the bytes. A node without the idx answers ErrObjectNotFound.
+func (n *NodeClient) GetIdx(ctx context.Context, repo string, packOID model.OID) ([]byte, error) {
+	resp, err := n.send(ctx, http.MethodGet, n.idxURL(repo, packOID), "get idx "+string(packOID), nil,
+		http.StatusOK, http.StatusNotFound)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		io.Copy(io.Discard, resp.Body)
+		return nil, fmt.Errorf("%w: idx of %s on %s", model.ErrObjectNotFound, packOID, n.Addr)
+	}
+	return io.ReadAll(resp.Body)
+}
+
+func (n *NodeClient) idxURL(repo string, packOID model.OID) string {
+	return n.Addr + "/internal/pack/idx?repo=" + url.QueryEscape(repo) + "&oid=" + url.QueryEscape(string(packOID))
 }
 
 // missing is the not-found answer for a pack: the sentinel the fallback

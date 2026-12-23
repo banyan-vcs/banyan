@@ -331,6 +331,8 @@ debug:
 | `/internal/heartbeat` · `/internal/health/nodes` · `/internal/reconcile` · `/internal/authz/policy` · `/internal/meta/*` | 既有平面（docs/storage/ha.md） |
 
 **存储节点内部面**（storenode）：`/internal/pack`（GET 整包/流式）、
+`/internal/pack/idx`（PUT/GET，idx 走请求体：放不进 `/internal/pack` 请求头的
+idx 从这里落盘，补副本也从这里取）、
 `/internal/object`（单对象）、`/internal/pack/list`（带 mtime，sweep 用）、
 `/internal/keys`（节点存储键清单，sweep 用）、`/internal/pack/clean-tmp`、
 `/internal/pack/rename`·`delete-repo`、`/internal/status`。

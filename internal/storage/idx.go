@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -91,6 +92,20 @@ func EncodeIdx(algo model.HashAlgo, packOID model.OID, offsets map[model.OID]uin
 	out = append(out, packRaw...)
 	out = append(out, make([]byte, width)...) // idx 自身 checksum，TODO(M1)
 	return out, nil
+}
+
+// IdxNamesPack reports whether an idx v2 ends with packOID's checksum: the
+// trailer is the pack's checksum followed by the idx's own. It reads the
+// trailer alone — the check a node makes before landing an idx it was
+// handed, without decoding it.
+func IdxNamesPack(idx []byte, algo model.HashAlgo, packOID model.OID) bool {
+	width := algo.RawWidth()
+	if len(idx) < 8+256*4+2*width {
+		return false
+	}
+	packRaw, err := hex.DecodeString(string(packOID))
+	return err == nil && len(packRaw) == width &&
+		bytes.Equal(idx[len(idx)-2*width:len(idx)-width], packRaw)
 }
 
 // DecodeIdx parses an idx v2, resolving the large-offset table (MSB=1 in
