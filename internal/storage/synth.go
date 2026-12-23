@@ -13,6 +13,11 @@ import (
 type synthObject struct {
 	Type model.ObjectType
 	Data []byte
+	// Settled says no flush owes this object a write: it is stored, or the
+	// encoder refused it for good. An object in the memory table is not
+	// thereby stored — another weave folding the same object must not take
+	// the table's word that it "exists" while a flush still holds it.
+	Settled bool
 }
 
 // synthStore owns the in-memory synthetic object table and its refcounted
@@ -24,13 +29,48 @@ type synthStore struct {
 	batchMu  sync.Mutex
 	batchDep map[string]int
 	batchBuf map[string]map[model.OID]synthObject
+
+	// flushLocks lets one flush of a repository run at a time (docs on
+	// flushSynthBatch).
+	flushLocks map[string]*sync.Mutex
 }
 
 func newSynthStore() *synthStore {
 	return &synthStore{
-		objs:     map[string]map[model.OID]synthObject{},
-		batchDep: map[string]int{},
-		batchBuf: map[string]map[model.OID]synthObject{},
+		objs:       map[string]map[model.OID]synthObject{},
+		batchDep:   map[string]int{},
+		batchBuf:   map[string]map[model.OID]synthObject{},
+		flushLocks: map[string]*sync.Mutex{},
+	}
+}
+
+// lockFlush takes the repository's flush lock and hands back its release.
+func (st *synthStore) lockFlush(repo string) func() {
+	st.mu.Lock()
+	l := st.flushLocks[repo]
+	if l == nil {
+		l = &sync.Mutex{}
+		st.flushLocks[repo] = l
+	}
+	st.mu.Unlock()
+	l.Lock()
+	return l.Unlock
+}
+
+// settled reports whether no flush owes this object a write.
+func (st *synthStore) settled(repo string, oid model.OID) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.objs[repo][oid].Settled
+}
+
+// settle marks synthetics as owed no further write.
+func (st *synthStore) settle(repo string, oid model.OID) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if so, ok := st.objs[repo][oid]; ok {
+		so.Settled = true
+		st.objs[repo][oid] = so
 	}
 }
 
@@ -66,14 +106,18 @@ func (st *synthStore) markPlacements(repo string, oids []model.OID, out map[mode
 }
 
 // put records the synthetic in memory and, when a batch is open, buffers it
-// for deferred persistence. Returns (alreadyExisted, deferredToBatch).
+// for deferred persistence. Returns (alreadyStored, deferredToBatch). An
+// object the table already holds counts as stored only once a flush settled
+// it: one that is still owed a write is buffered again, so the caller's own
+// flush answers for it.
 func (st *synthStore) put(repo string, oid model.OID, t model.ObjectType, data []byte) (existed, deferred bool) {
 	st.mu.Lock()
 	if st.objs[repo] == nil {
 		st.objs[repo] = map[model.OID]synthObject{}
 	}
-	_, existed = st.objs[repo][oid]
-	st.objs[repo][oid] = synthObject{Type: t, Data: data}
+	prev, held := st.objs[repo][oid]
+	existed = held && prev.Settled
+	st.objs[repo][oid] = synthObject{Type: t, Data: data, Settled: existed}
 	st.mu.Unlock()
 	if existed {
 		return true, false
@@ -115,8 +159,9 @@ func (st *synthStore) takeBatch(repo string) map[model.OID]synthObject {
 }
 
 // requeue returns synthetics to the buffer the next flush takes. A flush that
-// cannot persist them must not lose them: the in-memory table already holds
-// each one, so a later put answers "existed" and never buffers it again.
+// cannot persist them must not lose them, and they stay unsettled in the
+// table: a later put of the same object buffers it again instead of taking
+// the table's word that it is stored.
 // Merged, never replaced: a flush for the same repo may be requeueing beside
 // a batch that is still open.
 func (st *synthStore) requeue(repo string, failed map[model.OID]synthObject) {
@@ -148,9 +193,16 @@ func (s *ObjectService) PutSynthetic(repo string, oid model.OID, t model.ObjectT
 	if existed, deferred := s.synths.put(repo, oid, t, data); existed || deferred {
 		return
 	}
-	if retry, err := s.persistSynthOne(repo, oid, t, data); err != nil && retry {
-		s.synths.requeue(repo, map[model.OID]synthObject{oid: {Type: t, Data: data}})
+	retry, err := s.persistSynthOne(repo, oid, t, data)
+	if err == nil {
+		s.synths.settle(repo, oid)
+		return
 	}
+	if retry {
+		s.synths.requeue(repo, map[model.OID]synthObject{oid: {Type: t, Data: data}})
+		return
+	}
+	s.synths.settle(repo, oid) // the encoder refused it for good: nothing to wait for
 }
 
 // BeginSynthBatch defers synthetic persistence for this repo (refcounted:
@@ -178,12 +230,25 @@ func (s *ObjectService) EndSynthBatch(repo string) {
 // nothing that names a synthetic of the batch is recorded, advertised or
 // cached before a flush answers nil. What could not be persisted waits in
 // the buffer for the next flush.
+//
+// One flush of a repository runs at a time. Two weaves of one view can run
+// at once in a gateway — a push's warm-up and the read right behind it. The
+// first took the buffer and sat in the storage; the second folded the same
+// object, and its own flush met an empty buffer and answered nil for an
+// object no flush had stored. It now waits for the first, and finds the
+// object either settled or back in the buffer.
 func (s *ObjectService) FlushSynthBatch(repo string) error {
 	return s.flushSynthBatch(repo)
 }
 
 func (s *ObjectService) flushSynthBatch(repo string) error {
+	defer s.synths.lockFlush(repo)()
 	buf := s.synths.takeBatch(repo)
+	for oid := range buf {
+		if s.synths.settled(repo, oid) {
+			delete(buf, oid) // a flush that ran first stored it
+		}
+	}
 	if len(buf) == 0 {
 		return nil
 	}
@@ -215,6 +280,9 @@ func (s *ObjectService) flushSynthBatch(repo string) error {
 		log.Printf("synth batch %s: persist: %v (per-object fallback)", repo, err)
 		return s.persistSynthEach(repo, buf)
 	}
+	for oid := range buf {
+		s.synths.settle(repo, oid)
+	}
 	// The batch just became a pack of its own, beside the push pack: clone
 	// closures now span both and whole-pack direct serving is gone until
 	// they merge. Schedule the consolidation (coalescing — a flush arriving
@@ -228,19 +296,19 @@ func (s *ObjectService) flushSynthBatch(repo string) error {
 
 // persistSynthEach lands a batch one object at a time, for a batch pack the
 // backend refused. What fails here on the storage's side goes back in the
-// buffer; the first error is the flush's answer.
+// buffer unsettled; the first error is the flush's answer.
 func (s *ObjectService) persistSynthEach(repo string, buf map[model.OID]synthObject) error {
 	var firstErr error
 	failed := map[model.OID]synthObject{}
 	for oid, so := range buf {
 		retry, err := s.persistSynthOne(repo, oid, so.Type, so.Data)
-		if err == nil {
-			continue
-		}
-		if retry {
+		switch {
+		case err == nil || !retry:
+			s.synths.settle(repo, oid) // stored, or refused by the encoder for good
+		default:
 			failed[oid] = so
 		}
-		if firstErr == nil {
+		if err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}

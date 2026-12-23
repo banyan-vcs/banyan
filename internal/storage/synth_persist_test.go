@@ -27,26 +27,54 @@ func (b *refusingPacks) PutPack(ctx context.Context, repo string, packOID model.
 	return b.ShardBackend.PutPack(ctx, repo, packOID, packBytes, idxBytes)
 }
 
+// holdingPacks is refusingPacks whose first refused write also waits: the
+// moment a flush has taken the buffer and sits in the storage. entered
+// closes when that write arrives; it returns once release closes.
+type holdingPacks struct {
+	refusingPacks
+	first   atomic.Bool
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *holdingPacks) PutPack(ctx context.Context, repo string, packOID model.OID, packBytes, idxBytes []byte) ([]string, error) {
+	if b.on.Load() && b.first.CompareAndSwap(true, false) {
+		close(b.entered)
+		<-b.release
+	}
+	return b.refusingPacks.PutPack(ctx, repo, packOID, packBytes, idxBytes)
+}
+
+func synthService(t *testing.T) (*meta.MemoryMetaStore, *ObjectService) {
+	t.Helper()
+	ms := meta.NewMemoryMetaStore()
+	require.NoError(t, ms.CreateRepo(t.Context(), "r", model.SHA1))
+	return ms, NewObjectService(ms, NewLocalShardStore(t.TempDir()), []Node{{ID: "n1", Local: true}}, model.SHA1)
+}
+
+// stored reports whether the registry places the object in a pack.
+func storedIn(ms *meta.MemoryMetaStore, oid model.OID) bool {
+	locs, err := ms.LocateObjects(context.Background(), "r", []model.OID{oid})
+	if err != nil {
+		return false
+	}
+	_, ok := locs[oid]
+	return ok
+}
+
 // A synthetic the backend will not take does not stay memory-only: it waits
 // for the next flush, which answers the error until it lands. Before this,
 // a failed flush took the batch and dropped what it could not persist — the
 // in-memory table then answered "existed" to every later put, so nothing
 // buffered it again and it was never written.
 func TestSyntheticsThatCannotPersistWaitForTheNextFlush(t *testing.T) {
-	ms := meta.NewMemoryMetaStore()
-	require.NoError(t, ms.CreateRepo(t.Context(), "r", model.SHA1))
-	svc := NewObjectService(ms, NewLocalShardStore(t.TempDir()), []Node{{ID: "n1", Local: true}}, model.SHA1)
+	ms, svc := synthService(t)
 	refuse := &refusingPacks{ShardBackend: svc.Backend}
 	svc.Backend = refuse
 
 	inBatch := model.ObjectOID(model.BlobType, []byte("buffered by a batch"), model.SHA1)
 	onItsOwn := model.ObjectOID(model.BlobType, []byte("written through"), model.SHA1)
-	stored := func(oid model.OID) bool {
-		locs, err := ms.LocateObjects(t.Context(), "r", []model.OID{oid})
-		require.NoError(t, err)
-		_, ok := locs[oid]
-		return ok
-	}
+	stored := func(oid model.OID) bool { return storedIn(ms, oid) }
 	queued := func(oid model.OID) bool {
 		svc.synths.batchMu.Lock()
 		defer svc.synths.batchMu.Unlock()
@@ -78,14 +106,53 @@ func TestSyntheticsThatCannotPersistWaitForTheNextFlush(t *testing.T) {
 	assert.False(t, queued(inBatch) || queued(onItsOwn))
 }
 
+// Two weaves of one view can run at once in a gateway: a push's warm-up
+// and the read right behind it. The first took the buffer and sat in the
+// storage; the second folded the same object, and its own flush met an
+// empty buffer and answered nil — the view then named an object no flush
+// had stored. A synthetic counts as stored only once a flush settled it,
+// and one flush of a repository runs at a time: the second waits for the
+// first and finds the object back in the buffer.
+func TestASyntheticInAnotherFlushesHandsIsNotStored(t *testing.T) {
+	ms, svc := synthService(t)
+	hold := &holdingPacks{refusingPacks: refusingPacks{ShardBackend: svc.Backend},
+		entered: make(chan struct{}), release: make(chan struct{})}
+	hold.first.Store(true)
+	svc.Backend = hold
+
+	data := []byte("folded by two weaves at once")
+	oid := model.ObjectOID(model.BlobType, data, model.SHA1)
+	hold.on.Store(true)
+
+	// The first weave's flush: the batch leaves the buffer and waits in the storage.
+	svc.BeginSynthBatch("r")
+	svc.PutSynthetic("r", oid, model.BlobType, data)
+	first := make(chan error, 1)
+	go func() { first <- svc.FlushSynthBatch("r") }()
+	<-hold.entered
+
+	// The second weave folds the same object meanwhile, and gates its head
+	// on its own flush.
+	svc.PutSynthetic("r", oid, model.BlobType, data)
+	second := make(chan error, 1)
+	go func() { second <- svc.FlushSynthBatch("r") }()
+	close(hold.release)
+
+	require.Error(t, <-first, "the first flush met the refusal")
+	require.Error(t, <-second, "the second must not answer nil for an object no flush has stored")
+	assert.False(t, storedIn(ms, oid))
+
+	hold.on.Store(false)
+	require.NoError(t, svc.FlushSynthBatch("r"))
+	assert.True(t, storedIn(ms, oid))
+}
+
 // Bytes that do not hash to their OID never become a pack entry. Such an
 // object is not a storage problem, so it does not wait for the next flush:
 // in the buffer it would fail every later flush of the repository, and every
 // weave with it.
 func TestAnUnencodableSyntheticDoesNotPoisonTheFlush(t *testing.T) {
-	ms := meta.NewMemoryMetaStore()
-	require.NoError(t, ms.CreateRepo(t.Context(), "r", model.SHA1))
-	svc := NewObjectService(ms, NewLocalShardStore(t.TempDir()), []Node{{ID: "n1", Local: true}}, model.SHA1)
+	ms, svc := synthService(t)
 
 	misnamed := model.ObjectOID(model.BlobType, []byte("something else"), model.SHA1)
 	svc.PutSynthetic("r", misnamed, model.BlobType, []byte("these bytes are not that object"))
@@ -98,7 +165,5 @@ func TestAnUnencodableSyntheticDoesNotPoisonTheFlush(t *testing.T) {
 	svc.BeginSynthBatch("r")
 	svc.PutSynthetic("r", good, model.BlobType, []byte("a proper object"))
 	svc.EndSynthBatch("r")
-	locs, err := ms.LocateObjects(t.Context(), "r", []model.OID{good})
-	require.NoError(t, err)
-	assert.Contains(t, locs, good, "the flush after it still lands what can be stored")
+	assert.True(t, storedIn(ms, good), "the flush after it still lands what can be stored")
 }
