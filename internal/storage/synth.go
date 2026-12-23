@@ -114,6 +114,25 @@ func (st *synthStore) takeBatch(repo string) map[model.OID]synthObject {
 	return buf
 }
 
+// requeue returns synthetics to the buffer the next flush takes. A flush that
+// cannot persist them must not lose them: the in-memory table already holds
+// each one, so a later put answers "existed" and never buffers it again.
+// Merged, never replaced: a flush for the same repo may be requeueing beside
+// a batch that is still open.
+func (st *synthStore) requeue(repo string, failed map[model.OID]synthObject) {
+	if len(failed) == 0 {
+		return
+	}
+	st.batchMu.Lock()
+	defer st.batchMu.Unlock()
+	if st.batchBuf[repo] == nil {
+		st.batchBuf[repo] = map[model.OID]synthObject{}
+	}
+	for oid, so := range failed {
+		st.batchBuf[repo][oid] = so
+	}
+}
+
 // PutSynthetic materializes a server-synthesized object (idempotent:
 // content-addressed). Write-through persists the object so timeline heads
 // referencing synthetics (adoption merges, thin commits, projections)
@@ -122,13 +141,16 @@ func (st *synthStore) takeBatch(repo string) map[model.OID]synthObject {
 // (docs/operations/performance.md P0-2); the in-memory table always updates immediately, so
 // same-process reads (the fold's own ReplaceSubtree) see the object at
 // once. Re-materialization dedups via the in-memory table; pack CAS keeps
-// re-ingest idempotent. Per-object fragments are repack's consolidation job
-// (docs/storage/storage.md §5, M3).
+// re-ingest idempotent. An object the backend will not take waits for the
+// next flush rather than staying memory-only. Per-object fragments are
+// repack's consolidation job (docs/storage/storage.md §5, M3).
 func (s *ObjectService) PutSynthetic(repo string, oid model.OID, t model.ObjectType, data []byte) {
 	if existed, deferred := s.synths.put(repo, oid, t, data); existed || deferred {
 		return
 	}
-	s.persistSynthOne(repo, oid, t, data)
+	if retry, err := s.persistSynthOne(repo, oid, t, data); err != nil && retry {
+		s.synths.requeue(repo, map[model.OID]synthObject{oid: {Type: t, Data: data}})
+	}
 }
 
 // BeginSynthBatch defers synthetic persistence for this repo (refcounted:
@@ -137,21 +159,25 @@ func (s *ObjectService) BeginSynthBatch(repo string) {
 	s.synths.beginBatch(repo)
 }
 
-// EndSynthBatch closes one BeginSynthBatch level; the final close flushes
-// the remaining buffer as one pack.
+// EndSynthBatch closes one BeginSynthBatch level; the final close flushes the
+// remaining buffer as one pack. A head that names a synthetic of the batch
+// must not move on this flush alone: the flush that gates a CAS or an
+// advertised tip is the explicit FlushSynthBatch, whose error is the
+// caller's to honour.
 func (s *ObjectService) EndSynthBatch(repo string) {
 	if s.synths.endBatch(repo) {
-		s.flushSynthBatch(repo)
+		_ = s.flushSynthBatch(repo)
 	}
 }
 
 // FlushSynthBatch persists buffered synthetics now without changing the
-// batch depth: the durability point before a timeline head CAS —
-// registration is the fact, so a committed head must never reference
-// objects that only exist in this process's memory (cluster: other
-// gateways would miss them). The error answer is the caller's gate: write
-// paths must abort the following CAS; read-path weave anchors may log and
-// defer (their synthetics are deterministically re-derivable).
+// batch depth: the durability point before a timeline head CAS or before a
+// view answers a tip — registration is the fact, so a committed head must
+// never reference objects that only exist in this process's memory (cluster:
+// other gateways would miss them). The error answer is the caller's gate:
+// nothing that names a synthetic of the batch is recorded, advertised or
+// cached before a flush answers nil. What could not be persisted waits in
+// the buffer for the next flush.
 func (s *ObjectService) FlushSynthBatch(repo string) error {
 	return s.flushSynthBatch(repo)
 }
@@ -200,17 +226,34 @@ func (s *ObjectService) flushSynthBatch(repo string) error {
 	return nil
 }
 
+// persistSynthEach lands a batch one object at a time, for a batch pack the
+// backend refused. What fails here on the storage's side goes back in the
+// buffer; the first error is the flush's answer.
 func (s *ObjectService) persistSynthEach(repo string, buf map[model.OID]synthObject) error {
 	var firstErr error
+	failed := map[model.OID]synthObject{}
 	for oid, so := range buf {
-		if err := s.persistSynthOne(repo, oid, so.Type, so.Data); err != nil && firstErr == nil {
+		retry, err := s.persistSynthOne(repo, oid, so.Type, so.Data)
+		if err == nil {
+			continue
+		}
+		if retry {
+			failed[oid] = so
+		}
+		if firstErr == nil {
 			firstErr = err
 		}
 	}
+	s.synths.requeue(repo, failed)
 	return firstErr
 }
 
-func (s *ObjectService) persistSynthOne(repo string, oid model.OID, t model.ObjectType, data []byte) error {
+// persistSynthOne stores one synthetic as a pack of its own. retry says
+// whether a later flush may fare better: a write the storage refused is
+// worth waiting for, an object the encoder refused is not. Bytes that do
+// not hash to their OID never become a pack entry; left in the buffer, such
+// an object would fail every later flush of the repository.
+func (s *ObjectService) persistSynthOne(repo string, oid model.OID, t model.ObjectType, data []byte) (retry bool, err error) {
 	var blobs, trees, commits map[model.OID][]byte
 	switch t {
 	case model.BlobType:
@@ -223,11 +266,11 @@ func (s *ObjectService) persistSynthOne(repo string, oid model.OID, t model.Obje
 	var buf bytes.Buffer
 	if err := EncodePack(&buf, blobs, trees, commits, nil); err != nil {
 		log.Printf("synth %s/%s: encode: %v (memory-only)", repo, oid, err)
-		return err
+		return false, err
 	}
 	if _, err := s.IngestPack(context.Background(), repo, buf.Bytes()); err != nil {
-		log.Printf("synth %s/%s: persist: %v (memory-only)", repo, oid, err)
-		return err
+		log.Printf("synth %s/%s: persist: %v (waits for the next flush)", repo, oid, err)
+		return true, err
 	}
-	return nil
+	return false, nil
 }

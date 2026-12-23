@@ -248,6 +248,11 @@ func (s *Server) replayOnto(ctx context.Context, j *subtreeJob, curTip model.OID
 		merged = m
 		prev = ci
 	}
+	// The caller CASes this head at once: the chain under it is registered
+	// first, or the push fails here and the timeline keeps its head.
+	if err := s.Objects.FlushSynthBatch(j.vr.Repo); err != nil {
+		return "", "", fmt.Errorf("converge %s%s: persist the converged chain: %w", j.vr.Repo, j.vr.Sub, err)
+	}
 	return parent, "", nil
 }
 

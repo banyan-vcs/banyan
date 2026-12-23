@@ -21,6 +21,7 @@ import (
 	"container/heap"
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"sort"
 	"strings"
@@ -126,6 +127,12 @@ func (s *Service) SubtreeHead(ctx context.Context, repo string, sub model.Anchor
 	head, werr := s.weaveScopedAppend(ctx, repo, branch, sub, rootLocal)
 	if werr != nil {
 		return "", "", werr
+	}
+	// The head leaves for clients and for the push guards from here. Whatever
+	// the projection and the fold synthesized for it is registered first: an
+	// empty result costs nothing, a failed one fails the view.
+	if err := s.Objects.FlushSynthBatch(repo); err != nil {
+		return "", "", fmt.Errorf("subtree view %s%s: persist view objects: %w", repo, sub, err)
 	}
 	return head, rootLocal, nil
 }
@@ -626,19 +633,20 @@ func (s *Service) weave(ctx context.Context, repo, branch string, scope model.An
 	if !last.IsZero() && last != prevWoven {
 		// Durability before visibility: the woven tip's synthetics must be
 		// registered before the head CAS commits them (docs/storage/ha.md registration
-		// is the fact; docs/operations/performance.md P0-2 batching flush point). A failed flush
-		// defers the anchor rather than failing the read: weave synthetics
-		// are deterministically re-derived, so the next materialization
-		// retries both — advancing a persistent anchor past unpersisted
-		// objects is the one outcome this must never produce.
+		// is the fact; docs/operations/performance.md P0-2 batching flush point). A failed
+		// flush fails the read. Returning the tip anyway advertised objects that
+		// existed only in this process, and caching it kept every later read
+		// on that tip; advancing the markers with it told the next weave those
+		// sources were already folded. Nothing moves here until the flush
+		// answers: the synthetics wait in the batch, the sources are folded
+		// again from the same markers on the next call.
 		if err := s.Objects.FlushSynthBatch(repo); err != nil {
-			log.Printf("weave %s%s: synth flush deferred: %v", repo, scope, err)
-		} else {
-			wovenTL := model.Timeline{Repo: repo, Anchor: wovenAnchorFor(scope), Name: branch}
-			_ = s.Meta.EnsureTimeline(ctx, wovenTL, prevWoven, model.OID(""))
-			if err := s.Meta.CASHead(ctx, wovenTL, prevWoven, last); err != nil {
-				_ = err // benign race: the CAS winner stands
-			}
+			return "", fmt.Errorf("weave %s%s: persist woven objects: %w", repo, scope, err)
+		}
+		wovenTL := model.Timeline{Repo: repo, Anchor: wovenAnchorFor(scope), Name: branch}
+		_ = s.Meta.EnsureTimeline(ctx, wovenTL, prevWoven, model.OID(""))
+		if err := s.Meta.CASHead(ctx, wovenTL, prevWoven, last); err != nil {
+			_ = err // benign race: the CAS winner stands
 		}
 	}
 	s.advanceMarker(ctx, repo, branch, scope, model.RootAnchor, rootLocal)
@@ -1029,6 +1037,14 @@ func (s *Service) HeadsFor(repo, branch string, rootLocal model.OID) map[string]
 		if !res.Head.IsZero() {
 			heads[dir] = res.Head
 		}
+	}
+	// The snapshot rows and the memo outlive this call, the rows even this
+	// process: the chains they name are registered before either is written.
+	// nil answers "not covered", the caller advertises no projection this
+	// time, and nothing recorded points at an object that is not stored.
+	if err := s.Objects.FlushSynthBatch(repo); err != nil {
+		log.Printf("projection heads %s/%s: persist: %v", repo, branch, err)
+		return nil
 	}
 	s.snapshotHeads(context.Background(), repo, branch, rootLocal, heads)
 	s.mu.Lock()
