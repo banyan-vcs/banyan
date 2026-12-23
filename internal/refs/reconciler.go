@@ -270,8 +270,14 @@ func (r *Reconciler) SweepOnce(ctx context.Context, opt SweepOptions) SweepResul
 	for _, info := range repos {
 		key, kerr := r.Addressing.Key(ctx, info.ID)
 		if kerr != nil {
+			// A repository whose key cannot be resolved would read as no
+			// live repository's: its whole key a candidate for the phase
+			// below. Which key is its own is exactly what the registry did
+			// not say. A pass that cannot see the whole registry deletes
+			// nothing; the next one judges with the answer in hand.
 			log.Printf("sweep %s: addressing: %v", info.ID, kerr)
-			continue
+			res.Failed++
+			return res
 		}
 		live[key] = info.ID
 	}
