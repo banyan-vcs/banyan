@@ -186,6 +186,7 @@ to do. The ones not linked above:
 |---|---|
 | [docs/gateway/service-api.md](docs/gateway/service-api.md) | the service layer and how `banyand` assembles its roles |
 | [docs/storage/storage.md](docs/storage/storage.md) · [docs/storage/indexing-packing.md](docs/storage/indexing-packing.md) | how packs are stored, indexed and repacked |
+| [docs/storage/distribution.md](docs/storage/distribution.md) | how packs spread across the cluster as storage blocks and who holds a replica; access trade-offs for large repositories; how a push enters the cluster |
 | [docs/design/derived-data.md](docs/design/derived-data.md) | how answers such as log and blame are derived |
 | [docs/operations/performance.md](docs/operations/performance.md) | benchmarks, method and capacity estimates |
 | [docs/integration/gitaly-compat.md](docs/integration/gitaly-compat.md) | the gitaly protocol coverage, RPC by RPC |

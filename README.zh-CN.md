@@ -154,6 +154,7 @@ docs/gateway/authorization.md §0）。
 |---|---|
 | [docs/gateway/service-api.md](docs/gateway/service-api.md) | 服务层，以及 `banyand` 如何装配各角色 |
 | [docs/storage/storage.md](docs/storage/storage.md) · [docs/storage/indexing-packing.md](docs/storage/indexing-packing.md) | pack 如何存储、索引与 repack |
+| [docs/storage/distribution.md](docs/storage/distribution.md) | pack 作为存储块怎样分布到集群、副本属于谁；大仓的访问取舍；推送怎样进入集群 |
 | [docs/design/derived-data.md](docs/design/derived-data.md) | log、blame 这类答案怎样推出来 |
 | [docs/operations/performance.md](docs/operations/performance.md) | 基准、方法与容量估算 |
 | [docs/integration/gitaly-compat.md](docs/integration/gitaly-compat.md) | gitaly 协议逐个 RPC 的覆盖情况 |

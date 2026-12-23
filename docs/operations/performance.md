@@ -699,6 +699,9 @@ banyan 的结构优势是**存储节点天然分布**：pack 不可变、内容�
   即可，不跨请求。
 - **filtered/partial fetch 走 closure() 全物化** → 传输层改造（按 filter
   裁剪枚举集），与缓存无关。
+- **大包入库的扫描成本与接收管线** → 存储层形态：入库时切块、持有者建
+  idx、块组拼接直传。设计稿、实测与暂存点的取舍见
+  [distribution.md](../storage/distribution.md) §4，这里不重复。
 
 ## 9. CLI 车道优化（2026-11-15，cliproto 原生协议）
 
