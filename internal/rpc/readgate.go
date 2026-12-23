@@ -323,20 +323,30 @@ func (s *Server) rootTips(ctx context.Context, repo string, window time.Duration
 	}
 	s.tips.mu.Unlock()
 
-	tls, err := s.Meta.ListTimelines(ctx, repo, model.RootAnchor)
+	// One reading of the timelines names every branch with its stored head;
+	// the views are woven from that same reading.
+	reading, err := s.Views.ReadTips(ctx, repo)
 	if err != nil {
 		return nil, err
 	}
-	tips := make([]refTip, 0, len(tls))
-	for _, tl := range tls {
-		st, err := s.Meta.Timeline(ctx, tl)
-		if err != nil || st.Head.IsZero() {
+	var roots []model.Timeline
+	var branches []string
+	for _, tl := range reading.Timelines() {
+		if tl.Anchor != model.RootAnchor || reading.Head(repo, tl.Anchor, tl.Name).IsZero() {
 			continue
 		}
-		tip := refTip{name: tl.RefName(), raw: s.tipCommit(ctx, repo, st.Head)}
+		roots = append(roots, tl)
+		if !strings.HasPrefix(tl.Name, "refs/") {
+			branches = append(branches, tl.Name)
+		}
+	}
+	woven, _ := s.Views.RootTips(ctx, repo, branches, reading) // a branch whose view fails is left out
+	tips := make([]refTip, 0, len(roots))
+	for _, tl := range roots {
+		tip := refTip{name: tl.RefName(), raw: s.tipCommit(ctx, repo, reading.Head(repo, tl.Anchor, tl.Name))}
 		if strings.HasPrefix(tl.Name, "refs/") {
 			tip.name = tl.Name // tags, notes, custom: stored under the full ref name
-		} else if advertised, err := s.Views.RootTip(ctx, repo, tl.Name); err == nil && !advertised.IsZero() {
+		} else if advertised := woven[tl.Name]; !advertised.IsZero() {
 			tip.advertised = s.tipCommit(ctx, repo, advertised)
 		}
 		if tip.advertised.IsZero() {

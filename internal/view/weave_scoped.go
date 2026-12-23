@@ -24,10 +24,10 @@ import (
 //
 // New commits only ever append (prefix-stable under sane clocks). The cache
 // key covers every input: root-local tip, the scope's own local tip, and
-// every contributing timeline's head.
-func (s *Service) weaveScopedAppend(ctx context.Context, repo, branch string, scope model.AnchorPath, rootLocal model.OID) (model.OID, error) {
-	var localTip model.OID
-	if st, lerr := s.Meta.Timeline(ctx, model.Timeline{Repo: repo, Anchor: scope, Name: branch}); lerr == nil {
+// every contributing timeline's head — all read from the one reading t.
+func (s *Service) weaveScopedAppend(ctx context.Context, repo, branch string, scope model.AnchorPath, rootLocal model.OID, t *Tips) (model.OID, error) {
+	localTip := model.OID("")
+	if st, ok := t.state(repo, scope, branch); ok {
 		localTip = st.Head
 	}
 	baseHead, err := s.subtreeTip(repo, scope, branch, rootLocal, localTip)
@@ -35,18 +35,15 @@ func (s *Service) weaveScopedAppend(ctx context.Context, repo, branch string, sc
 		return baseHead, err
 	}
 
-	all, err := s.Meta.ListAllTimelines(ctx, repo)
-	if err != nil {
-		return "", err
-	}
 	type subSrc struct {
 		anchor model.AnchorPath
 		head   model.OID
+		base   model.OID
 	}
 	var subs []subSrc      // strictly below scope: graft
 	var ancestors []subSrc // strictly above scope: project into scope
 	var keySubs []string
-	for _, tl := range all {
+	for _, tl := range t.order {
 		if tl.Name != branch || tl.Anchor == model.RootAnchor || IsWovenFamily(tl.Anchor) {
 			continue
 		}
@@ -55,14 +52,14 @@ func (s *Service) weaveScopedAppend(ctx context.Context, repo, branch string, sc
 		if tl.Anchor == scope {
 			continue
 		}
-		st, terr := s.Meta.Timeline(ctx, tl)
-		if terr != nil || st.Head.IsZero() {
+		st, _ := t.state(repo, tl.Anchor, branch)
+		if st.Head.IsZero() {
 			continue
 		}
 		if isStrictlyBelow(scope, tl.Anchor) {
-			ancestors = append(ancestors, subSrc{tl.Anchor, st.Head})
+			ancestors = append(ancestors, subSrc{tl.Anchor, st.Head, st.Base})
 		} else if isStrictlyBelow(tl.Anchor, scope) {
-			subs = append(subs, subSrc{tl.Anchor, st.Head})
+			subs = append(subs, subSrc{tl.Anchor, st.Head, st.Base})
 		} else {
 			continue // sibling scope: no overlap
 		}
@@ -77,12 +74,12 @@ func (s *Service) weaveScopedAppend(ctx context.Context, repo, branch string, sc
 	key := rootKey{repo: repo, branch: branch, root: rootLocal, subs: strings.Join(keySubs, ","), scope: scope}
 	// Record how far this view folded along every contributing source.
 	advance := func() {
-		s.advanceMarker(ctx, repo, branch, scope, model.RootAnchor, rootLocal)
+		s.advanceMarker(ctx, repo, branch, scope, model.RootAnchor, rootLocal, t)
 		for _, as := range ancestors {
-			s.advanceMarker(ctx, repo, branch, scope, as.anchor, as.head)
+			s.advanceMarker(ctx, repo, branch, scope, as.anchor, as.head, t)
 		}
 		for _, ss := range subs {
-			s.advanceMarker(ctx, repo, branch, scope, ss.anchor, ss.head)
+			s.advanceMarker(ctx, repo, branch, scope, ss.anchor, ss.head, t)
 		}
 	}
 	s.mu.Lock()
@@ -123,7 +120,7 @@ func (s *Service) weaveScopedAppend(ctx context.Context, repo, branch string, sc
 	// append rebuild, and per-source markers are ignored for that rebuild
 	// (they describe the dead section) then re-advanced to the read heads.
 	prevWoven := model.OID("")
-	if st, werr := s.Meta.Timeline(ctx, model.Timeline{Repo: repo, Anchor: wovenAnchorFor(scope), Name: branch}); werr == nil {
+	if st, ok := t.state(repo, wovenAnchorFor(scope), branch); ok {
 		prevWoven = st.Head
 	}
 	markersHonored := prevWoven.IsZero() || s.descends(repo, prevWoven, baseHead)
@@ -134,13 +131,9 @@ func (s *Service) weaveScopedAppend(ctx context.Context, repo, branch string, sc
 	if len(ancestors) > 0 {
 		lookup := s.Objects.Lookup(repo)
 		for _, as := range ancestors {
-			base := model.OID("")
-			if st, terr := s.Meta.Timeline(ctx, model.Timeline{Repo: repo, Anchor: as.anchor, Name: branch}); terr == nil {
-				base = st.Base
-			}
-			stop := forkCut(as.anchor, base)
+			stop := forkCut(as.anchor, as.base)
 			if markersHonored {
-				if _, mstop := s.markerStop(ctx, repo, branch, scope, as.anchor, as.head); mstop != nil {
+				if _, mstop := s.markerStop(repo, branch, scope, as.anchor, as.head, t); mstop != nil {
 					mergeStop(stop, mstop)
 				}
 			}
@@ -199,7 +192,7 @@ func (s *Service) weaveScopedAppend(ctx context.Context, repo, branch string, sc
 				}
 			})
 			if markersHonored {
-				if mHead, mstop := s.markerStop(ctx, repo, branch, scope, model.RootAnchor, rootLocal); mHead != "" {
+				if mHead, mstop := s.markerStop(repo, branch, scope, model.RootAnchor, rootLocal, t); mHead != "" {
 					mergeStop(skip, mstop)
 					if resm, merr := model.SplitHistory(s.Objects.Lookup(repo), s.Algo, mHead, scope); merr == nil {
 						for _, pc := range resm.Commits {
@@ -228,13 +221,9 @@ func (s *Service) weaveScopedAppend(ctx context.Context, repo, branch string, sc
 	}
 	// Strictly-below descendant locals (kind 1, graft at relative path).
 	for _, ss := range subs {
-		base := model.OID("")
-		if st, terr := s.Meta.Timeline(ctx, model.Timeline{Repo: repo, Anchor: ss.anchor, Name: branch}); terr == nil {
-			base = st.Base
-		}
-		stop := forkCut(ss.anchor, base)
+		stop := forkCut(ss.anchor, ss.base)
 		if markersHonored {
-			if _, mstop := s.markerStop(ctx, repo, branch, scope, ss.anchor, ss.head); mstop != nil {
+			if _, mstop := s.markerStop(repo, branch, scope, ss.anchor, ss.head, t); mstop != nil {
 				mergeStop(stop, mstop)
 			}
 		}

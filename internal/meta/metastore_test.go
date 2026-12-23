@@ -362,6 +362,26 @@ func runMetaConformance(t *testing.T, m MetaStore) {
 	if err != nil || len(subs) != 1 || subs[0].Anchor != "/lib" {
 		t.Fatalf("list subtree timelines = %+v, %v", subs, err)
 	}
+	// The tips listing is both listings with the states attached.
+	tips, err := m.ListTimelineTips(ctx, "r1")
+	if err != nil || len(tips) != 2 {
+		t.Fatalf("list timeline tips = %+v, %v", tips, err)
+	}
+	for _, want := range []model.TimelineTip{
+		{Timeline: root, Head: "h2"},
+		{Timeline: sub, Head: "s1", Base: "h2"},
+	} {
+		found := false
+		for _, got := range tips {
+			found = found || got == want
+		}
+		if !found {
+			t.Fatalf("timeline tips %+v: missing %+v", tips, want)
+		}
+	}
+	if none, err := m.ListTimelineTips(ctx, "no-such-repo"); err != nil || len(none) != 0 {
+		t.Fatalf("tips of an unknown repo = %+v, %v; want none", none, err)
+	}
 	// Deletion via zero next.
 	if err := m.CASHead(ctx, sub, "s1", ""); err != nil {
 		t.Fatalf("delete timeline: %v", err)

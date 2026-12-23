@@ -226,6 +226,10 @@ type TimelineStore interface {
 	// ListAllTimelines enumerates every timeline of the repo across anchors
 	// (root view materialization input, docs/design/data-model.md §13).
 	ListAllTimelines(ctx context.Context, repo string) ([]model.Timeline, error)
+	// ListTimelineTips is ListAllTimelines with each timeline's state: the
+	// heads, bases and markers a view reads, in one call. Order is the
+	// same (anchor, then name).
+	ListTimelineTips(ctx context.Context, repo string) ([]model.TimelineTip, error)
 }
 
 // RepoStateReader is the read-only repository state the authorization policy

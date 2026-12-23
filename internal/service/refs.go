@@ -47,37 +47,38 @@ func (s *Service) ListRefs(ctx context.Context, repo string, sub string) ([]Ref,
 			{Name: "refs/heads/" + def, Head: head},
 		}, nil
 	}
-	tls, err := s.Meta.ListTimelines(ctx, repo, model.RootAnchor)
+	// One reading of the timelines answers every branch: the stored heads
+	// and the views woven from them (docs/storage/distribution.md §5).
+	tips, err := s.Views.ReadTips(ctx, repo)
 	if err != nil {
 		return nil, err
 	}
-	var refs []Ref
-	for _, tl := range tls {
-		if isAuxRefName(tl.Name) {
+	var roots []model.Timeline
+	var branches []string
+	for _, tl := range tips.Timelines() {
+		if tl.Anchor != model.RootAnchor {
 			continue
 		}
-		if tl.Name != def {
-			continue
-		}
-		if tip, terr := s.Views.RootTip(ctx, repo, tl.Name); terr == nil && !tip.IsZero() {
-			refs = append(refs, Ref{Name: "HEAD", Head: tip})
-			break
+		roots = append(roots, tl)
+		if !isAuxRefName(tl.Name) {
+			branches = append(branches, tl.Name)
 		}
 	}
-	for _, tl := range tls {
+	heads, _ := s.Views.RootTips(ctx, repo, branches, tips) // a branch whose view fails is left out
+	var refs []Ref
+	if tip := heads[def]; !tip.IsZero() {
+		refs = append(refs, Ref{Name: "HEAD", Head: tip})
+	}
+	for _, tl := range roots {
 		if isAuxRefName(tl.Name) {
-			st, serr := s.Meta.Timeline(ctx, tl)
-			if serr != nil || st.Head.IsZero() {
-				continue
+			if head := tips.Head(repo, tl.Anchor, tl.Name); !head.IsZero() {
+				refs = append(refs, Ref{Name: tl.Name, Head: head})
 			}
-			refs = append(refs, Ref{Name: tl.Name, Head: st.Head})
 			continue
 		}
-		tip, terr := s.Views.RootTip(ctx, repo, tl.Name)
-		if terr != nil || tip.IsZero() {
-			continue
+		if tip := heads[tl.Name]; !tip.IsZero() {
+			refs = append(refs, Ref{Name: tl.RefName(), Head: tip})
 		}
-		refs = append(refs, Ref{Name: tl.RefName(), Head: tip})
 	}
 	return refs, nil
 }

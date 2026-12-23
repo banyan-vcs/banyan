@@ -795,3 +795,19 @@ func (m *MemoryMetaStore) ListAllTimelines(_ context.Context, repo string) ([]mo
 	})
 	return out, nil
 }
+
+func (m *MemoryMetaStore) ListTimelineTips(_ context.Context, repo string) ([]model.TimelineTip, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []model.TimelineTip
+	for tl, st := range m.timelines[repo] {
+		out = append(out, model.TimelineTip{Timeline: tl, Head: st.Head, Base: st.Base})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Anchor != out[j].Anchor {
+			return out[i].Anchor < out[j].Anchor
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out, nil
+}

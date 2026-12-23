@@ -288,6 +288,10 @@ type timelinesResp struct {
 	Timelines []model.Timeline `json:"timelines"`
 }
 
+type timelineTipsResp struct {
+	Timelines []model.TimelineTip `json:"timelines"`
+}
+
 type placementResp struct {
 	Replicas int `json:"replicas"`
 }
@@ -602,6 +606,16 @@ var (
 			return timelinesResp{nonNil(tls)}, err
 		},
 	}
+	// epListTimelineTips is the listing the view engine weaves from: every
+	// timeline with its head and base, so an advertisement reads the
+	// repository once however many branches it names.
+	epListTimelineTips = endpoint[repoReq, timelineTipsResp]{
+		path: "/internal/meta/list-timeline-tips",
+		serve: func(ctx context.Context, s stores, req repoReq) (timelineTipsResp, error) {
+			tips, err := s.ListTimelineTips(ctx, req.Repo)
+			return timelineTipsResp{nonNil(tips)}, err
+		},
+	}
 
 	// --- placement (docs/storage/storage.md §1.2) ---
 
@@ -633,7 +647,7 @@ var rpcEndpoints = []rpcEndpoint{
 	epBranchRules, epBranchRule, epPutBranchRule, epDeleteBranchRule,
 	epSetRepoBlob, epGetRepoBlob,
 	epLinkPool, epUnlinkPool, epPoolOf, epListPoolMembers, epDeletePoolRecords,
-	epTimeline, epCASHead, epEnsureTimeline, epSetTimelineBase, epListTimelines, epListAllTimelines,
+	epTimeline, epCASHead, epEnsureTimeline, epSetTimelineBase, epListTimelines, epListAllTimelines, epListTimelineTips,
 	epSetPlacement, epGetPlacement,
 }
 

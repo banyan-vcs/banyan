@@ -110,7 +110,7 @@ func (s *Base) AdvertisedRefs(ctx context.Context, repo string) ([]ListedRef, er
 	if derr != nil {
 		return nil, derr
 	}
-	for _, r := range s.Git.ProjectionRefs(ctx, repo, def) {
+	for _, r := range s.Git.ProjectionRefs(ctx, repo, def, nil) {
 		if !have[r.Name] {
 			out = append(out, ListedRef{Name: r.Name, Head: r.OID})
 		}

@@ -215,3 +215,49 @@ func TestKnownPlacementsConcurrentSynth(t *testing.T) {
 	}()
 	wg.Wait()
 }
+
+// packAsks wraps a MetaStore and counts the pack-registry reads.
+type packAsks struct {
+	meta.MetaStore
+	asks int
+}
+
+func (p *packAsks) GetPack(ctx context.Context, repo string, packOID model.OID) (meta.PackInfo, error) {
+	p.asks++
+	return p.MetaStore.GetPack(ctx, repo, packOID)
+}
+
+// A pack's holder set is a refs round trip, and the per-object read path
+// asked for it once per object: a pack over the whole-pack memo cap paid it
+// for every object it served (docs/storage/distribution.md §5). The answer
+// now sits beside the locations, briefly — long enough for the reads that
+// follow one locate, dropped with them when the repository's placements are
+// dropped.
+func TestHoldersAreAskedForOncePerPack(t *testing.T) {
+	ms := meta.NewMemoryMetaStore()
+	require.NoError(t, ms.CreateRepo(t.Context(), "r", model.SHA1))
+	asks := &packAsks{MetaStore: ms}
+	svc := NewObjectService(asks, NewLocalShardStore(t.TempDir()), []Node{{ID: "n1", Local: true}}, model.SHA1)
+	_, _, _, pack := buildTestPack(t)
+	ctx := context.Background()
+	packOID, err := svc.IngestPack(ctx, "r", pack)
+	require.NoError(t, err)
+	before := asks.asks
+
+	for i := 0; i < 8; i++ {
+		holders := svc.packHolders(ctx, "r", packOID, "")
+		assert.Equal(t, []string{"n1"}, holders)
+	}
+	assert.Equal(t, before+1, asks.asks, "eight reads of one pack, one ask of the registry")
+
+	// The answer goes with the repository's placements, and is asked for again.
+	svc.locs.invalidate("r")
+	svc.packHolders(ctx, "r", packOID, "")
+	assert.Equal(t, before+2, asks.asks)
+
+	// A pack the registry does not know answers the hint, and nothing is
+	// remembered for it.
+	assert.Equal(t, []string{"n9"}, svc.packHolders(ctx, "r", "unregistered", "n9"))
+	assert.Equal(t, []string{"n9"}, svc.packHolders(ctx, "r", "unregistered", "n9"))
+	assert.Equal(t, before+4, asks.asks)
+}
