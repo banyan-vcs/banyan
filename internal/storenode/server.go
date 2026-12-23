@@ -48,6 +48,7 @@ func New(nodeID, root, refsAddr, advertise string) *Server {
 func (s *Server) Register(mux *http.ServeMux) {
 	inner := http.NewServeMux()
 	inner.HandleFunc("/internal/pack", s.hPack) // several methods: switches on its own
+	inner.HandleFunc("/internal/pack/idx", s.hIdx)
 	inner.HandleFunc("/internal/pack/rename", post(s.hRename))
 	inner.HandleFunc("/internal/pack/delete-repo", post(s.hDeleteRepo))
 	inner.HandleFunc("/internal/pack/list", get(s.hListPacks))
@@ -269,6 +270,40 @@ func decodeIdx(v string) []byte {
 		return nil // idx is an optimization artifact, never a correctness one
 	}
 	return raw
+}
+
+// hIdx serves a pack's idx as its own file: PUT lands the request body as
+// the idx — the transport for an idx too large for the pack PUT's header —
+// and GET streams it back out, the copy a replica makes of a pack it does
+// not hold. The pack is landed first in both directions; an idx with no
+// pack beside it is refused.
+func (s *Server) hIdx(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	repo, oid := q.Get("repo"), model.OID(q.Get("oid"))
+	if repo == "" || oid.IsZero() {
+		http.Error(w, "repo and oid required", http.StatusBadRequest)
+		return
+	}
+	switch r.Method {
+	case http.MethodPut:
+		if err := s.local.ReceiveIdx(repo, oid, r.ContentLength, r.Body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	case http.MethodGet:
+		f, size, err := s.local.OpenIdx(repo, oid)
+		if err != nil {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		defer f.Close()
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+		_, _ = io.Copy(w, f)
+	default:
+		http.Error(w, "PUT or GET", http.StatusMethodNotAllowed)
+	}
 }
 
 // HeartbeatLoop registers this node with the refs service until ctx is

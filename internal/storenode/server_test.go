@@ -28,7 +28,7 @@ func TestTheNodeAsksAndCarries(t *testing.T) {
 	hs := httptest.NewServer(mux)
 	t.Cleanup(hs.Close)
 
-	for _, path := range []string{"/internal/status", "/internal/keys", "/internal/pack?repo=r&oid=00", "/internal/no-such-endpoint"} {
+	for _, path := range []string{"/internal/status", "/internal/keys", "/internal/pack?repo=r&oid=00", "/internal/pack/idx?repo=r&oid=00", "/internal/no-such-endpoint"} {
 		resp, err := http.Get(hs.URL + path)
 		if err != nil {
 			t.Fatalf("GET %s: %v", path, err)

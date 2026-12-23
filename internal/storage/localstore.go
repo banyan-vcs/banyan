@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"bytes"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -232,9 +234,74 @@ func (l *LocalShardStore) ReceivePack(repo string, packOID model.OID, size int64
 		return err
 	}
 	if len(idxBytes) > 0 {
-		return os.WriteFile(l.idxPath(repo, packOID), idxBytes, 0o644)
+		return landAtomic(l.idxPath(repo, packOID), idxBytes)
 	}
 	return nil
+}
+
+// ReceiveIdx lands a pack's idx from a request-body stream (storenode PUT
+// /internal/pack/idx): one streaming copy into a temp file, never held
+// whole in memory — a multi-GB pack's idx is tens of MiB. The idx must
+// name the pack beside it, and that pack must already be there: an idx is
+// only ever landed after its pack, so one that arrives alone is a caller's
+// mistake and not a file to keep. size cross-checks the copy when positive.
+func (l *LocalShardStore) ReceiveIdx(repo string, packOID model.OID, size int64, r io.Reader) error {
+	if _, err := os.Stat(l.packPath(repo, packOID)); err != nil {
+		return fmt.Errorf("idx %s: pack not landed", packOID)
+	}
+	p := l.idxPath(repo, packOID)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(p), ".put-*")
+	if err != nil {
+		return err
+	}
+	n, cerr := io.Copy(tmp, r)
+	if cerr == nil && size > 0 && n != size {
+		cerr = fmt.Errorf("idx %s: short copy %d/%d", packOID, n, size)
+	}
+	width := algoOfPackOID(packOID).RawWidth()
+	tail := make([]byte, 2*width)
+	if cerr == nil && n < int64(8+256*4)+int64(len(tail)) {
+		cerr = fmt.Errorf("idx %s: truncated (%d bytes)", packOID, n)
+	}
+	if cerr == nil {
+		_, cerr = tmp.ReadAt(tail, n-int64(len(tail)))
+	}
+	packRaw, derr := hex.DecodeString(string(packOID))
+	if cerr == nil && (derr != nil || !bytes.Equal(tail[:width], packRaw)) {
+		cerr = fmt.Errorf("idx %s: trailer does not name the pack", packOID)
+	}
+	if cerr == nil {
+		cerr = tmp.Close()
+	} else {
+		_ = tmp.Close()
+	}
+	if cerr != nil {
+		_ = os.Remove(tmp.Name())
+		return cerr
+	}
+	if err := os.Rename(tmp.Name(), p); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	return nil
+}
+
+// OpenIdx opens a pack's idx for streaming (storenode GET /internal/pack/idx:
+// the copy a replica makes). A missing idx is the file error.
+func (l *LocalShardStore) OpenIdx(repo string, packOID model.OID) (*os.File, int64, error) {
+	f, err := os.Open(l.idxPath(repo, packOID))
+	if err != nil {
+		return nil, 0, err
+	}
+	st, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, 0, err
+	}
+	return f, st.Size(), nil
 }
 
 // OpenPack opens the pack file for streaming (storenode GET, exact-pack

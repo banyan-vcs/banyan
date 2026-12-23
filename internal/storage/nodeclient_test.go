@@ -177,3 +177,50 @@ func TestNodeClientSpeaksThroughOnePath(t *testing.T) {
 	want := fmt.Sprintf("PUT %s len=4 body=%q idx=%v", oid, "PACK", meta.EncodeIdxHeader(idx))
 	assert.Equal(t, []string{want, want}, seen)
 }
+
+// TestTheIdxTakesTheHeaderOrTheBody (T231): the pack PUT carries its idx
+// in the header while the idx fits there, and one request lands both. Past
+// idxHeaderMax the header is left out and the idx follows as a body. A
+// node that predates the idx endpoint answers 404 to the body; for it the
+// pack is sent again with the header, the only transport it has.
+func TestTheIdxTakesTheHeaderOrTheBody(t *testing.T) {
+	const oid = model.OID("0123456789012345678901234567890123456789")
+	var knowsIdx bool
+	var seen []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/internal/pack", func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		seen = append(seen, fmt.Sprintf("PUT %q idx=%d", raw, len(r.Header.Get("X-Banyan-Idx"))))
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/internal/pack/idx", func(w http.ResponseWriter, r *http.Request) {
+		if !knowsIdx {
+			http.NotFound(w, r) // a node that predates the endpoint
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		seen = append(seen, fmt.Sprintf("IDX %q", raw))
+		w.WriteHeader(http.StatusOK)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	n := NewNodeClient(srv.URL)
+	big := bytes.Repeat([]byte("i"), idxHeaderMax) // base64 grows it past the cap
+
+	// An idx that fits rides the header: one request, both landed.
+	small := bytes.Repeat([]byte("i"), 1024)
+	require.NoError(t, n.PutPack(t.Context(), "r", oid, []byte("PACK"), small))
+	assert.Equal(t, []string{fmt.Sprintf("PUT %q idx=%d", "PACK", len(meta.EncodeIdxHeader(small)))}, seen)
+
+	// One that does not: the pack without it, then the idx as a body.
+	seen, knowsIdx = nil, true
+	require.NoError(t, n.PutPack(t.Context(), "r", oid, []byte("PACK"), big))
+	assert.Equal(t, []string{`PUT "PACK" idx=0`, fmt.Sprintf("IDX %q", big)}, seen)
+
+	// A node without the idx endpoint: the pack again, header and all.
+	seen, knowsIdx = nil, false
+	require.NoError(t, n.PutPackStream(t.Context(), "r", oid, 4, func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader([]byte("PACK"))), nil
+	}, big))
+	assert.Equal(t, []string{`PUT "PACK" idx=0`, fmt.Sprintf("PUT %q idx=%d", "PACK", len(meta.EncodeIdxHeader(big)))}, seen)
+}

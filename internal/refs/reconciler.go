@@ -2,9 +2,11 @@ package refs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"sync"
 	"time"
 
@@ -348,7 +350,10 @@ func newestOf(packs []storage.NodePackEntry) time.Time {
 // copyPack repairs one pack's replicas without ever holding it: the source
 // is verified by a streaming trailer-hash pass, then each target streams
 // its own copy straight from the source (the node's landing verifies the
-// trailer + OID again on receipt). Register the new holder set last.
+// trailer + OID again on receipt). The source's idx travels along: a copy
+// of the bytes alone cannot do what the original does — single-object
+// reads need the idx, and a read that lands on a copy without it fails
+// there first. Register the new holder set last.
 func (r *Reconciler) copyPack(ctx context.Context, repo string, packOID model.OID, aliveSrc []string, targets []meta.NodeInfo) error {
 	key := r.nodeKey(ctx, repo)
 	var srcAddr string
@@ -364,6 +369,16 @@ func (r *Reconciler) copyPack(ctx context.Context, repo string, packOID model.OI
 	if err := r.client(srcAddr).VerifyPack(ctx, key, packOID); err != nil {
 		return fmt.Errorf("verify source: %w", err)
 	}
+	idx, err := r.client(srcAddr).GetIdx(ctx, key, packOID)
+	if err != nil {
+		if !errors.Is(err, model.ErrObjectNotFound) {
+			return fmt.Errorf("read idx: %w", err)
+		}
+		// The source has no idx of its own: a copy made before idx
+		// travelled, or a node that went down between its two renames. The
+		// copy is written all the same and lacks what its source lacks.
+		log.Printf("reconciler %s: source %s has no idx; the copy will have none", packOID, srcAddr)
+	}
 	size, serr := r.client(srcAddr).HeadPack(ctx, key, packOID) // -1: no size check
 	if serr != nil {
 		size = -1
@@ -378,6 +393,9 @@ func (r *Reconciler) copyPack(ctx context.Context, repo string, packOID model.OI
 			log.Printf("reconciler: put %s to %s: %v", packOID, t.ID, err)
 			continue
 		}
+		if len(idx) > 0 && !r.putIdx(ctx, t, key, packOID, idx) {
+			continue
+		}
 		confirmed = append(confirmed, t.ID)
 	}
 	if len(confirmed) == 0 {
@@ -385,4 +403,23 @@ func (r *Reconciler) copyPack(ctx context.Context, repo string, packOID model.OI
 	}
 	newHolders := append(append([]string(nil), aliveSrc...), confirmed...)
 	return r.Meta.SetPackNodes(ctx, repo, packOID, newHolders)
+}
+
+// putIdx lands the copied idx on one target, after its pack. A node that
+// predates the idx endpoint (404) keeps the copy as copies used to be:
+// bytes without the idx. Any other refusal drops the copy — left
+// unregistered for the sweep, so the holder set says only what can be read.
+func (r *Reconciler) putIdx(ctx context.Context, t meta.NodeInfo, key string, packOID model.OID, idx []byte) bool {
+	err := r.client(t.Addr).PutIdx(ctx, key, packOID, idx)
+	if err == nil {
+		return true
+	}
+	var se *storage.StatusError
+	if errors.As(err, &se) && se.Code == http.StatusNotFound {
+		log.Printf("reconciler: node %s takes no idx beside a pack; its copy of %s cannot serve single-object reads", t.ID, packOID)
+		return true
+	}
+	log.Printf("reconciler: put idx %s to %s: %v", packOID, t.ID, err)
+	r.client(t.Addr).DeletePack(ctx, key, packOID)
+	return false
 }
