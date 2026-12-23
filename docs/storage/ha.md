@@ -261,6 +261,8 @@ fleet GC" 的承诺）、rename 旧名目录（named）、崩溃落地的 `.put-
 - **整键阶段**：节点列出自身存储键（`GET /internal/keys`；named 一层
   目录、hashed 四层 fanout），键不被任何仓库行解析（经 Addressing）
   → 键内无新文件时整键删除。乱序安全：仓库行先于其键下任何字节存在。
+  有仓库的键解析不出来（hashed 下要问注册表），整轮就此停下、什么都
+  不删：说不清哪个键是它的，就不能把任何一个键当成孤儿。
 - **pack 阶段**：活键内逐 pack（`GET /internal/pack/list`，带 mtime）
   对照注册表——注册表不认识，或认识但持有集**不含本节点**（trim 的
   删失败残留）→ 删除。暂存中的包不在此列。
@@ -278,7 +280,9 @@ fleet GC" 的承诺）、rename 旧名目录（named）、崩溃落地的 `.put-
 tmp 残片全清，grace 内新文件保留，dry-run 只计数，活数据 clone+fsck
 无损）、`TestHAFleetSweepHashedDeletedRepo`（hashed 删除仓库的键全节
 点回收，存活仓库键不动且可 clone）、`TestHADeclinedPushLeavesNoBytes`
-（暂存包 grace 内不动，过期后 dry-run 只计数、真跑先收登记后收文件）。
+（暂存包 grace 内不动，过期后 dry-run 只计数、真跑先收登记后收文件）、
+`TestHAFleetSweepStopsOnAnUnresolvedKey`（有仓库的键解析不出来时整轮
+停下，键与文件都在）。
 
 ## 9. 配置形态（banyan.yaml）
 
