@@ -26,6 +26,7 @@
 | [design/derived-data.md](design/derived-data.md) | log、blame 这类"从对象与时间线推出来的答案"怎样定义、何时计算 |
 | [storage/storage.md](storage/storage.md) | 对象存在哪、怎样读写：分片 pack、元数据服务、一次 push 与一次 fetch 的路径、repack 与导入 |
 | [storage/indexing-packing.md](storage/indexing-packing.md) | 对象怎样找得快、传得少：三层索引与打包 |
+| [storage/distribution.md](storage/distribution.md) | pack 作为存储块怎样分布到集群、副本属于谁：大仓各访问形态的取舍，一次推送怎样进入集群、要往哪改 |
 | [gateway/git-compat.md](gateway/git-compat.md) | 标准 git 客户端能直接用到什么程度：端点、能力协商、服务端 filter、SSH、已知限制 |
 | [gateway/service-api.md](gateway/service-api.md) | 服务层怎样分层与装配：核心接口、`/api/v1`、gitaly 兼容前端、`banyand` 配置 |
 

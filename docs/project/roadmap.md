@@ -119,6 +119,8 @@ git push → 根仓库 clone（4043 提交，HEAD 逐字节一致，755 文件�
       进程）、节点回归的影子转正与校验扫描（当前简化为心跳重注册+超副本剪枝）、
       备份与恢复工具
 - [ ] HA-3：机架/可用区感知放置、跨集群异步复制（容灾）、S3 类对象存储后端
+- [ ] 分布模型收口（[distribution.md](../storage/distribution.md)）：五条
+      不变量的现状修复（§5）；入库切块与持有者建 idx（§4.2，设计稿）
 
 v1 实施偏差（docs/storage/ha.md §0 记录）：refs 后端仅 SQLite（重启 RPO=0 已钉住，T26）；
 CommitPush 单事务未做（保持 PutPack+CASHead 两步，崩溃窗口=无害孤儿 pack）。
