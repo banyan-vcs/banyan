@@ -533,8 +533,19 @@ func (s *ObjectService) CachedPackSize(ctx context.Context, repo string, packOID
 // packHolders resolves a pack's full holder set from the pack registry,
 // falling back to the single location hint when the pack is not registered
 // (should not happen — registration precedes visibility).
+//
+// The registry is a refs round trip, and the per-object read path asks once
+// per object: a pack over the whole-pack memo cap paid it for every object
+// it served (docs/storage/distribution.md §5). The answer is kept briefly
+// beside the locations — long enough for the reads that follow one locate,
+// short enough for holders that moved.
 func (s *ObjectService) packHolders(ctx context.Context, repo string, packOID model.OID, hint string) []string {
-	if info, err := s.Meta.GetPack(ctx, repo, packOID); err == nil {
+	if holders, ok := s.locs.holders(repo, packOID); ok {
+		return holders
+	}
+	info, err := s.Meta.GetPack(ctx, repo, packOID)
+	if err == nil {
+		s.locs.putHolders(repo, packOID, info.Nodes)
 		return info.Nodes
 	}
 	if hint != "" {

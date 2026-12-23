@@ -12,17 +12,17 @@ import (
 )
 
 // pushMeta lands another write where a commit is between reading the head
-// and publishing: the view lists the timelines after the service has read
+// and publishing: the view reads the timelines after the service has read
 // the stored head, and before the commit exists. The flag flips before the
-// write runs — the write lists timelines itself.
+// write runs — the write reads the timelines itself.
 type pushMeta struct {
 	meta.MetaStore
 	push  func()
 	fired atomic.Bool
 }
 
-func (p *pushMeta) ListAllTimelines(ctx context.Context, repo string) ([]model.Timeline, error) {
-	out, err := p.MetaStore.ListAllTimelines(ctx, repo)
+func (p *pushMeta) ListTimelineTips(ctx context.Context, repo string) ([]model.TimelineTip, error) {
+	out, err := p.MetaStore.ListTimelineTips(ctx, repo)
 	if p.fired.CompareAndSwap(false, true) {
 		p.push()
 	}

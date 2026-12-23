@@ -18,7 +18,7 @@ import (
 	"github.com/banyan-vcs/banyan/internal/storage"
 )
 
-// blindTimelines makes the view engine's timeline listing fail for one
+// blindTimelines makes the view engine's timeline reading fail for one
 // repository once switched on; the switch is atomic because the server's
 // warm-up goroutines read the same field.
 type blindTimelines struct {
@@ -27,11 +27,11 @@ type blindTimelines struct {
 	on   atomic.Bool
 }
 
-func (b *blindTimelines) ListAllTimelines(ctx context.Context, repo string) ([]model.Timeline, error) {
+func (b *blindTimelines) ListTimelineTips(ctx context.Context, repo string) ([]model.TimelineTip, error) {
 	if repo == b.repo && b.on.Load() {
 		return nil, errors.New("timeline list unavailable")
 	}
-	return b.MetaStore.ListAllTimelines(ctx, repo)
+	return b.MetaStore.ListTimelineTips(ctx, repo)
 }
 
 // A branch whose view cannot be woven fails the ref discovery. Skipping it

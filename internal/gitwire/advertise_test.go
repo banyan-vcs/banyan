@@ -93,6 +93,10 @@ func (m *errListMeta) ListTimelines(context.Context, string, model.AnchorPath) (
 	return nil, errors.New("ref store offline")
 }
 
+func (m *errListMeta) ListTimelineTips(context.Context, string) ([]model.TimelineTip, error) {
+	return nil, errors.New("ref store offline")
+}
+
 // P2: a failed v0/v1 ref advertisement must be reported on the wire as an
 // ERR pkt-line, the shape smart-HTTP clients read as "remote error: ..." —
 // a bare flush after the service header used to hand git an empty repo,

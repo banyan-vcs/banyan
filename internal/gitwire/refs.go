@@ -3,8 +3,8 @@ package gitwire
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/view"
@@ -31,83 +31,113 @@ func (s *Server) ResolveRefs(ctx context.Context, vr VirtualRepo) ([]Ref, error)
 	if defaultBranch == "" {
 		defaultBranch = "main"
 	}
-
 	if vr.Sub.IsRoot() {
-		tls, err := s.Meta.ListTimelines(ctx, vr.Repo, model.RootAnchor)
-		if err != nil {
-			return nil, err
+		return s.resolveRootRefs(ctx, vr.Repo, defaultBranch)
+	}
+	return s.resolveSubtreeRefs(ctx, vr, defaultBranch)
+}
+
+// resolveRootRefs is the root advertisement: every branch's woven view, the
+// auxiliary refs verbatim, and the projections. One reading of the
+// repository's timelines feeds all three. It used to be one listing and a
+// read per subtree timeline for every branch — thousands of refs round
+// trips for a repository of thousands of branches, three times over in one
+// clone (docs/storage/distribution.md §5).
+func (s *Server) resolveRootRefs(ctx context.Context, repo, defaultBranch string) ([]Ref, error) {
+	tips, err := s.tips(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	var branches []string
+	for _, tl := range tips.Timelines() {
+		if tl.Anchor == model.RootAnchor && !strings.HasPrefix(tl.Name, "refs/") {
+			branches = append(branches, tl.Name)
 		}
-		isAux := func(name string) bool {
-			return strings.HasPrefix(name, "refs/") // tags/notes/custom: stored under the full ref name
-		}
+	}
+	heads, err := s.Views.RootTips(ctx, repo, branches, tips)
+	if err != nil {
 		// A branch whose view cannot be woven fails the advertisement:
 		// skipping it would present a populated repository as empty, where
 		// git's upload-pack dies on a ref it cannot read.
-		tip := func(branch string) (model.OID, error) {
-			t, err := s.Views.RootTip(ctx, vr.Repo, branch)
-			if err != nil {
-				return "", fmt.Errorf("branch %s: %w", branch, err)
-			}
-			return t, nil
+		return nil, err
+	}
+	var refs []Ref
+	if head := heads[defaultBranch]; !head.IsZero() {
+		refs = append(refs, Ref{Name: "HEAD", OID: head})
+	}
+	for _, tl := range tips.Timelines() {
+		if tl.Anchor != model.RootAnchor {
+			continue // directory timelines fold into the branches' views; the woven family is bookkeeping
 		}
-		var refs []Ref
-		for _, tl := range tls {
-			if isAux(tl.Name) {
-				continue // advertised below, verbatim
+		if strings.HasPrefix(tl.Name, "refs/") {
+			// Auxiliary refs point at fixed objects (tag objects,
+			// commits) — no derived view: the stored head is the ref.
+			if head := tips.Head(repo, tl.Anchor, tl.Name); !head.IsZero() {
+				refs = append(refs, Ref{Name: tl.Name, OID: head})
 			}
-			head, terr := tip(tl.Name)
-			if terr != nil {
-				return nil, terr
-			}
-			if head.IsZero() {
-				continue
-			}
-			if tl.Name == defaultBranch {
-				refs = append(refs, Ref{Name: "HEAD", OID: head})
-			}
+			continue
 		}
-		for _, tl := range tls {
-			if isAux(tl.Name) {
-				// Auxiliary refs point at fixed objects (tag objects,
-				// commits) — no derived view: the stored head is the ref.
-				st, serr := s.Meta.Timeline(ctx, tl)
-				if serr != nil || st.Head.IsZero() {
-					continue
-				}
-				refs = append(refs, Ref{Name: tl.Name, OID: st.Head})
-				continue
-			}
-			head, terr := tip(tl.Name)
-			if terr != nil {
-				return nil, terr
-			}
-			if head.IsZero() {
-				continue
-			}
+		if head := heads[tl.Name]; !head.IsZero() {
 			refs = append(refs, Ref{Name: tl.RefName(), OID: head})
 		}
-		// Projection refs join the advertisement unless a verbatim aux
-		// ref already owns the name (UpdateReferences could have written
-		// one; first-wins keeps the advertisement free of duplicates) —
-		// and only when this face advertises them at all (gitaly/GitLab
-		// mode; a plain standalone clone never names a subtree by ref, and
-		// every advertised tip must be fetchable: the projection chains
-		// cost real bytes in every clone, git.git ~135MiB of 445).
-		if s.AdvertiseProjections {
-			have := map[string]bool{}
-			for _, r := range refs {
-				have[r.Name] = true
-			}
-			for _, r := range s.ProjectionRefs(ctx, vr.Repo, defaultBranch) {
-				if !have[r.Name] {
-					refs = append(refs, r)
-				}
+	}
+	// Projection refs join the advertisement unless a verbatim aux
+	// ref already owns the name (UpdateReferences could have written
+	// one; first-wins keeps the advertisement free of duplicates) —
+	// and only when this face advertises them at all (gitaly/GitLab
+	// mode; a plain standalone clone never names a subtree by ref, and
+	// every advertised tip must be fetchable: the projection chains
+	// cost real bytes in every clone, git.git ~135MiB of 445).
+	if s.AdvertiseProjections {
+		have := map[string]bool{}
+		for _, r := range refs {
+			have[r.Name] = true
+		}
+		for _, r := range s.ProjectionRefs(ctx, repo, defaultBranch, tips) {
+			if !have[r.Name] {
+				refs = append(refs, r)
 			}
 		}
-		return refs, nil
 	}
+	return refs, nil
+}
 
-	return s.resolveSubtreeRefs(ctx, vr, defaultBranch)
+// tipsMemo carries one reading of a repository's timelines across the
+// resolves of a single request. upload-pack resolves the advertisement
+// twice — the wants against the tips, then the full-clone signature — and
+// each resolution was a refs round trip of its own.
+type tipsMemo struct {
+	mu sync.Mutex
+	by map[string]*view.Tips
+}
+
+type tipsMemoKey struct{}
+
+// WithTipsMemo returns a context under which the advertisement's reading of
+// a repository's timelines is taken once per request.
+func WithTipsMemo(ctx context.Context) context.Context {
+	return context.WithValue(ctx, tipsMemoKey{}, &tipsMemo{by: map[string]*view.Tips{}})
+}
+
+// tips reads a repository's timelines for ResolveRefs: from the request's
+// memo when there is one, from the view engine otherwise. A failed reading
+// is not kept — the next resolve takes its own.
+func (s *Server) tips(ctx context.Context, repo string) (*view.Tips, error) {
+	m, ok := ctx.Value(tipsMemoKey{}).(*tipsMemo)
+	if !ok {
+		return s.Views.ReadTips(ctx, repo)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t, ok := m.by[repo]; ok {
+		return t, nil
+	}
+	t, err := s.Views.ReadTips(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	m.by[repo] = t
+	return t, nil
 }
 
 // projectionRefs lists the subtree-projection refs (docs/integration/gitlab-integration.md §7): every
@@ -118,11 +148,21 @@ func (s *Server) ResolveRefs(ctx context.Context, vr VirtualRepo) ([]Ref, error)
 // path). Front ends that only know whole repos — GitLab in gitaly mode —
 // get banyan's signature any-subtree-is-a-repo through the ref namespace,
 // one URL, one credential, one permission surface.
-func (s *Server) ProjectionRefs(ctx context.Context, repo string, defaultBranch string) []Ref {
-	tip, err := s.Views.RootTip(ctx, repo, defaultBranch)
-	if err != nil || tip.IsZero() {
+//
+// tips is a reading of the repository's timelines the caller already holds,
+// or nil to take one here.
+func (s *Server) ProjectionRefs(ctx context.Context, repo string, defaultBranch string, tips *view.Tips) []Ref {
+	if tips == nil {
+		var err error
+		if tips, err = s.tips(ctx, repo); err != nil {
+			return nil
+		}
+	}
+	heads, err := s.Views.RootTips(ctx, repo, []string{defaultBranch}, tips)
+	if err != nil || heads[defaultBranch].IsZero() {
 		return nil // no commits on the default branch: nothing to project
 	}
+	tip := heads[defaultBranch]
 	rec, err := s.Objects.Lookup(repo).Commit(tip)
 	if err != nil {
 		return nil
@@ -135,17 +175,15 @@ func (s *Server) ProjectionRefs(ctx context.Context, repo string, defaultBranch 
 	// commits in (a strictly longer chain than the shared derivation) —
 	// they keep the full SubtreeHead. Rare: subtree pushes only.
 	local := map[string]bool{}
-	if all, aerr := s.Meta.ListAllTimelines(ctx, repo); aerr == nil {
-		for _, tl := range all {
-			if tl.Name != defaultBranch || tl.Anchor == model.RootAnchor || view.IsWovenFamily(tl.Anchor) {
-				continue
-			}
-			if st, serr := s.Meta.Timeline(ctx, tl); serr != nil || st.Head.IsZero() {
-				continue
-			}
-			if seg := strings.SplitN(strings.TrimPrefix(string(tl.Anchor), "/"), "/", 2); len(seg) > 0 && seg[0] != "" {
-				local[seg[0]] = true
-			}
+	for _, tl := range tips.Timelines() {
+		if tl.Name != defaultBranch || tl.Anchor == model.RootAnchor || view.IsWovenFamily(tl.Anchor) {
+			continue
+		}
+		if tips.Head(repo, tl.Anchor, tl.Name).IsZero() {
+			continue
+		}
+		if seg := strings.SplitN(strings.TrimPrefix(string(tl.Anchor), "/"), "/", 2); len(seg) > 0 && seg[0] != "" {
+			local[seg[0]] = true
 		}
 	}
 	// Shared-walk heads (docs/operations/performance.md §3b finding ④): ONE
@@ -155,19 +193,16 @@ func (s *Server) ProjectionRefs(ctx context.Context, repo string, defaultBranch 
 	// (which persists the chains the advertised OIDs promise AND refreshes
 	// the snapshot) stays the fallback for the first advertisement after a
 	// push or a reset.
-	state, terr := s.Meta.Timeline(ctx, model.Timeline{Repo: repo, Anchor: model.RootAnchor, Name: defaultBranch})
-	if terr != nil {
-		return nil
-	}
+	rootLocal := tips.Head(repo, model.RootAnchor, defaultBranch)
 	var plainDirs []string
 	for _, e := range tree.Entries {
 		if e.IsDir && e.Mode != "160000" && !local[e.Name] {
 			plainDirs = append(plainDirs, e.Name)
 		}
 	}
-	heads := s.Views.SnapshotHeads(ctx, repo, defaultBranch, state.Head, plainDirs)
-	if heads == nil {
-		heads = s.Views.HeadsFor(repo, defaultBranch, state.Head)
+	headsByDir := s.Views.SnapshotHeadsFrom(tips, repo, defaultBranch, rootLocal, plainDirs)
+	if headsByDir == nil {
+		headsByDir = s.Views.HeadsFor(repo, defaultBranch, rootLocal)
 	}
 	var out []Ref
 	for _, e := range tree.Entries {
@@ -176,11 +211,11 @@ func (s *Server) ProjectionRefs(ctx context.Context, repo string, defaultBranch 
 		}
 		var head model.OID
 		if local[e.Name] {
-			if h, _, serr := s.Views.SubtreeHead(ctx, repo, model.AnchorPath("/"+e.Name), defaultBranch); serr == nil {
+			if h, _, serr := s.Views.SubtreeHeadFrom(ctx, repo, model.AnchorPath("/"+e.Name), defaultBranch, tips); serr == nil {
 				head = h
 			}
 		} else {
-			head = heads[e.Name]
+			head = headsByDir[e.Name]
 		}
 		if head.IsZero() {
 			continue // path never existed in history: /tree/ answers empty too

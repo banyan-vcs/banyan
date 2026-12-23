@@ -414,6 +414,39 @@ func (m *RemoteMeta) ListAllTimelines(ctx context.Context, repo string) ([]model
 	return out.Timelines, err
 }
 
+func (m *RemoteMeta) ListTimelineTips(ctx context.Context, repo string) ([]model.TimelineTip, error) {
+	out, err := rpc(ctx, m.Refs, epListTimelineTips, repoReq{repo})
+	if err == nil {
+		return out.Timelines, nil
+	}
+	if !answered(err, http.StatusNotFound) {
+		return nil, err
+	}
+	// A refs service from before the endpoint has the answer only the long
+	// way: name every timeline, then read each one. Upgrading gateways
+	// before refs goes through here until refs follows.
+	return m.timelineTipsOneByOne(ctx, repo)
+}
+
+func (m *RemoteMeta) timelineTipsOneByOne(ctx context.Context, repo string) ([]model.TimelineTip, error) {
+	all, err := m.ListAllTimelines(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.TimelineTip, 0, len(all))
+	for _, tl := range all {
+		st, terr := m.Timeline(ctx, tl)
+		if errors.Is(terr, ErrTimelineUnknown) {
+			continue // gone between the two reads: it is not in the listing now
+		}
+		if terr != nil {
+			return nil, terr
+		}
+		out = append(out, model.TimelineTip{Timeline: tl, Head: st.Head, Base: st.Base})
+	}
+	return out, nil
+}
+
 // --- placement ---
 
 func (m *RemoteMeta) SetPlacement(ctx context.Context, repo string, replicas int) error {

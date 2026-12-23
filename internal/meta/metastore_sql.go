@@ -930,6 +930,25 @@ func (s *SQLMetaStore) ListAllTimelines(ctx context.Context, repo string) ([]mod
 	return out, nil
 }
 
+func (s *SQLMetaStore) ListTimelineTips(ctx context.Context, repo string) ([]model.TimelineTip, error) {
+	var rows []timelineRow
+	err := s.orm.WithContext(ctx).
+		Where("repo = ?", repo).
+		Order("anchor, name").Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.TimelineTip, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, model.TimelineTip{
+			Timeline: model.Timeline{Repo: repo, Anchor: model.AnchorPath(r.Anchor), Name: r.Name},
+			Head:     model.OID(r.Head),
+			Base:     model.OID(r.Base),
+		})
+	}
+	return out, nil
+}
+
 // Backup writes a consistent snapshot of a SQLite metadata database to path
 // (VACUUM INTO — online, readers and the writer keep running). MySQL and
 // PostgreSQL deployments take their backups with the database ecosystem's
