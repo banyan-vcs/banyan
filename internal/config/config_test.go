@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -322,5 +323,45 @@ func TestOAuthValidation(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Fatalf("%s: err = %v, want %q", c.name, err, c.want)
 		}
+	}
+}
+
+func TestSpoolDir(t *testing.T) {
+	if cfg, err := Load([]string{"-dev"}); err != nil || cfg.SpoolDir != "" {
+		t.Fatalf("default spool dir = %q (%v), want the system temporary directory", cfg.SpoolDir, err)
+	}
+	// A directory that does not exist yet is created: the setting is the
+	// operator naming a place, not a prerequisite they must also provision.
+	want := filepath.Join(t.TempDir(), "spool", "pushes")
+	path := writeYAML(t, "dev: true\nspool_dir: "+filepath.ToSlash(want)+"\n")
+	cfg, err := Load([]string{"-config", path})
+	if err != nil {
+		t.Fatalf("spool_dir: %v", err)
+	}
+	if cfg.SpoolDir != want {
+		t.Fatalf("spool dir = %q, want %q", cfg.SpoolDir, want)
+	}
+	if st, err := os.Stat(want); err != nil || !st.IsDir() {
+		t.Fatalf("spool dir was not created: %v", err)
+	}
+	if !strings.Contains(cfg.Describe(), fmt.Sprintf("spool_dir=%q", want)) {
+		t.Fatalf("Describe must surface the spool directory: %s", cfg.Describe())
+	}
+
+	// A path that is a file is refused by name: every spool of the process
+	// would fail on its first push otherwise.
+	file := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path = writeYAML(t, "dev: true\nspool_dir: "+filepath.ToSlash(file)+"\n")
+	if _, err = Load([]string{"-config", path}); err == nil || !strings.Contains(err.Error(), "spool_dir") {
+		t.Fatalf("a file for spool_dir must be refused by name, got %v", err)
+	}
+	// The roles that never receive a pack refuse it: a spool directory set
+	// on refs or storage would be dead configuration.
+	path = writeYAML(t, "dev: true\nrole: refs\nspool_dir: "+filepath.ToSlash(want)+"\n")
+	if _, err = Load([]string{"-config", path}); err == nil || !strings.Contains(err.Error(), "spool_dir") {
+		t.Fatalf("spool_dir on the refs role must be refused by name, got %v", err)
 	}
 }

@@ -66,6 +66,14 @@ type Config struct {
 	// without it. Like every cluster key, the all-in-one ignores it.
 	InternalToken string `yaml:"internal_token"`
 
+	// SpoolDir is where the receiving pipeline parks the bytes of a pack
+	// before they are the repository's (docs/storage/distribution.md §4.3):
+	// a pushed pack, an import's download, and a whole-pack read on a
+	// gateway without a disk cache. Empty leaves them in the system
+	// temporary directory — which, in a container, may be a memory disk or
+	// a small one. The directory is created at startup when it is given.
+	SpoolDir string `yaml:"spool_dir"`
+
 	Auth struct {
 		// Remote selects cluster mode on the gateway role: decisions run
 		// against the policy snapshot synced from the refs service
@@ -489,6 +497,21 @@ func (c *Config) normalizeCore() error {
 	if c.SweepSec < 0 || (c.SweepSec > 0 && c.SweepSec < 60) {
 		return fmt.Errorf("config: sweep_interval_sec %d: want 0 (manual only) or at least 60", c.SweepSec)
 	}
+	if c.SpoolDir != "" {
+		// Resolved once here, so every spool of the process lands under the
+		// same absolute path however the roles were started.
+		abs, err := filepath.Abs(c.SpoolDir)
+		if err != nil {
+			return fmt.Errorf("config: spool_dir %q: %w", c.SpoolDir, err)
+		}
+		if err := os.MkdirAll(abs, 0o755); err != nil {
+			return fmt.Errorf("config: spool_dir %q: %w", c.SpoolDir, err)
+		}
+		if st, err := os.Stat(abs); err != nil || !st.IsDir() {
+			return fmt.Errorf("config: spool_dir %q: not a directory", c.SpoolDir)
+		}
+		c.SpoolDir = abs
+	}
 	return nil
 }
 
@@ -625,6 +648,11 @@ func (c *Config) normalizeRoleRequirements() error {
 		// hold packs locally (all-in-one/storage) or never fetch them (refs).
 		return fmt.Errorf("config: cache.pack_dir is only meaningful for role gateway")
 	}
+	if c.SpoolDir != "" && c.Role != "all-in-one" && c.Role != "gateway" {
+		// Only the roles that receive packs spool one; the storage role lands
+		// into its own root, and refs never sees a pack body.
+		return fmt.Errorf("config: spool_dir is only meaningful for role all-in-one|gateway")
+	}
 	return nil
 }
 
@@ -666,6 +694,6 @@ func withScheme(addr string) string {
 
 // Describe renders the effective configuration for startup logging.
 func (c *Config) Describe() string {
-	return fmt.Sprintf("role=%s listen=%s root=%s meta=%s db=%q init_repo=%q refs_addr=%q node_id=%q advertise=%q default_replicas=%d write_acks=%s cache_pack_dir=%q debug_pprof=%q gitaly_listen=%q dev=%t",
-		c.Role, c.Listen, c.Root, c.MetaBackend, c.DBPath, c.InitRepo, c.RefsAddr, c.NodeID, c.Advertise, c.DefaultR, c.WriteAcks, c.Cache.PackDir, c.Debug.PprofAddr, c.Gitaly.Listen, c.Dev)
+	return fmt.Sprintf("role=%s listen=%s root=%s meta=%s db=%q init_repo=%q refs_addr=%q node_id=%q advertise=%q default_replicas=%d write_acks=%s cache_pack_dir=%q spool_dir=%q debug_pprof=%q gitaly_listen=%q dev=%t",
+		c.Role, c.Listen, c.Root, c.MetaBackend, c.DBPath, c.InitRepo, c.RefsAddr, c.NodeID, c.Advertise, c.DefaultR, c.WriteAcks, c.Cache.PackDir, c.SpoolDir, c.Debug.PprofAddr, c.Gitaly.Listen, c.Dev)
 }

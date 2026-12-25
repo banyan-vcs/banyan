@@ -8,9 +8,53 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"os"
+	"sync/atomic"
 
 	"github.com/banyan-vcs/banyan/internal/model"
 )
+
+// spoolDir is the directory the receiving pipeline parks unregistered pack
+// bytes in (docs/storage/distribution.md §4.3): the push spool, an import's
+// download, a whole-pack read on a gateway without a disk cache. It is
+// deployment-wide, so it is set once at startup rather than threaded through
+// every caller; empty is the system temporary directory.
+var spoolDir atomic.Value
+
+// SetSpoolDir names the spool directory. Empty returns to the system default.
+// The configuration creates it; the spools make sure it is still there, so a
+// directory removed under a running process costs no restart.
+func SetSpoolDir(dir string) { spoolDir.Store(dir) }
+
+// spoolRoot is the configured directory, created on demand.
+func spoolRoot() (string, error) {
+	dir, _ := spoolDir.Load().(string)
+	if dir == "" {
+		return "", nil // os.CreateTemp reads the system default itself
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("spool dir %s: %w", dir, err)
+	}
+	return dir, nil
+}
+
+// CreateSpool is os.CreateTemp in the spool directory.
+func CreateSpool(pattern string) (*os.File, error) {
+	dir, err := spoolRoot()
+	if err != nil {
+		return nil, err
+	}
+	return os.CreateTemp(dir, pattern)
+}
+
+// SpoolTempDir is os.MkdirTemp in the spool directory.
+func SpoolTempDir(pattern string) (string, error) {
+	dir, err := spoolRoot()
+	if err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(dir, pattern)
+}
 
 // SpoolVerifiedCopy streams r into dst while hashing everything except the
 // trailing hash-width bytes (the pack trailer): a trailing window stays out

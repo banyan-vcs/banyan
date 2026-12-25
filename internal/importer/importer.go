@@ -106,8 +106,10 @@ func Fetch(ctx context.Context, objs *storage.ObjectService, svc *service.Servic
 	defer reader.Close()
 
 	// Spool the pack to disk, then ingest as one shard — a 2 GiB monorepo
-	// import must cost the same memory as a 2 KiB one.
-	dir, err := os.MkdirTemp("", "banyan-import-*")
+	// import must cost the same memory as a 2 KiB one. The spool is the
+	// configured one (docs/storage/distribution.md §4.3), the system
+	// temporary directory when none is given.
+	dir, err := storage.SpoolTempDir("banyan-import-*")
 	if err != nil {
 		return nil, err
 	}

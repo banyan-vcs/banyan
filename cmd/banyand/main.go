@@ -159,6 +159,8 @@ func runServe(cmd *cobra.Command) {
 		log.Fatalf("%v\nusage: banyand [serve] [-config banyan.yaml] [-role all-in-one|gateway|refs|storage] [-listen addr] [-root dir] [-meta mem|sqlite] [-db path] [-refs-addr host:port] [-node-id id] [-init-repo name] [-dev]", err)
 	}
 	fmt.Fprintf(os.Stderr, "banyand config: %s\n", cfg.Describe())
+	// The receiving pipeline's spool directory, before any role builds.
+	storage.SetSpoolDir(cfg.SpoolDir)
 	// Ops plane (docs/gateway/service-api.md §6): pprof family + runtime snapshot + expvar
 	// counters on an auxiliary listener, off unless debug.pprof_addr is set.
 	// Started here so every role gets it.
