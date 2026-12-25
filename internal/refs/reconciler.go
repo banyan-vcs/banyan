@@ -33,10 +33,28 @@ type Reconciler struct {
 	// Token is carried to every storage node the passes call
 	// (internal/clusterauth); the nodes ask for it.
 	Token clusterauth.Token
+	// Local is a warehouse this process holds itself — the all-in-one
+	// role (NewLocalSweeper). The sweep asks it and no node over the wire;
+	// the passes that copy between nodes have nothing to do there.
+	Local NodeAPI
 
 	clientsMu sync.Mutex
 	clients   map[string]*storage.NodeClient
 }
+
+// NodeAPI is what the fleet sweep asks of a storage node: the warehouse
+// surface the storage role serves over HTTP. storage.NodeClient answers it
+// from the wire; a process that holds the warehouse answers in-process.
+type NodeAPI interface {
+	ListKeys(ctx context.Context) ([]string, error)
+	ListRepoPacks(ctx context.Context, repo string) ([]storage.NodePackEntry, error)
+	DeleteRepo(ctx context.Context, repo string) error
+	DeletePack(ctx context.Context, repo string, packOID model.OID) error
+	BuildIdx(ctx context.Context, repo string, packOID model.OID) ([]byte, error)
+	CleanTmp(ctx context.Context, repo string, minAge time.Duration) (int, int64, error)
+}
+
+var _ NodeAPI = (*storage.NodeClient)(nil)
 
 // ReconResult reports one convergence pass (observability + tests).
 type ReconResult struct {
@@ -66,6 +84,15 @@ func (r *Reconciler) client(addr string) *storage.NodeClient {
 	c.Token = r.Token
 	r.clients[addr] = c
 	return c
+}
+
+// node answers what the sweep asks of the node at addr: the warehouse held
+// in-process when there is one, the wire otherwise.
+func (r *Reconciler) node(addr string) NodeAPI {
+	if r.Local != nil {
+		return r.Local
+	}
+	return r.client(addr)
 }
 
 // RunOnce scans every repo's packs against the health view and converges.
@@ -296,7 +323,7 @@ func (r *Reconciler) SweepOnce(ctx context.Context, opt SweepOptions) SweepResul
 	cutoff := time.Now().Add(-opt.MinAge)
 	stagedByRepo := r.sweepStaged(ctx, repos, healthy, cutoff, opt, &res)
 	for _, n := range healthy {
-		keys, err := r.client(n.Addr).ListKeys(ctx)
+		keys, err := r.node(n.Addr).ListKeys(ctx)
 		if err != nil {
 			log.Printf("sweep %s: list keys: %v", n.ID, err)
 			res.Failed++
@@ -304,7 +331,7 @@ func (r *Reconciler) SweepOnce(ctx context.Context, opt SweepOptions) SweepResul
 		}
 		for _, key := range keys {
 			repo, isLive := live[key]
-			packs, err := r.client(n.Addr).ListRepoPacks(ctx, key)
+			packs, err := r.node(n.Addr).ListRepoPacks(ctx, key)
 			if err != nil {
 				log.Printf("sweep %s %s: list packs: %v", n.ID, key, err)
 				res.Failed++
@@ -316,7 +343,7 @@ func (r *Reconciler) SweepOnce(ctx context.Context, opt SweepOptions) SweepResul
 					continue
 				}
 				if !opt.DryRun {
-					if err := r.client(n.Addr).DeleteRepo(ctx, key); err != nil {
+					if err := r.node(n.Addr).DeleteRepo(ctx, key); err != nil {
 						log.Printf("sweep %s %s: drop key: %v", n.ID, key, err)
 						res.Failed++
 						continue
@@ -358,7 +385,7 @@ func (r *Reconciler) SweepOnce(ctx context.Context, opt SweepOptions) SweepResul
 						continue
 					}
 					if !opt.DryRun {
-						if _, berr := r.client(n.Addr).BuildIdx(ctx, key, e.OID); berr != nil {
+						if _, berr := r.node(n.Addr).BuildIdx(ctx, key, e.OID); berr != nil {
 							log.Printf("sweep %s %s %s: build idx: %v", n.ID, key, e.OID, berr)
 							res.Failed++
 							continue
@@ -369,7 +396,7 @@ func (r *Reconciler) SweepOnce(ctx context.Context, opt SweepOptions) SweepResul
 					continue
 				}
 				if !opt.DryRun {
-					if err := r.client(n.Addr).DeletePack(ctx, key, e.OID); err != nil {
+					if err := r.node(n.Addr).DeletePack(ctx, key, e.OID); err != nil {
 						log.Printf("sweep %s %s %s: drop pack: %v", n.ID, key, e.OID, err)
 						res.Failed++
 						continue
@@ -378,7 +405,7 @@ func (r *Reconciler) SweepOnce(ctx context.Context, opt SweepOptions) SweepResul
 				res.PacksDropped++
 			}
 			if !opt.DryRun {
-				_, _, _ = r.client(n.Addr).CleanTmp(ctx, key, opt.MinAge)
+				_, _, _ = r.node(n.Addr).CleanTmp(ctx, key, opt.MinAge)
 			}
 		}
 	}
@@ -476,7 +503,7 @@ func (r *Reconciler) stagedIsStale(ctx context.Context, repo, key string, oid mo
 		if !ok {
 			continue
 		}
-		packs, err := r.client(n.Addr).ListRepoPacks(ctx, key)
+		packs, err := r.node(n.Addr).ListRepoPacks(ctx, key)
 		if err != nil {
 			return false, fmt.Errorf("%s: %w", n.ID, err)
 		}

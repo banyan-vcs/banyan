@@ -307,6 +307,20 @@ func runAllInOne(ctx context.Context, cfg *config.Config) {
 	gw.Register(mux)
 	api.Register(mux)
 	root(mux)
+	// The fleet sweep, as on refs (docs/storage/ha.md §8.7): the packs a
+	// merge drops, the staged registrations of a push that died, the tmp
+	// files of crashed landings — nothing else reclaims them here either.
+	// The warehouse is this process's own, so the sweep asks it in-process.
+	// The manual endpoint would ride the public listener: it is mounted only
+	// behind a token.
+	sweeper := localSweep(cfg, ms, local, nodes[0].ID)
+	sweeper.RunSweep(ctx)
+	if cfg.SweepSec > 0 {
+		log.Printf("all-in-one: sweep every %s", time.Duration(cfg.SweepSec)*time.Second)
+	}
+	if cfg.InternalToken != "" {
+		sweeper.MountSweep(mux)
+	}
 	gs := startGitaly(cfg, ms, objects)
 	stopSSH, err := startSSH(cfg.SSH.Listen, sshHostKeyPath(cfg.SSH.HostKey, cfg.Root), gw)
 	if err != nil {
@@ -319,6 +333,16 @@ func runAllInOne(ctx context.Context, cfg *config.Config) {
 	if gs != nil {
 		gs.GracefulStop() // in-flight gRPC streams drain after the HTTP face
 	}
+}
+
+// localSweep is the all-in-one role's fleet sweep, taking the interval, the
+// addressing and the token from the config the way the refs role does.
+func localSweep(cfg *config.Config, ms meta.MetaStore, local *storage.LocalShardStore, nodeID string) *refs.Server {
+	return refs.NewLocalSweeper(ms, local, nodeID, refs.Options{
+		SweepInterval:  time.Duration(cfg.SweepSec) * time.Second,
+		AddressingMode: cfg.Storage.Mode,
+		InternalToken:  cfg.InternalToken,
+	})
 }
 
 // newFrontends constructs and configures the gitwire and JSON RPC frontends
