@@ -198,6 +198,19 @@ var metaSteps = []ddl.Step{
 	{Name: "0018-repos-owner", Up: func(q ddl.Q) error {
 		return addColumn(q, "repos", "owner", varchar(q, 190))
 	}},
+	// The block group (docs/storage/distribution.md §4.2): a stored pack
+	// names the larger pack it was cut from and its place in it. Fresh
+	// databases carry the columns from 0001's living DDL.
+	{Name: "0019-pack-groups", Up: packGroupsUp},
+}
+
+// packGroupsUp is step 0019: the two group columns on packs. A pack that
+// was never cut keeps the empty group.
+func packGroupsUp(q ddl.Q) error {
+	if err := addColumn(q, "packs", "group_oid", varchar(q, 64)); err != nil {
+		return err
+	}
+	return addColumn(q, "packs", "group_seq", "INTEGER NOT NULL DEFAULT 0")
 }
 
 // branchRuleStage is where step 0017 parks the two-level rows while the

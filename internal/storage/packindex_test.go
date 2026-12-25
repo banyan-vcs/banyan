@@ -65,6 +65,15 @@ func typedBlobs(set map[model.OID]bool) map[model.OID]model.ObjectType {
 	return out
 }
 
+// oidsOf lists a set's members, for the calls that take a slice.
+func oidsOf(set map[model.OID]bool) []model.OID {
+	out := make([]model.OID, 0, len(set))
+	for oid := range set {
+		out = append(out, oid)
+	}
+	return out
+}
+
 // TestAHolderWritesTheIdxForThePackItLands (T237): a spooled pack's idx is
 // written where the pack lands, from its bytes, and the objects it names
 // are what gets registered. The offsets must be the pack's own: every
@@ -99,7 +108,7 @@ func TestAHolderWritesTheIdxForThePackItLands(t *testing.T) {
 
 	// What the idx names is what the registry locates, at the pack; landed,
 	// the pack is served whole.
-	locs, err := ms.LocateObjects(ctx, "r", p.objects)
+	locs, err := ms.LocateObjects(ctx, "r", oidsOf(want))
 	require.NoError(t, err)
 	assert.Len(t, locs, len(want))
 	for oid, loc := range locs {
@@ -283,7 +292,12 @@ func TestAnOldNodeLeavesTheIdxToTheGateway(t *testing.T) {
 	path, size := spool(t, pack)
 	p, err := svc.StagePackFile(t.Context(), "r", path, size)
 	require.NoError(t, err)
-	require.Len(t, p.objects, len(packObjectSet(t, pack)), "registered from the idx written here")
+	locs, err := ms.LocateObjects(t.Context(), "r", oidsOf(packObjectSet(t, pack)))
+	require.NoError(t, err)
+	require.Len(t, locs, len(packObjectSet(t, pack)), "registered from the idx written here")
+	for _, loc := range locs {
+		require.Equal(t, p.OID(), loc.PackOID)
+	}
 	assert.Contains(t, node.notes(), "IDX refused", "the idx was offered to the old node")
 }
 

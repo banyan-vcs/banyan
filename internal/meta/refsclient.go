@@ -405,6 +405,14 @@ func (m *RemoteMeta) SetPackNodes(ctx context.Context, repo string, packOID mode
 	return err
 }
 
+func (m *RemoteMeta) SetPackGroup(ctx context.Context, repo string, packOID, group model.OID, seq int) error {
+	_, err := rpc(ctx, m.Refs, epSetPackGroup, setPackGroupReq{packReq{repo, packOID}, group, seq})
+	if answered(err, http.StatusNotFound) {
+		return nil // a refs service from before block groups has no endpoint
+	}
+	return err
+}
+
 func (m *RemoteMeta) LocateObjects(ctx context.Context, repo string, oids []model.OID) (map[model.OID]ObjectLocation, error) {
 	out, err := rpc(ctx, m.Refs, epLocate, locateReq{repo, oids})
 	return out.Found, err

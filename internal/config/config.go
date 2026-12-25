@@ -74,6 +74,15 @@ type Config struct {
 	// a small one. The directory is created at startup when it is given.
 	SpoolDir string `yaml:"spool_dir"`
 
+	// ChunkThresholdBytes is the pack size above which a received pack is
+	// cut into self-contained blocks at ingest, and ChunkBudgetBytes the
+	// size a block is laid out to (docs/storage/distribution.md §4.2). A
+	// block grows past its budget by the bases copied in to keep it
+	// self-contained. Zero keeps the defaults (2 GiB and 32 MiB); a
+	// negative threshold stores every pack whole.
+	ChunkThresholdBytes int64 `yaml:"chunk_threshold_bytes"`
+	ChunkBudgetBytes    int64 `yaml:"chunk_budget_bytes"`
+
 	Auth struct {
 		// Remote selects cluster mode on the gateway role: decisions run
 		// against the policy snapshot synced from the refs service
@@ -512,8 +521,17 @@ func (c *Config) normalizeCore() error {
 		}
 		c.SpoolDir = abs
 	}
+	// A budget under a mebibyte turns a repository of any size into
+	// thousands of blocks, each with metadata of its own; a negative one is
+	// a wrong unit in the file, not a tuning.
+	if c.ChunkBudgetBytes < 0 || (c.ChunkBudgetBytes > 0 && c.ChunkBudgetBytes < minChunkBudgetBytes) {
+		return fmt.Errorf("config: chunk_budget_bytes %d: want 0 (default) or at least %d", c.ChunkBudgetBytes, minChunkBudgetBytes)
+	}
 	return nil
 }
+
+// minChunkBudgetBytes is the smallest chunk budget the configuration takes.
+const minChunkBudgetBytes = 1 << 20
 
 func (c *Config) normalizeAuth() error {
 	if len(c.Auth.ProtectedBranches) > 0 {

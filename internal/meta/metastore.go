@@ -190,6 +190,11 @@ type PackRegistry interface {
 	// holder swap after re-replication / trim — docs/storage/ha.md §8.3). The pack must
 	// already be registered.
 	SetPackNodes(ctx context.Context, repo string, packOID model.OID, nodes []string) error
+	// SetPackGroup records that a pack is the seq-th chunk of the pack named
+	// by group — the blocks a pack too large to store whole was cut into
+	// (docs/storage/distribution.md §4.2). The pack must be the
+	// repository's: a staged one has no row to carry it.
+	SetPackGroup(ctx context.Context, repo string, packOID, group model.OID, seq int) error
 
 	// StagePack places a received pack where every request can read it and
 	// no maintenance touches it (docs/storage/distribution.md §5): its
@@ -296,6 +301,10 @@ type ObjectLocation struct {
 type PackInfo struct {
 	PackOID model.OID `json:"pack_oid"`
 	Nodes   []string  `json:"nodes"` // holder node IDs, sorted
+	// GroupOID names the pack this one was cut from, and GroupSeq is its
+	// place in that pack; both are zero for a pack stored whole.
+	GroupOID model.OID `json:"group_oid,omitempty"`
+	GroupSeq int       `json:"group_seq,omitempty"`
 }
 
 // RepoInfo is repo registration info.

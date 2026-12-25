@@ -365,3 +365,30 @@ func TestSpoolDir(t *testing.T) {
 		t.Fatalf("spool_dir on the refs role must be refused by name, got %v", err)
 	}
 }
+
+// The two chunk settings (docs/storage/distribution.md §4.2): unset keeps
+// the built-in defaults, a negative threshold turns cutting off, and a
+// budget too small to be a budget is refused by name.
+func TestChunkSettings(t *testing.T) {
+	cfg, err := Load([]string{"-dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ChunkThresholdBytes != 0 || cfg.ChunkBudgetBytes != 0 {
+		t.Fatalf("defaults = %d / %d, want unset (the built-in defaults)", cfg.ChunkThresholdBytes, cfg.ChunkBudgetBytes)
+	}
+	path := writeYAML(t, "dev: true\nchunk_threshold_bytes: -1\nchunk_budget_bytes: 67108864\n")
+	cfg, err = Load([]string{"-config", path})
+	if err != nil {
+		t.Fatalf("chunk settings: %v", err)
+	}
+	if cfg.ChunkThresholdBytes != -1 || cfg.ChunkBudgetBytes != 64<<20 {
+		t.Fatalf("chunk settings = %d / %d", cfg.ChunkThresholdBytes, cfg.ChunkBudgetBytes)
+	}
+	for _, bad := range []string{"512", "-5"} {
+		path = writeYAML(t, "dev: true\nchunk_budget_bytes: "+bad+"\n")
+		if _, err = Load([]string{"-config", path}); err == nil || !strings.Contains(err.Error(), "chunk_budget_bytes") {
+			t.Fatalf("chunk_budget_bytes %s must be refused by name, got %v", bad, err)
+		}
+	}
+}

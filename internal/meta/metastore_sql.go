@@ -604,34 +604,40 @@ func (s *SQLMetaStore) GetPack(ctx context.Context, repo string, packOID model.O
 		Order("node_id").Pluck("node_id", &nodes).Error; err != nil {
 		return PackInfo{}, err
 	}
-	// Holders without a pack row: a staged pack, readable like any other.
-	var one int
-	live := orm.Model(&packRow{}).Select("1").
-		Where("repo = ? AND pack_oid = ?", repo, string(packOID)).Limit(1).Row().Scan(&one) == nil
+	// Holders without a pack row: a staged pack, readable like any other —
+	// and without a group, which only a pack row carries.
+	var row packRow
+	live := orm.Model(&packRow{}).
+		Where("repo = ? AND pack_oid = ?", repo, string(packOID)).Limit(1).Find(&row).Error == nil && row.PackOID != ""
 	if !live && len(nodes) == 0 {
 		return PackInfo{}, fmt.Errorf("%w: %s/%s", ErrPackNotFound, repo, packOID)
 	}
-	return PackInfo{PackOID: packOID, Nodes: nodes}, nil
+	return PackInfo{PackOID: packOID, Nodes: nodes, GroupOID: model.OID(row.GroupOID), GroupSeq: row.GroupSeq}, nil
 }
 
 func (s *SQLMetaStore) ListPacks(ctx context.Context, repo string) ([]PackInfo, error) {
 	var rows []struct {
-		PackOID string `gorm:"column:pack_oid"`
-		NodeID  string `gorm:"column:node_id"`
+		PackOID  string `gorm:"column:pack_oid"`
+		NodeID   string `gorm:"column:node_id"`
+		GroupOID string `gorm:"column:group_oid"`
+		GroupSeq int    `gorm:"column:group_seq"`
 	}
 	err := s.orm.WithContext(ctx).Raw(
-		"SELECT p.pack_oid, n.node_id FROM packs p JOIN pack_nodes n ON p.repo = n.repo AND p.pack_oid = n.pack_oid WHERE p.repo = ?",
+		"SELECT p.pack_oid, n.node_id, p.group_oid, p.group_seq FROM packs p JOIN pack_nodes n ON p.repo = n.repo AND p.pack_oid = n.pack_oid WHERE p.repo = ?",
 		repo).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
-	byOID := map[model.OID][]string{}
+	byOID := map[model.OID]PackInfo{}
 	for _, r := range rows {
-		byOID[model.OID(r.PackOID)] = append(byOID[model.OID(r.PackOID)], r.NodeID)
+		p := byOID[model.OID(r.PackOID)]
+		p.PackOID, p.GroupOID, p.GroupSeq = model.OID(r.PackOID), model.OID(r.GroupOID), r.GroupSeq
+		p.Nodes = append(p.Nodes, r.NodeID)
+		byOID[p.PackOID] = p
 	}
 	out := make([]PackInfo, 0, len(byOID))
-	for packOID, nodes := range byOID {
-		out = append(out, PackInfo{PackOID: packOID, Nodes: nodes})
+	for _, p := range byOID {
+		out = append(out, p)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].PackOID < out[j].PackOID })
 	return out, nil
@@ -722,6 +728,28 @@ func (s *SQLMetaStore) SetPackNodes(ctx context.Context, repo string, packOID mo
 				Update("node_id", nodes[0]).Error
 		}
 		return nil
+	})
+}
+
+// SetPackGroup names the pack a stored pack was cut from and its place in
+// it (docs/storage/distribution.md §4.2). The row goes with the pack: a
+// dropped pack's group needs no separate cleanup.
+func (s *SQLMetaStore) SetPackGroup(ctx context.Context, repo string, packOID, group model.OID, seq int) error {
+	return s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.ormFenceReject(tx, repo); err != nil {
+			return err
+		}
+		var one int
+		switch err := txq(tx).Model(&packRow{}).Select("1").
+			Where("repo = ? AND pack_oid = ?", repo, string(packOID)).Limit(1).Row().Scan(&one); {
+		case errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("%w: %s/%s", ErrPackNotFound, repo, packOID)
+		case err != nil:
+			return err
+		}
+		return txq(tx).Model(&packRow{}).
+			Where("repo = ? AND pack_oid = ?", repo, string(packOID)).
+			Updates(map[string]any{"group_oid": string(group), "group_seq": seq}).Error
 	})
 }
 
