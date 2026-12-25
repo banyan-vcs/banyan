@@ -22,6 +22,7 @@ type MemoryMetaStore struct {
 	repos                     map[string]RepoInfo
 	packs                     map[string]map[model.OID][]string    // repo → packOID → nodes
 	packObjs                  map[string]map[model.OID][]model.OID // repo → packOID → objects
+	packGroups                map[string]map[model.OID]packGroup   // repo → packOID → the pack it was cut from
 	staged                    map[string]map[model.OID][]string    // repo → staged packOID → nodes (not yet the repository's)
 	index                     map[string]map[model.OID]ObjectLocation
 	timelines                 map[string]map[model.Timeline]model.TimelineState
@@ -52,6 +53,7 @@ func NewMemoryMetaStore() *MemoryMetaStore {
 		repos:                     map[string]RepoInfo{},
 		packs:                     map[string]map[model.OID][]string{},
 		packObjs:                  map[string]map[model.OID][]model.OID{},
+		packGroups:                map[string]map[model.OID]packGroup{},
 		staged:                    map[string]map[model.OID][]string{},
 		index:                     map[string]map[model.OID]ObjectLocation{},
 		timelines:                 map[string]map[model.Timeline]model.TimelineState{},
@@ -181,6 +183,8 @@ func (m *MemoryMetaStore) RenameRepo(_ context.Context, from, to string) error {
 	delete(m.packs, from)
 	m.packObjs[to], m.packObjs[from] = m.packObjs[from], nil
 	delete(m.packObjs, from)
+	m.packGroups[to], m.packGroups[from] = m.packGroups[from], nil
+	delete(m.packGroups, from)
 	m.staged[to], m.staged[from] = m.staged[from], nil
 	delete(m.staged, from)
 	m.index[to], m.index[from] = m.index[from], nil
@@ -255,6 +259,7 @@ func (m *MemoryMetaStore) DeleteRepo(_ context.Context, repo string) error {
 	}
 	delete(m.packs, repo)
 	delete(m.packObjs, repo)
+	delete(m.packGroups, repo)
 	delete(m.staged, repo)
 	delete(m.index, repo)
 	delete(m.timelines, repo)
@@ -620,7 +625,17 @@ func (m *MemoryMetaStore) GetPack(_ context.Context, repo string, packOID model.
 	if !ok {
 		return PackInfo{}, fmt.Errorf("%w: %s/%s", ErrPackNotFound, repo, packOID)
 	}
-	return PackInfo{PackOID: packOID, Nodes: append([]string(nil), nodes...)}, nil
+	return m.packInfo(repo, packOID, nodes), nil
+}
+
+// packInfo is a live pack's record, its group included. The caller holds
+// the lock.
+func (m *MemoryMetaStore) packInfo(repo string, packOID model.OID, nodes []string) PackInfo {
+	info := PackInfo{PackOID: packOID, Nodes: append([]string(nil), nodes...)}
+	if g, ok := m.packGroups[repo][packOID]; ok {
+		info.GroupOID, info.GroupSeq = g.group, g.seq
+	}
+	return info
 }
 
 func (m *MemoryMetaStore) ListPacks(_ context.Context, repo string) ([]PackInfo, error) {
@@ -628,7 +643,7 @@ func (m *MemoryMetaStore) ListPacks(_ context.Context, repo string) ([]PackInfo,
 	defer m.mu.Unlock()
 	var out []PackInfo
 	for packOID, nodes := range m.packs[repo] {
-		out = append(out, PackInfo{PackOID: packOID, Nodes: append([]string(nil), nodes...)})
+		out = append(out, m.packInfo(repo, packOID, nodes))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].PackOID < out[j].PackOID })
 	return out, nil
@@ -655,11 +670,34 @@ func (m *MemoryMetaStore) DropPack(_ context.Context, repo string, packOID model
 	}
 	delete(m.packs[repo], packOID)
 	delete(m.packObjs[repo], packOID)
+	delete(m.packGroups[repo], packOID)
 	for oid, loc := range m.index[repo] {
 		if loc.PackOID == packOID {
 			delete(m.index[repo], oid)
 		}
 	}
+	return nil
+}
+
+// packGroup is a stored pack's place in the larger pack it was cut from.
+type packGroup struct {
+	group model.OID
+	seq   int
+}
+
+func (m *MemoryMetaStore) SetPackGroup(_ context.Context, repo string, packOID, group model.OID, seq int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fenceHit(repo) {
+		return fenceErr(repo)
+	}
+	if _, ok := m.packs[repo][packOID]; !ok {
+		return fmt.Errorf("%w: %s/%s", ErrPackNotFound, repo, packOID)
+	}
+	if m.packGroups[repo] == nil {
+		m.packGroups[repo] = map[model.OID]packGroup{}
+	}
+	m.packGroups[repo][packOID] = packGroup{group: group, seq: seq}
 	return nil
 }
 

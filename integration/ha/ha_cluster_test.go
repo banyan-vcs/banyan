@@ -52,6 +52,9 @@ type haCluster struct {
 	mode     string            // storage addressing mode (docs/storage/storage.md §6): "" = named
 	token    clusterauth.Token // the credential every role shares (T221); "" = open surfaces
 	tune     []func(*refs.Options)
+	// objectsTune, when a test sets it before the gateway (re)starts, tunes
+	// the gateway's object service — the chunk settings (T240).
+	objectsTune func(*storage.ObjectService)
 
 	// Per-node internal request counters (T36: gateway disk-cache effect).
 	packGets atomic.Int32 // GET /internal/pack
@@ -100,6 +103,9 @@ func startHAClusterWith(t *testing.T, nodes int, mode string, token clusterauth.
 	rmeta, backend := c.gatewayClients()
 	objects := storage.NewObjectServiceWithBackend(rmeta, backend, model.SHA1)
 	objects.Addressing = meta.NewAddressing(c.mode, rmeta)
+	if c.objectsTune != nil {
+		c.objectsTune(objects)
+	}
 	gmux := http.NewServeMux()
 	gitwire.NewServer(rmeta, objects, model.SHA1).Register(gmux)
 	support.NewAPI(rmeta, objects).Register(gmux)
@@ -216,6 +222,9 @@ func (c *haCluster) restartGateway(cacheDir string) {
 	}
 	objects := storage.NewObjectServiceWithBackend(rmeta, backend, model.SHA1)
 	objects.Addressing = meta.NewAddressing(c.mode, rmeta)
+	if c.objectsTune != nil {
+		c.objectsTune(objects)
+	}
 	gmux := http.NewServeMux()
 	gitwire.NewServer(rmeta, objects, model.SHA1).Register(gmux)
 	support.NewAPI(rmeta, objects).Register(gmux)

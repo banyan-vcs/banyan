@@ -127,7 +127,7 @@ docs/gateway/authorization.md §0）。
 
 ## 现状
 
-12 个包里的 161 个集成测试函数以真 git CLI 钉住这些能力
+12 个包里的 162 个集成测试函数以真 git CLI 钉住这些能力
 （[docs/operations/testing.md](docs/operations/testing.md)）；GitLab 相关各项另经真 GitLab-CE 验证
 （[docs/integration/gitaly-compat.md](docs/integration/gitaly-compat.md) §8）。
 

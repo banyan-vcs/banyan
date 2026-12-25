@@ -74,8 +74,10 @@ type timelineRow struct {
 func (timelineRow) TableName() string { return "timelines" }
 
 type packRow struct {
-	Repo    string `gorm:"primaryKey"`
-	PackOID string `gorm:"primaryKey;column:pack_oid"`
+	Repo     string `gorm:"primaryKey"`
+	PackOID  string `gorm:"primaryKey;column:pack_oid"`
+	GroupOID string `gorm:"column:group_oid"`
+	GroupSeq int    `gorm:"column:group_seq"`
 }
 
 func (packRow) TableName() string { return "packs" }

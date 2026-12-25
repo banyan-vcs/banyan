@@ -306,6 +306,35 @@ func runMetaConformance(t *testing.T, m MetaStore) {
 		t.Fatalf("listpacks = %v, %v", packs, err)
 	}
 
+	// --- block groups (docs/storage/distribution.md §4.2) ---
+	// A pack names the larger pack it was cut from and its place in it, on
+	// both reads; a pack that is not the repository's has no row to carry
+	// it.
+	if err := m.SetPackGroup(ctx, "r1", "p0", "g1", 0); err != nil {
+		t.Fatalf("set pack group: %v", err)
+	}
+	if err := m.SetPackGroup(ctx, "r1", "pX", "g1", 0); !errors.Is(err, ErrPackNotFound) {
+		t.Fatalf("pack group on a missing pack = %v, want ErrPackNotFound", err)
+	}
+	if pi, err = m.GetPack(ctx, "r1", "p0"); err != nil || pi.GroupOID != "g1" || pi.GroupSeq != 0 {
+		t.Fatalf("getpack group = %+v, %v", pi, err)
+	}
+	if pi, err = m.GetPack(ctx, "r1", "p1"); err != nil || pi.GroupOID != "" || pi.GroupSeq != 0 {
+		t.Fatalf("a pack stored whole has a group: %+v, %v", pi, err)
+	}
+	if packs, err = m.ListPacks(ctx, "r1"); err != nil {
+		t.Fatalf("listpacks: %v", err)
+	}
+	for _, p := range packs {
+		want := ""
+		if p.PackOID == "p0" {
+			want = "g1"
+		}
+		if p.GroupOID != model.OID(want) || p.GroupSeq != 0 {
+			t.Fatalf("pack %s in group %q/%d, want %q/0", p.PackOID, p.GroupOID, p.GroupSeq, want)
+		}
+	}
+
 	// --- repack support: PackObjects / DropPack ---
 	objs1, err := m.PackObjects(ctx, "r1", "p1")
 	if err != nil || len(objs1) != 3 {
@@ -328,6 +357,17 @@ func runMetaConformance(t *testing.T, m MetaStore) {
 	}
 	if loc, _ := m.LocateObjects(ctx, "r1", []model.OID{"a2"}); len(loc) != 1 {
 		t.Fatalf("surviving objects lost: %v", loc)
+	}
+	// The group left with the dropped pack: registered again, the same
+	// pack is a pack of its own.
+	if err := m.PutPack(ctx, "r1", "p0", []model.OID{"a0"}, []string{"n1"}); err != nil {
+		t.Fatalf("putpack p0 again: %v", err)
+	}
+	if pi, err = m.GetPack(ctx, "r1", "p0"); err != nil || pi.GroupOID != "" {
+		t.Fatalf("a re-registered pack kept its group: %+v, %v", pi, err)
+	}
+	if err := m.DropPack(ctx, "r1", "p0"); err != nil {
+		t.Fatalf("droppack p0 again: %v", err)
 	}
 
 	// --- branch ref-map (timelines) ---

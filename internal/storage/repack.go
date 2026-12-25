@@ -565,7 +565,6 @@ func (s *ObjectService) registerAndSwap(ctx context.Context, repo, tmpName strin
 	if err != nil {
 		return "", 0, err
 	}
-	s.packs.rememberSize(repo, newOID, st.Size())
 	key, kerr := s.storeKey(ctx, repo)
 	if kerr != nil {
 		return newOID, st.Size(), kerr

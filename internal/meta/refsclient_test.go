@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -104,5 +105,63 @@ func TestTimelineTipsFallBackToAnOlderRefs(t *testing.T) {
 	defer broken.Close()
 	if _, err := (&RemoteMeta{Refs: NewRefsClient(broken.URL)}).ListTimelineTips(ctx, "r"); err == nil {
 		t.Fatal("a failed listing must stay a failure, not read the long way")
+	}
+}
+
+// A gateway upgrades before the refs service does here too: the block
+// group is recorded by an endpoint that release does not have. Its bare
+// 404 costs the pack its group — the chunks stay packs of their own — and
+// the caller goes on. A pack the registry does not know is still an error.
+func TestPackGroupOnAnOlderRefs(t *testing.T) {
+	ctx := t.Context()
+	// Each case gets a registry of its own: what an earlier case recorded
+	// must not be read as this one's doing.
+	fresh := func() *MemoryMetaStore {
+		back := NewMemoryMetaStore()
+		require.NoError(t, back.CreateRepo(ctx, "r", model.SHA1))
+		require.NoError(t, back.PutPack(ctx, "r", "c1", []model.OID{"a1"}, []string{"n1"}))
+		return back
+	}
+	for _, c := range []struct {
+		name  string
+		older bool
+	}{{"this release", false}, {"earlier release", true}} {
+		back := fresh()
+		full := http.NewServeMux()
+		MountRPC(full, back)
+		mux := full
+		if c.older {
+			mux = http.NewServeMux() // a release without the group endpoint
+			mux.Handle(epListPacks.path, full)
+		}
+		srv := httptest.NewServer(mux)
+		m := &RemoteMeta{Refs: NewRefsClient(srv.URL)}
+		require.NoError(t, m.SetPackGroup(ctx, "r", "c1", "g1", 0), c.name)
+		packs, err := back.ListPacks(ctx, "r")
+		require.NoError(t, err)
+		require.Len(t, packs, 1)
+		want := model.OID("g1")
+		if c.older {
+			want = "" // nothing recorded it; the push is not the worse for it
+		}
+		require.Equal(t, want, packs[0].GroupOID, c.name)
+		srv.Close()
+	}
+
+	back := fresh()
+	full := http.NewServeMux()
+	MountRPC(full, back)
+	srv := httptest.NewServer(full)
+	defer srv.Close()
+	m := &RemoteMeta{Refs: NewRefsClient(srv.URL)}
+	if err := m.SetPackGroup(ctx, "r", "pX", "g1", 0); !errors.Is(err, ErrPackNotFound) {
+		t.Fatalf("a missing pack across the wire = %v, want ErrPackNotFound", err)
+	}
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer broken.Close()
+	if err := (&RemoteMeta{Refs: NewRefsClient(broken.URL)}).SetPackGroup(ctx, "r", "c1", "g1", 0); err == nil {
+		t.Fatal("a failed write must stay a failure")
 	}
 }

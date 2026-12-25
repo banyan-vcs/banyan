@@ -333,6 +333,8 @@ func newFrontends(cfg *config.Config, ms meta.MetaStore, objects *storage.Object
 	gw.FullCloneMaxBytes = cfg.FullCloneMaxBytes
 	gw.FetchMemBudget = cfg.FetchMemBudget
 	objects.FetchMemBudget = cfg.FetchMemBudget
+	objects.ChunkThreshold = cfg.ChunkThresholdBytes
+	objects.ChunkBudget = cfg.ChunkBudgetBytes
 	gw.AdvertiseProjections = cfg.AdvertiseProjections
 	return gw, api
 }

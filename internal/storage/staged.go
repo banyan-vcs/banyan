@@ -16,18 +16,29 @@ import (
 // requests of their own — commits it before the first ref lands, and drops
 // it when none does. This is git's quarantine
 // (docs/storage/distribution.md §5): a declined push leaves no bytes.
+//
+// What was received may have been cut into chunks (placeSpool). They are
+// staged, committed and dropped together: the chunks are the pack.
 type StagedPack struct {
 	svc     *ObjectService
 	repo    string
 	key     string
+	packOID model.OID // the received pack's checksum; a cut pack's chunks are named after it
+	parts   []stagedPart
+	cut     bool  // the parts are the chunks of a pack too large to store whole
+	size    int64 // what was received
+
+	mu sync.Mutex
+}
+
+// stagedPart is one placed pack of a staged push: the whole pack, or one of
+// the chunks of a cut one.
+type stagedPart struct {
 	packOID model.OID
 	objects []model.OID
 	holders []string
-	size    int64
-
-	mu   sync.Mutex
-	live bool // committed — or registered outright by a refs service from before staging
-	gone bool // dropped, or a pack with nothing in it
+	live    bool // committed — or registered outright by a refs service from before staging
+	gone    bool // dropped, or owning no object row
 }
 
 // StagePackFile is IngestPackFile up to the registration: the spooled pack
@@ -40,28 +51,29 @@ func (s *ObjectService) StagePackFile(ctx context.Context, repo, path string, si
 	if err != nil {
 		return nil, err
 	}
-	sp := &StagedPack{svc: s, repo: repo, packOID: p.packOID, size: size}
+	sp := &StagedPack{svc: s, repo: repo, key: p.key, packOID: p.packOID, cut: p.cut, size: size}
 	if p.empty {
-		sp.gone = true // nothing to place or register
-		return sp, nil
+		return sp, nil // nothing to place or register
 	}
-	sp.key, err = s.storeKey(ctx, repo)
-	if err != nil {
-		return nil, err
-	}
-	staged, err := s.Meta.StagePack(ctx, repo, p.packOID, p.objects, p.holders)
-	if err != nil {
-		// The bytes are on the nodes and nothing vouches for them: the
-		// sweep collects them (docs/storage/ha.md §8.7).
-		s.packs.forgetSize(repo, p.packOID)
-		return nil, err
-	}
-	sp.objects, sp.holders = p.objects, p.holders
-	sp.live = !staged
-	if sp.live {
-		// Registered outright, by a refs from before staging: one of the
-		// repository's from now on, whole-pack hits included.
-		s.packs.recordOrder(repo, p.packOID, p.objects)
+	sp.parts = make([]stagedPart, len(p.parts))
+	for i, part := range p.parts {
+		sp.parts[i] = stagedPart{packOID: part.packOID, objects: part.objects, holders: part.holders}
+		staged, serr := s.Meta.StagePack(ctx, repo, part.packOID, part.objects, part.holders)
+		if serr != nil {
+			// The parts staged so far are taken back here. This one is on
+			// the nodes with nothing vouching for it: the sweep collects it
+			// (docs/storage/ha.md §8.7).
+			for j := 0; j < i; j++ {
+				_ = sp.dropPart(ctx, &sp.parts[j])
+			}
+			return nil, serr
+		}
+		if !staged {
+			// Registered outright, by a refs from before staging: one of
+			// the repository's from now on, whole-pack hits included.
+			sp.parts[i].live = true
+			s.packs.recordOrder(repo, part.packOID, part.objects)
+		}
 	}
 	// A staged pack is readable by object and never served whole: no clone
 	// may pick a pack a declined push is about to take back.
@@ -70,21 +82,26 @@ func (s *ObjectService) StagePackFile(ctx context.Context, repo, path string, si
 	return sp, nil
 }
 
-// OID is the pack's checksum.
+// OID is the received pack's checksum.
 func (p *StagedPack) OID() model.OID { return p.packOID }
 
-// Live reports whether the pack is one of the repository's — committed, or
-// nothing to settle.
+// Live reports whether every part is settled — one of the repository's, or
+// dropped.
 func (p *StagedPack) Live() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.live || p.gone
+	for i := range p.parts {
+		if !p.parts[i].live && !p.parts[i].gone {
+			return false
+		}
+	}
+	return true
 }
 
-// PendingBytes is the pack's size while it is staged and not yet one of the
-// repository's: bytes on storage that RepoBytes does not count. Zero once
-// the pack is the repository's, for a pack with nothing to place, and for
-// nil — a push with no pack.
+// PendingBytes is the size of what was received while it is staged and not
+// yet one of the repository's: bytes on storage that RepoBytes does not
+// count. Zero once the pack is the repository's, for a pack with nothing
+// to place, and for nil — a push with no pack.
 func (p *StagedPack) PendingBytes() int64 {
 	if p == nil || p.Live() {
 		return 0
@@ -93,58 +110,77 @@ func (p *StagedPack) PendingBytes() int64 {
 }
 
 // Commit makes the pack one of the repository's, before a ref names any of
-// its objects. Calling it again is nothing. A pack that owns no object row
+// its objects. Calling it again is nothing. A part that owns no object row
 // afterwards — the repository already had all of them — is dropped instead
-// of kept: it would be bytes without a purpose. A pack whose staging was
+// of kept: it would be bytes without a purpose. A part whose staging was
 // already taken back answers ErrPackNotFound, and the ref that needed it
 // must not land.
 func (p *StagedPack) Commit(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.live || p.gone {
-		return nil
-	}
-	owned, err := p.svc.Meta.CommitPack(ctx, p.repo, p.packOID, p.objects)
-	if err != nil {
-		return err
-	}
-	if owned {
-		p.live = true
+	for i := range p.parts {
+		part := &p.parts[i]
+		if part.live || part.gone {
+			continue
+		}
+		owned, err := p.svc.Meta.CommitPack(ctx, p.repo, part.packOID, part.objects)
+		if err != nil {
+			return err
+		}
+		if !owned {
+			if derr := p.dropPart(ctx, part); derr != nil {
+				return derr
+			}
+			continue
+		}
+		part.live = true
 		// packOrder feeds ExactPackHit from now on; the decoded-pack cache
 		// stays cold, as IngestPackFile keeps it.
-		p.svc.packs.recordOrder(p.repo, p.packOID, p.objects)
-		return nil
+		p.svc.packs.recordOrder(p.repo, part.packOID, part.objects)
+		if p.cut {
+			p.svc.recordGroup(ctx, p.repo, part.packOID, p.packOID, i)
+		}
 	}
-	return p.drop(ctx)
+	return nil
 }
 
 // Drop takes the pack back: its registration first, so that nothing
 // locates it, then its files. A file a node does not remove is an
-// unregistered orphan by then, and the sweep collects it. A pack that was
-// committed stays — a ref may name it.
+// unregistered orphan by then, and the sweep collects it. A part that was
+// committed stays — a ref may name it. The parts are all dropped before
+// the first failure is answered.
 func (p *StagedPack) Drop(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.live || p.gone {
-		return nil
+	var first error
+	for i := range p.parts {
+		if err := p.dropPart(ctx, &p.parts[i]); err != nil && first == nil {
+			// The registry still stages it: the sweep's stale-staging pass
+			// collects it (docs/storage/ha.md §8.7).
+			first = err
+		}
 	}
-	return p.drop(ctx)
+	return first
 }
 
-// drop is Drop without the state check. The caller holds the lock.
-func (p *StagedPack) drop(ctx context.Context) error {
-	if err := p.svc.Meta.DropStagedPack(ctx, p.repo, p.packOID); err != nil {
+// dropPart is Drop for one part that is not settled; a settled one is left
+// as it is. The caller holds the lock.
+func (p *StagedPack) dropPart(ctx context.Context, part *stagedPart) error {
+	if part.live || part.gone {
+		return nil
+	}
+	if err := p.svc.Meta.DropStagedPack(ctx, p.repo, part.packOID); err != nil {
 		if !errors.Is(err, meta.ErrPackNotStaged) {
 			return err
 		}
 		// Committed by another holder of these bytes: it stays.
-		p.live = true
+		part.live = true
 		return nil
 	}
-	p.gone = true
-	p.svc.packs.forgetSize(p.repo, p.packOID)
-	p.svc.packs.forgetDecoded(p.repo, p.packOID)
+	part.gone = true
+	p.svc.packs.forgetSize(p.repo, part.packOID)
+	p.svc.packs.forgetDecoded(p.repo, part.packOID)
 	p.svc.locs.invalidate(p.repo)
-	p.svc.Backend.DeletePack(ctx, p.key, p.packOID, p.holders)
+	p.svc.Backend.DeletePack(ctx, p.key, part.packOID, part.holders)
 	return nil
 }

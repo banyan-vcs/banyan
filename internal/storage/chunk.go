@@ -43,6 +43,25 @@ import (
 
 var errNotChunkable = errors.New("pack cannot be cut")
 
+// The defaults of the two chunk settings (ObjectService.ChunkThreshold,
+// ChunkBudget). A pack is cut once it is past the consolidation ceiling
+// with a margin — below that the background merge can still bring a
+// repository back to one pack — into blocks the size of the whole-pack
+// memory ceiling, which a streaming read fetches in one go.
+const (
+	defaultChunkThreshold int64 = 2 << 30
+	defaultChunkBudget    int64 = 32 << 20
+
+	// minChunkBudget is the smallest budget the configuration takes. Under
+	// it a repository of any size becomes thousands of blocks, and the
+	// metadata calls that go by block cost more than the scan they save.
+	minChunkBudget int64 = 1 << 20
+
+	// chunkWorkers is how many chunks of one pack are placed at once; each
+	// is fanned out to its holders inside that.
+	chunkWorkers = 8
+)
+
 // chunker is one spooled pack prepared for cutting: one pass over the file
 // has found where every entry begins and which full object is which.
 // Memory is eight bytes an entry and the hash of every full object.
