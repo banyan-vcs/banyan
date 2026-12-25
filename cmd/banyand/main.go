@@ -523,6 +523,7 @@ func runRefs(ctx context.Context, cfg *config.Config) {
 		DeadAfter:        time.Duration(cfg.DeadSec) * time.Second,
 		ReconInterval:    time.Duration(cfg.ReconSec) * time.Second,
 		ReconConcurrency: cfg.ReconCurrency,
+		SweepInterval:    time.Duration(cfg.SweepSec) * time.Second,
 		AddressingMode:   cfg.Storage.Mode,
 		InternalToken:    cfg.InternalToken,
 	})
@@ -532,9 +533,13 @@ func runRefs(ctx context.Context, cfg *config.Config) {
 	}
 	mux := refsMux(srv)
 	srv.RunBackground(ctx) // health ticker + reconciler stop with the process
-	log.Printf("refs: serving %s (default_replicas=%d suspect=%s dead=%s recon=%s×%d)",
+	sweepEvery := "manual only"
+	if cfg.SweepSec > 0 {
+		sweepEvery = (time.Duration(cfg.SweepSec) * time.Second).String()
+	}
+	log.Printf("refs: serving %s (default_replicas=%d suspect=%s dead=%s recon=%s×%d sweep=%s)",
 		cfg.Listen, cfg.DefaultR, time.Duration(cfg.SuspectSec)*time.Second,
-		time.Duration(cfg.DeadSec)*time.Second, time.Duration(cfg.ReconSec)*time.Second, cfg.ReconCurrency)
+		time.Duration(cfg.DeadSec)*time.Second, time.Duration(cfg.ReconSec)*time.Second, cfg.ReconCurrency, sweepEvery)
 	if err := serveHTTP(ctx, cfg.Listen, mux); err != nil {
 		log.Fatalf("http: %v", err)
 	}

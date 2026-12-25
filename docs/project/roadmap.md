@@ -22,8 +22,9 @@
     计数与字节、CAS 冲突（计数在两实现源头，双拓扑成立）、副本校验回退
     （评审 E 的可观测面）、reconciler/sweep 进度（`TestMetrics*` 差值
     断言）
-- **P1 · 运维闭环**（下一步）：sweep 周期化（`sweep_interval` 配置）+ 运营
-  CLI（repo rename/delete/sweep/backup）+ 备份策略与**恢复演练** runbook +
+- **P1 · 运维闭环**（下一步）：sweep 周期化已落地（`sweep_interval_sec`，
+  2026-12-25，docs/storage/ha.md §8.7）；剩运营 CLI（repo
+  rename/delete/sweep/backup）+ 备份策略与**恢复演练** runbook +
   磁盘水位/心跳告警语义
 - **P2 · 生产纵深**：HA-2 备份到对象存储 sink（机房级灾难恢复）；位图/
   commit-graph/M4.4 bench 从"blocker"降级为**容量规划数字**

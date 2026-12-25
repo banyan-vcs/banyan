@@ -276,13 +276,20 @@ fleet GC" 的承诺）、rename 旧名目录（named）、崩溃落地的 `.put-
 被收回。这时推送转正失败，引用答 `ng`（`ingest: pack not found`），客
 户端重试；引用不会指向已被清走的字节。
 
+**自动运行**（2026-12-25）：refs 角色每 `sweep_interval_sec`（默认 3600）
+自己跑一轮，`0` 关掉、只剩手动端点；负值或低于 60 秒启动即拒——一轮要
+列遍每个节点的键与包，这种值多半是单位写错。一轮没跑完时下一个刻度跳
+过、不排队；手动端点与自动的一轮互斥，后到的等前一个。grace 取默认的
+一小时。一体化角色没有对账器，也就没有这个循环。
+
 回归：`TestHAFleetSweepOrphans`（孤儿 pack/去持有化残留/整键幽灵/
 tmp 残片全清，grace 内新文件保留，dry-run 只计数，活数据 clone+fsck
 无损）、`TestHAFleetSweepHashedDeletedRepo`（hashed 删除仓库的键全节
 点回收，存活仓库键不动且可 clone）、`TestHADeclinedPushLeavesNoBytes`
 （暂存包 grace 内不动，过期后 dry-run 只计数、真跑先收登记后收文件）、
 `TestHAFleetSweepStopsOnAnUnresolvedKey`（有仓库的键解析不出来时整轮
-停下，键与文件都在）。
+停下，键与文件都在）、`TestHAFleetSweepRunsOnItsOwn`（不调端点，孤儿
+文件与过期的暂存登记被自己跑的一轮收走）。
 
 ## 9. 配置形态（banyan.yaml）
 
