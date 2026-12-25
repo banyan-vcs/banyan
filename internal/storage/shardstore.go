@@ -440,7 +440,7 @@ func (s *ObjectService) IngestPackFile(ctx context.Context, repo, path string, s
 		// design (see the doc note above).
 		s.packs.recordOrder(repo, part.packOID, part.objects)
 		if p.cut {
-			s.recordGroup(ctx, repo, part.packOID, p.packOID, i)
+			s.recordGroup(ctx, repo, part.packOID, p.packOID, i, part.copies)
 		}
 	}
 	mIngestPacks.With().Inc()
@@ -448,11 +448,11 @@ func (s *ObjectService) IngestPackFile(ctx context.Context, repo, path string, s
 	return p.packOID, nil
 }
 
-// recordGroup puts a landed chunk in its block group. A group that is not
-// recorded costs the verbatim serve of the pack it came from and nothing
-// else: the chunks stay packs of their own.
-func (s *ObjectService) recordGroup(ctx context.Context, repo string, packOID, group model.OID, seq int) {
-	if err := s.Meta.SetPackGroup(ctx, repo, packOID, group, seq); err != nil {
+// recordGroup puts a landed chunk in its block group, with what it copied
+// in. A group that is not recorded costs the verbatim serve of the pack it
+// came from and nothing else: the chunks stay packs of their own.
+func (s *ObjectService) recordGroup(ctx context.Context, repo string, packOID, group model.OID, seq int, copies []byte) {
+	if err := s.Meta.SetPackGroup(ctx, repo, packOID, group, seq, copies); err != nil {
 		log.Printf("ingest %s: chunk %s of %s not recorded: %v", repo, packOID, group, err)
 	}
 }
@@ -464,6 +464,8 @@ type placedPart struct {
 	packOID model.OID
 	objects []model.OID // sorted, the order the idx keeps them in
 	holders []string    // the confirmed holders
+	// copies is a chunk's copy record (encodeCopies); nil for a whole pack.
+	copies []byte
 }
 
 // placedPack is a spooled pack after placement.
@@ -609,6 +611,9 @@ func (s *ObjectService) placeChunks(ctx context.Context, repo, key string, c *ch
 			gate <- struct{}{}
 			defer func() { <-gate }()
 			parts[i], errs[i] = s.placeChunk(ctx, repo, key, c, ch)
+			if errs[i] == nil {
+				parts[i].copies = encodeCopies(ch, len(cut.chunks))
+			}
 		}(i, ch)
 	}
 	wg.Wait()

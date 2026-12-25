@@ -136,13 +136,23 @@ func TestPackGroupOnAnOlderRefs(t *testing.T) {
 		}
 		srv := httptest.NewServer(mux)
 		m := &RemoteMeta{Refs: NewRefsClient(srv.URL)}
-		require.NoError(t, m.SetPackGroup(ctx, "r", "c1", "g1", 0), c.name)
+		copies := []byte{3, 0, 42, 7}
+		require.NoError(t, m.SetPackGroup(ctx, "r", "c1", "g1", 0, copies), c.name)
 		packs, err := back.ListPacks(ctx, "r")
 		require.NoError(t, err)
 		require.Len(t, packs, 1)
+		// The group reads back as it was written, with its copy record; a
+		// refs that never heard of groups knows none.
+		chunks, err := m.PackGroup(ctx, "r", "g1")
+		require.NoError(t, err, c.name)
 		want := model.OID("g1")
 		if c.older {
 			want = "" // nothing recorded it; the push is not the worse for it
+			require.Empty(t, chunks, c.name)
+		} else {
+			require.Len(t, chunks, 1, c.name)
+			require.Equal(t, copies, chunks[0].Copies, c.name)
+			require.Equal(t, []string{"n1"}, chunks[0].Nodes, c.name)
 		}
 		require.Equal(t, want, packs[0].GroupOID, c.name)
 		srv.Close()
@@ -154,14 +164,17 @@ func TestPackGroupOnAnOlderRefs(t *testing.T) {
 	srv := httptest.NewServer(full)
 	defer srv.Close()
 	m := &RemoteMeta{Refs: NewRefsClient(srv.URL)}
-	if err := m.SetPackGroup(ctx, "r", "pX", "g1", 0); !errors.Is(err, ErrPackNotFound) {
+	if err := m.SetPackGroup(ctx, "r", "pX", "g1", 0, nil); !errors.Is(err, ErrPackNotFound) {
 		t.Fatalf("a missing pack across the wire = %v, want ErrPackNotFound", err)
 	}
 	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "boom", http.StatusInternalServerError)
 	}))
 	defer broken.Close()
-	if err := (&RemoteMeta{Refs: NewRefsClient(broken.URL)}).SetPackGroup(ctx, "r", "c1", "g1", 0); err == nil {
+	if err := (&RemoteMeta{Refs: NewRefsClient(broken.URL)}).SetPackGroup(ctx, "r", "c1", "g1", 0, nil); err == nil {
 		t.Fatal("a failed write must stay a failure")
+	}
+	if _, err := (&RemoteMeta{Refs: NewRefsClient(broken.URL)}).PackGroup(ctx, "r", "g1"); err == nil {
+		t.Fatal("a failed read must stay a failure")
 	}
 }

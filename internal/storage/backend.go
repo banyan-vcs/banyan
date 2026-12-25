@@ -37,6 +37,11 @@ type ShardBackend interface {
 	// holder that keeps no idx for it is logged and left as it is: the
 	// pack reads whole from such a copy, as it always did.
 	PutPackIdx(ctx context.Context, repo string, packOID model.OID, holders []string, idx []byte) error
+	// PackIdx reads a pack's idx v2 from one of its holders — the entry
+	// offsets of a stored chunk, which a clone that splices a block group
+	// back together walks (docs/storage/distribution.md §4.2 step 3). The
+	// pack must have been placed by a release that builds idx files.
+	PackIdx(ctx context.Context, repo string, packOID model.OID, holders []string) ([]byte, error)
 	// GetPack reads one pack, trying the given holders in order (docs/storage/ha.md §3:
 	// any holder may serve — the OID trailer checksum proves integrity).
 	GetPack(ctx context.Context, repo string, packOID model.OID, holders []string) ([]byte, error)
@@ -129,6 +134,10 @@ func (b *LocalBackend) PutPackIndexed(_ context.Context, repo string, packOID mo
 
 func (b *LocalBackend) PutPackIdx(_ context.Context, repo string, packOID model.OID, _ []string, idx []byte) error {
 	return landAtomic(b.Local.idxPath(repo, packOID), idx)
+}
+
+func (b *LocalBackend) PackIdx(_ context.Context, repo string, packOID model.OID, _ []string) ([]byte, error) {
+	return b.Local.ReadIdx(repo, packOID)
 }
 
 func (b *LocalBackend) GetPack(_ context.Context, repo string, packOID model.OID, _ []string) ([]byte, error) {

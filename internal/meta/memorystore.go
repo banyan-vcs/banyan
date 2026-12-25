@@ -679,13 +679,15 @@ func (m *MemoryMetaStore) DropPack(_ context.Context, repo string, packOID model
 	return nil
 }
 
-// packGroup is a stored pack's place in the larger pack it was cut from.
+// packGroup is a stored pack's place in the larger pack it was cut from,
+// and what it copied in from the pack's other chunks.
 type packGroup struct {
-	group model.OID
-	seq   int
+	group  model.OID
+	seq    int
+	copies []byte
 }
 
-func (m *MemoryMetaStore) SetPackGroup(_ context.Context, repo string, packOID, group model.OID, seq int) error {
+func (m *MemoryMetaStore) SetPackGroup(_ context.Context, repo string, packOID, group model.OID, seq int, copies []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.fenceHit(repo) {
@@ -697,8 +699,23 @@ func (m *MemoryMetaStore) SetPackGroup(_ context.Context, repo string, packOID, 
 	if m.packGroups[repo] == nil {
 		m.packGroups[repo] = map[model.OID]packGroup{}
 	}
-	m.packGroups[repo][packOID] = packGroup{group: group, seq: seq}
+	m.packGroups[repo][packOID] = packGroup{group: group, seq: seq, copies: copies}
 	return nil
+}
+
+func (m *MemoryMetaStore) PackGroup(_ context.Context, repo string, group model.OID) ([]GroupChunk, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []GroupChunk
+	for packOID, g := range m.packGroups[repo] {
+		if g.group != group {
+			continue
+		}
+		out = append(out, GroupChunk{PackOID: packOID, Seq: g.seq, Copies: g.copies,
+			Nodes: append([]string(nil), m.packs[repo][packOID]...)})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	return out, nil
 }
 
 // StagePack, CommitPack and DropStagedPack are a received pack's quarantine

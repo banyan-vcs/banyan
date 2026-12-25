@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -307,13 +308,14 @@ func runMetaConformance(t *testing.T, m MetaStore) {
 	}
 
 	// --- block groups (docs/storage/distribution.md §4.2) ---
-	// A pack names the larger pack it was cut from and its place in it, on
-	// both reads; a pack that is not the repository's has no row to carry
-	// it.
-	if err := m.SetPackGroup(ctx, "r1", "p0", "g1", 0); err != nil {
+	// A pack names the larger pack it was cut from, its place in it and
+	// what it copied in, on both reads; a pack that is not the repository's
+	// has no row to carry it.
+	copies := []byte{3, 0, 42, 7}
+	if err := m.SetPackGroup(ctx, "r1", "p0", "g1", 0, copies); err != nil {
 		t.Fatalf("set pack group: %v", err)
 	}
-	if err := m.SetPackGroup(ctx, "r1", "pX", "g1", 0); !errors.Is(err, ErrPackNotFound) {
+	if err := m.SetPackGroup(ctx, "r1", "pX", "g1", 0, nil); !errors.Is(err, ErrPackNotFound) {
 		t.Fatalf("pack group on a missing pack = %v, want ErrPackNotFound", err)
 	}
 	if pi, err = m.GetPack(ctx, "r1", "p0"); err != nil || pi.GroupOID != "g1" || pi.GroupSeq != 0 {
@@ -333,6 +335,16 @@ func runMetaConformance(t *testing.T, m MetaStore) {
 		if p.GroupOID != model.OID(want) || p.GroupSeq != 0 {
 			t.Fatalf("pack %s in group %q/%d, want %q/0", p.PackOID, p.GroupOID, p.GroupSeq, want)
 		}
+	}
+	// PackGroup answers one group in order, each chunk with its holders and
+	// its copy record; a group the repository does not know is empty.
+	chunks, gerr := m.PackGroup(ctx, "r1", "g1")
+	if gerr != nil || len(chunks) != 1 || chunks[0].PackOID != "p0" || chunks[0].Seq != 0 ||
+		len(chunks[0].Nodes) != 1 || !bytes.Equal(chunks[0].Copies, copies) {
+		t.Fatalf("pack group = %+v, %v", chunks, gerr)
+	}
+	if chunks, gerr = m.PackGroup(ctx, "r1", "nope"); gerr != nil || len(chunks) != 0 {
+		t.Fatalf("an unknown group = %+v, %v", chunks, gerr)
 	}
 
 	// --- repack support: PackObjects / DropPack ---

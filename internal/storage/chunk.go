@@ -271,13 +271,24 @@ type chunkUnit struct {
 }
 
 type chunk struct {
-	seq   int   // the chunk's place in the source pack
-	own   []int // the entries that are the chunk's own, in source order
-	units []chunkUnit
-	count int
-	size  int64
-	oid   model.OID
-	tail  []byte // the trailer: the raw bytes of oid
+	seq    int   // the chunk's place in the source pack
+	own    []int // the entries that are the chunk's own, in source order
+	units  []chunkUnit
+	copies []copyRef // what was copied in, in the order it was written
+	count  int
+	size   int64
+	oid    model.OID
+	tail   []byte // the trailer: the raw bytes of oid
+}
+
+// copyRef names one entry copied into a chunk: where it sits in the chunk,
+// and where its own entry sits in the pack the chunk was cut from. A clone
+// that splices the group back together skips the copy and needs the source
+// offset to point a delta at the original (docs/storage/distribution.md
+// §4.2 step 3).
+type copyRef struct {
+	at  int64 // the copy's offset in the chunk
+	src int64 // the own entry's offset in the source pack
 }
 
 // chunkCut is a spooled pack cut into chunks.
@@ -380,6 +391,7 @@ func (c *chunker) layout(seq, a, b int) (*chunk, int64, error) {
 		}
 		if i < a || i >= b {
 			copied += int64(u.hdrLen+len(u.lit)) + (u.to - u.from)
+			ch.copies = append(ch.copies, copyRef{at: pos, src: c.starts[i]})
 		}
 		at[i] = pos
 		ch.units = append(ch.units, u)
@@ -404,6 +416,53 @@ func (c *chunker) headerOf(ch *chunk) []byte {
 	binary.BigEndian.PutUint32(h[4:8], 2)
 	binary.BigEndian.PutUint32(h[8:12], uint32(ch.count))
 	return h
+}
+
+// encodeCopies writes a chunk's copy list for the registry: how many chunks
+// the pack was cut into, then each copy as its chunk offset and the source
+// offset of its own entry, as varints — the chunk offsets differing from
+// the one before. The group's size is what tells a clone whether it holds
+// every chunk: one whose last chunk was never registered — the repository
+// already had all of it — is not a pack it can splice back together.
+func encodeCopies(ch *chunk, groupSize int) []byte {
+	out := binary.AppendUvarint(nil, uint64(groupSize))
+	out = binary.AppendUvarint(out, uint64(len(ch.copies)))
+	var prev int64
+	for _, cp := range ch.copies {
+		out = binary.AppendUvarint(out, uint64(cp.at-prev))
+		out = binary.AppendUvarint(out, uint64(cp.src))
+		prev = cp.at
+	}
+	return out
+}
+
+// decodeCopies is encodeCopies read back.
+func decodeCopies(b []byte) (groupSize int, copies []copyRef, err error) {
+	size, n := binary.Uvarint(b)
+	if n <= 0 || size == 0 {
+		return 0, nil, errors.New("copy record: bad group size")
+	}
+	count, m := binary.Uvarint(b[n:])
+	if m <= 0 || count > uint64(len(b)) { // a copy is two varints: at least two bytes
+		return 0, nil, errors.New("copy record: bad copy count")
+	}
+	n += m
+	copies = make([]copyRef, 0, count)
+	var prev int64
+	for i := uint64(0); i < count; i++ {
+		at, a := binary.Uvarint(b[n:])
+		src, s := binary.Uvarint(b[n+a:])
+		if a <= 0 || s <= 0 {
+			return 0, nil, errors.New("copy record: truncated")
+		}
+		n += a + s
+		prev += int64(at)
+		copies = append(copies, copyRef{at: prev, src: int64(src)})
+	}
+	if n != len(b) {
+		return 0, nil, fmt.Errorf("copy record: %d trailing bytes", len(b)-n)
+	}
+	return int(size), copies, nil
 }
 
 // seal streams a chunk's header and entries once and names it by the

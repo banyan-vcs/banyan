@@ -78,6 +78,7 @@ type packRow struct {
 	PackOID  string `gorm:"primaryKey;column:pack_oid"`
 	GroupOID string `gorm:"column:group_oid"`
 	GroupSeq int    `gorm:"column:group_seq"`
+	Copies   []byte `gorm:"column:copies"` // a chunk's copy record; nil for a pack stored whole
 }
 
 func (packRow) TableName() string { return "packs" }

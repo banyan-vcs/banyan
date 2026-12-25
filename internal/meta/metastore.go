@@ -192,9 +192,15 @@ type PackRegistry interface {
 	SetPackNodes(ctx context.Context, repo string, packOID model.OID, nodes []string) error
 	// SetPackGroup records that a pack is the seq-th chunk of the pack named
 	// by group — the blocks a pack too large to store whole was cut into
-	// (docs/storage/distribution.md §4.2). The pack must be the
-	// repository's: a staged one has no row to carry it.
-	SetPackGroup(ctx context.Context, repo string, packOID, group model.OID, seq int) error
+	// (docs/storage/distribution.md §4.2) — with the chunk's copy record:
+	// what it copied in from the pack's other chunks, in the cutter's
+	// encoding. The pack must be the repository's: a staged one has no row
+	// to carry it.
+	SetPackGroup(ctx context.Context, repo string, packOID, group model.OID, seq int, copies []byte) error
+	// PackGroup lists the chunks of one group in their order, each with its
+	// holders and its copy record. A group the repository does not know
+	// answers an empty list.
+	PackGroup(ctx context.Context, repo string, group model.OID) ([]GroupChunk, error)
 
 	// StagePack places a received pack where every request can read it and
 	// no maintenance touches it (docs/storage/distribution.md §5): its
@@ -305,6 +311,15 @@ type PackInfo struct {
 	// place in that pack; both are zero for a pack stored whole.
 	GroupOID model.OID `json:"group_oid,omitempty"`
 	GroupSeq int       `json:"group_seq,omitempty"`
+}
+
+// GroupChunk is one chunk of a block group as a clone reads it: its place
+// in the pack it was cut from, its holders, and what it copied in.
+type GroupChunk struct {
+	PackOID model.OID `json:"pack_oid"`
+	Seq     int       `json:"seq"`
+	Nodes   []string  `json:"nodes"`
+	Copies  []byte    `json:"copies,omitempty"`
 }
 
 // RepoInfo is repo registration info.

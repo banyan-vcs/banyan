@@ -45,6 +45,19 @@ func (p *packWriter) write(b []byte) {
 	_, p.err = p.mw.Write(b)
 }
 
+// Write is the writer the verbatim stretches of a spliced pack copy
+// through; a failed write is remembered like the others.
+func (p *packWriter) Write(b []byte) (int, error) {
+	if p.err != nil {
+		return 0, p.err
+	}
+	n, err := p.mw.Write(b)
+	if err != nil {
+		p.err = err
+	}
+	return n, err
+}
+
 // object writes one entry: header varint, optional raw base oid, zlib body.
 func (p *packWriter) object(typ byte, size int, extra []byte, body []byte) {
 	if p.err != nil {

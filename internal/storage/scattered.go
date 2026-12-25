@@ -152,17 +152,17 @@ func (s *ScatteredStore) PutPackIndexed(ctx context.Context, repo string, packOI
 	if err != nil {
 		return nil, nil, err
 	}
-	idx, ierr := s.GetPackIdx(ctx, repo, packOID, holders)
+	idx, ierr := s.PackIdx(ctx, repo, packOID, holders)
 	if ierr != nil {
 		log.Printf("scattered: pack %s: no holder wrote an idx (%v); the gateway writes it", packOID, ierr)
 	}
 	return holders, idx, nil
 }
 
-// GetPackIdx reads a pack's idx from the first holder that has one; a pack
+// PackIdx reads a pack's idx from the first holder that has one; a pack
 // whose every holder lacks it answers ErrObjectNotFound. An idx that names
 // another pack is not one: the copy is left alone and the next holder read.
-func (s *ScatteredStore) GetPackIdx(ctx context.Context, repo string, packOID model.OID, holders []string) ([]byte, error) {
+func (s *ScatteredStore) PackIdx(ctx context.Context, repo string, packOID model.OID, holders []string) ([]byte, error) {
 	byID := s.healthyAddrs(ctx)
 	for _, id := range holders {
 		addr, ok := byID[id]

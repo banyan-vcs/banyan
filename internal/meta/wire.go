@@ -119,8 +119,18 @@ type setPackNodesReq struct {
 
 type setPackGroupReq struct {
 	packReq
+	Group  model.OID `json:"group"`
+	Seq    int       `json:"seq"`
+	Copies []byte    `json:"copies,omitempty"`
+}
+
+type packGroupReq struct {
+	Repo  string    `json:"repo"`
 	Group model.OID `json:"group"`
-	Seq   int       `json:"seq"`
+}
+
+type packGroupResp struct {
+	Chunks []GroupChunk `json:"chunks"`
 }
 
 type locateReq struct {
@@ -396,7 +406,14 @@ var (
 	epSetPackGroup = endpoint[setPackGroupReq, ack]{
 		path: "/internal/meta/set-pack-group",
 		serve: func(ctx context.Context, s stores, req setPackGroupReq) (ack, error) {
-			return accepted, s.SetPackGroup(ctx, req.Repo, req.PackOID, req.Group, req.Seq)
+			return accepted, s.SetPackGroup(ctx, req.Repo, req.PackOID, req.Group, req.Seq, req.Copies)
+		},
+	}
+	epPackGroup = endpoint[packGroupReq, packGroupResp]{
+		path: "/internal/meta/pack-group",
+		serve: func(ctx context.Context, s stores, req packGroupReq) (packGroupResp, error) {
+			chunks, err := s.PackGroup(ctx, req.Repo, req.Group)
+			return packGroupResp{nonNil(chunks)}, err
 		},
 	}
 	epLocate = endpoint[locateReq, locateResp]{
@@ -691,7 +708,7 @@ type rpcEndpoint interface{ mount(*http.ServeMux, stores) }
 
 var rpcEndpoints = []rpcEndpoint{
 	epPutPack, epGetPack, epListPacks, epPackObjects, epDropPack, epStagePack, epCommitPack, epDropStagedPack, epStagedPacks,
-	epSetPackNodes, epSetPackGroup, epLocate,
+	epSetPackNodes, epSetPackGroup, epPackGroup, epLocate,
 	epCreateRepo, epGetRepo, epListRepos, epRenameRepo, epBeginRename, epAbortRename,
 	epDeleteRepo, epSetForcePush, epSetRepoParent, epSetRepoDescription, epSetRepoOwner,
 	epSetDefaultBranch,
