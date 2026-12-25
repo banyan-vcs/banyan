@@ -201,10 +201,10 @@ func (r *Reconciler) nodeKey(ctx context.Context, repo string) string {
 // SweepOptions tunes one fleet-sweep pass (docs/storage/ha.md §8.7).
 type SweepOptions struct {
 	// MinAge protects in-flight writes: a byte-land → register span is one
-	// sequential call chain measured in milliseconds, a staged pack spans
-	// its push's gates (hooks included) before it lands, and a sweep pass is
-	// an operator/batch concern — files younger than MinAge are never
-	// touched. The default (an hour) buys orders of magnitude of margin.
+	// sequential call chain measured in milliseconds, and a staged pack
+	// spans its push's gates (hooks included) before it lands. Files younger
+	// than MinAge are never touched, by the automatic pass or a manual one;
+	// the default (an hour) buys orders of magnitude of margin.
 	MinAge time.Duration
 	// DryRun reports what a pass would reclaim without deleting.
 	DryRun bool

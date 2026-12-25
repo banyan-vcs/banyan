@@ -116,6 +116,32 @@ func TestInvalidMetaFails(t *testing.T) {
 	}
 }
 
+// The fleet sweep's interval (docs/storage/ha.md §8.7): hourly by default,
+// off with 0, and refused when negative or under a minute — each pass lists
+// every node's keys and packs, so a wrong unit must not pass silently.
+func TestSweepInterval(t *testing.T) {
+	cfg, err := Load([]string{"-dev"})
+	if err != nil || cfg.SweepSec != 3600 {
+		t.Fatalf("default sweep interval = %d (%v), want 3600", cfg.SweepSec, err)
+	}
+	path := writeYAML(t, "dev: true\nsweep_interval_sec: 0\n")
+	if cfg, err = Load([]string{"-config", path}); err != nil || cfg.SweepSec != 0 {
+		t.Fatalf("0 keeps the sweep manual: %d %v", cfg.SweepSec, err)
+	}
+	if cfg, err = Load([]string{"-config", path, "-sweep-interval-sec", "600"}); err != nil || cfg.SweepSec != 600 {
+		t.Fatalf("flag beats the file: %d %v", cfg.SweepSec, err)
+	}
+	for _, bad := range []string{"-1", "30"} {
+		if _, err = Load([]string{"-dev", "-sweep-interval-sec", bad}); err == nil || !strings.Contains(err.Error(), "sweep_interval_sec") {
+			t.Fatalf("sweep interval %s must be refused by name, got %v", bad, err)
+		}
+	}
+	path = writeYAML(t, "dev: true\nsweep_interval_sec: 45\n")
+	if _, err = Load([]string{"-config", path}); err == nil || !strings.Contains(err.Error(), "sweep_interval_sec") {
+		t.Fatalf("a too-short interval in the file must be refused by name, got %v", err)
+	}
+}
+
 func TestDebugSection(t *testing.T) {
 	path := writeYAML(t, "dev: true\ndebug:\n  pprof_addr: 127.0.0.1:6060\n  mutex_profile_fraction: 1\n  block_profile_rate_ns: 10000\n")
 	cfg, err := Load([]string{"-config", path})

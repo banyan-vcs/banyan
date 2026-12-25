@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/banyan-vcs/banyan/internal/auth"
@@ -27,7 +28,20 @@ var (
 	mSweepKeys    = metrics.GetCounter("banyan_sweep_keys_reclaimed_total", "storage keys reclaimed by fleet sweeps")
 	mSweepPacks   = metrics.GetCounter("banyan_sweep_packs_reclaimed_total", "packs reclaimed by fleet sweeps")
 	mSweepStaged  = metrics.GetCounter("banyan_sweep_staged_reclaimed_total", "staged pack registrations taken back by fleet sweeps")
+	mSweepFailed  = metrics.GetGauge("banyan_sweep_failed", "errors in the last fleet sweep pass, automatic or manual")
 )
+
+// observeSweep records one sweep pass: whether it finished clean, and —
+// unless it was a dry run — what it reclaimed.
+func observeSweep(res SweepResult, dry bool) {
+	mSweepFailed.With().Set(int64(res.Failed))
+	if dry {
+		return
+	}
+	mSweepKeys.With().Add(int64(res.KeysDropped))
+	mSweepPacks.With().Add(int64(res.PacksDropped))
+	mSweepStaged.With().Add(int64(res.StagedDropped))
+}
 
 // observeRecon records one convergence pass's outcome.
 func observeRecon(res ReconResult) {
@@ -45,6 +59,11 @@ type Options struct {
 	DeadAfter        time.Duration
 	ReconInterval    time.Duration
 	ReconConcurrency int
+	// SweepInterval is how often the fleet sweep runs on its own
+	// (docs/storage/ha.md §8.7): orphan bytes, and the staged
+	// registrations a push that died leaves behind — nothing else
+	// reclaims either. Zero keeps the sweep manual (POST /internal/sweep).
+	SweepInterval time.Duration
 	// AddressingMode selects the storage addressing mode (docs/storage/storage.md §6):
 	// "named" (default) or "hashed" — the reconciler must copy/trim packs
 	// under the same key the gateways write them.
@@ -89,6 +108,10 @@ type Server struct {
 	// token asks of every caller on the internal surface the role serves
 	// (internal/clusterauth).
 	token clusterauth.Token
+	// sweepMu holds one sweep pass at a time, the manual endpoint's
+	// included. The automatic loop takes it or skips its tick; a manual
+	// call waits for the pass in front of it.
+	sweepMu sync.Mutex
 }
 
 func NewServer(ms meta.MetaStore, opt Options) *Server {
@@ -157,8 +180,8 @@ func (s *Server) hRepoOwner(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"owner": owner})
 }
 
-// RunBackground drives the health ticker and the reconciler loop until ctx
-// is cancelled.
+// RunBackground drives the health ticker, the reconciler loop and — when
+// SweepInterval is set — the fleet sweep, until ctx is cancelled.
 func (s *Server) RunBackground(ctx context.Context) {
 	go func() {
 		t := time.NewTicker(time.Second)
@@ -185,6 +208,33 @@ func (s *Server) RunBackground(ctx context.Context) {
 				if res.UnderReplicated > 0 || res.Trimmed > 0 || res.Failed > 0 {
 					log.Printf("reconciler: under=%d copied=%d trimmed=%d failed=%d",
 						res.UnderReplicated, res.Copied, res.Trimmed, res.Failed)
+				}
+			}
+		}
+	}()
+	if s.Opt.SweepInterval <= 0 {
+		return
+	}
+	go func() {
+		t := time.NewTicker(s.Opt.SweepInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				// A pass still running — its own last tick's, or a manual
+				// call's — means this tick is skipped, not queued.
+				if !s.sweepMu.TryLock() {
+					continue
+				}
+				s.Health.Tick()
+				res := s.Recon.SweepOnce(ctx, SweepOptions{})
+				observeSweep(res, false)
+				s.sweepMu.Unlock()
+				if res.Failed > 0 || res.KeysDropped+res.PacksDropped+res.StagedDropped > 0 {
+					log.Printf("sweep: keys=%d packs=%d staged=%d failed=%d",
+						res.KeysDropped, res.PacksDropped, res.StagedDropped, res.Failed)
 				}
 			}
 		}
@@ -270,14 +320,12 @@ func (s *Server) hSweep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Health.Tick()
+	s.sweepMu.Lock()
+	defer s.sweepMu.Unlock()
 	res := s.Recon.SweepOnce(r.Context(), SweepOptions{
 		MinAge: time.Duration(req.MinAgeSec) * time.Second,
 		DryRun: req.DryRun,
 	})
-	if !req.DryRun {
-		mSweepKeys.With().Add(int64(res.KeysDropped))
-		mSweepPacks.With().Add(int64(res.PacksDropped))
-		mSweepStaged.With().Add(int64(res.StagedDropped))
-	}
+	observeSweep(res, req.DryRun)
 	writeJSON(w, res)
 }
