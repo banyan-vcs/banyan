@@ -28,11 +28,12 @@ var (
 	mSweepKeys    = metrics.GetCounter("banyan_sweep_keys_reclaimed_total", "storage keys reclaimed by fleet sweeps")
 	mSweepPacks   = metrics.GetCounter("banyan_sweep_packs_reclaimed_total", "packs reclaimed by fleet sweeps")
 	mSweepStaged  = metrics.GetCounter("banyan_sweep_staged_reclaimed_total", "staged pack registrations taken back by fleet sweeps")
+	mSweepIdx     = metrics.GetCounter("banyan_sweep_idx_built_total", "idx files the fleet sweep wrote for live copies that had none")
 	mSweepFailed  = metrics.GetGauge("banyan_sweep_failed", "errors in the last fleet sweep pass, automatic or manual")
 )
 
 // observeSweep records one sweep pass: whether it finished clean, and —
-// unless it was a dry run — what it reclaimed.
+// unless it was a dry run — what it reclaimed and repaired.
 func observeSweep(res SweepResult, dry bool) {
 	mSweepFailed.With().Set(int64(res.Failed))
 	if dry {
@@ -41,6 +42,7 @@ func observeSweep(res SweepResult, dry bool) {
 	mSweepKeys.With().Add(int64(res.KeysDropped))
 	mSweepPacks.With().Add(int64(res.PacksDropped))
 	mSweepStaged.With().Add(int64(res.StagedDropped))
+	mSweepIdx.With().Add(int64(res.IdxBuilt))
 }
 
 // observeRecon records one convergence pass's outcome.

@@ -363,6 +363,24 @@ func (n *NodeClient) GetIdx(ctx context.Context, repo string, packOID model.OID)
 	return io.ReadAll(resp.Body)
 }
 
+// BuildIdx asks the node to write the idx for a pack it holds, from the
+// bytes on its disk, and answers it. A node without the pack — or one from
+// before the endpoint — answers ErrObjectNotFound.
+func (n *NodeClient) BuildIdx(ctx context.Context, repo string, packOID model.OID) ([]byte, error) {
+	url := n.Addr + "/internal/pack/idx/build?repo=" + url.QueryEscape(repo) + "&oid=" + url.QueryEscape(string(packOID))
+	resp, err := n.send(ctx, http.MethodPost, url, "build idx "+string(packOID), nil,
+		http.StatusOK, http.StatusNotFound)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		io.Copy(io.Discard, resp.Body)
+		return nil, fmt.Errorf("%w: idx of %s on %s", model.ErrObjectNotFound, packOID, n.Addr)
+	}
+	return io.ReadAll(resp.Body)
+}
+
 func (n *NodeClient) idxURL(repo string, packOID model.OID) string {
 	return n.Addr + "/internal/pack/idx?repo=" + url.QueryEscape(repo) + "&oid=" + url.QueryEscape(string(packOID))
 }

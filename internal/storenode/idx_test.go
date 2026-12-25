@@ -190,3 +190,26 @@ func TestANodeWritesTheIdxForThePackItLands(t *testing.T) {
 	_, _, err = n.GetObject(t.Context(), "r", otherOID, otherProbe, model.SHA1)
 	assert.Error(t, err, "no idx, no single-object read")
 }
+
+// TestTheIdxBuildEndpointRepairsACopy (T238): the node writes the idx for a
+// pack it already holds and answers it; a pack it does not hold is a 404.
+func TestTheIdxBuildEndpointRepairsACopy(t *testing.T) {
+	pack, packOID, gatewayIdx, _, _ := bigPack(t, 5)
+	root, hs := servingNode(t)
+	n := storage.NewNodeClient(hs.URL)
+	// A copy from before idx files: the pack without its idx.
+	store := storage.NewLocalShardStore(root)
+	require.NoError(t, store.PutPack("r", packOID, pack, nil))
+
+	_, err := n.BuildIdx(t.Context(), "r", packOID)
+	require.NoError(t, err)
+	idx, err := os.ReadFile(filepath.Join(root, "r", "packs", string(packOID[:2]), "pack-"+string(packOID)+".idx"))
+	require.NoError(t, err)
+	assert.True(t, storage.IdxNamesPack(idx, model.SHA1, packOID))
+	// The node's own idx is the gateway's, to the byte: one pass over the
+	// same bytes, the same writer.
+	assert.Equal(t, gatewayIdx, idx)
+
+	_, err = n.BuildIdx(t.Context(), "r", model.OID("0123456789012345678901234567890123456789"))
+	assert.ErrorIs(t, err, model.ErrObjectNotFound, "no pack, no idx")
+}

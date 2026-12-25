@@ -371,7 +371,7 @@ refs 自有监听；零依赖自研 registry，internal/metrics）——值班�
 | `banyan_pack_holder_fallbacks_total` | counter | 散布存储 holder 校验失败回退（抽取终验击中即计数——腐坏副本信号） |
 | `banyan_reconciler_under_replicated` / `banyan_reconciler_failed` | gauge | 最近的欠副本仓数/失败数 |
 | `banyan_reconciler_copied_total` / `banyan_reconciler_trimmed_total` | counter | 副本修复字节数/裁剪数 |
-| `banyan_sweep_keys_reclaimed_total` / `banyan_sweep_packs_reclaimed_total` / `banyan_sweep_staged_reclaimed_total` | counter | fleet GC 回收量（键 / pack 文件 / 收回的暂存登记），自动与手动共用 |
+| `banyan_sweep_keys_reclaimed_total` / `banyan_sweep_packs_reclaimed_total` / `banyan_sweep_staged_reclaimed_total` / `banyan_sweep_idx_built_total` | counter | fleet GC 回收量（键 / pack 文件 / 收回的暂存登记）与补上的 idx 数，自动与手动共用 |
 | `banyan_sweep_failed` | gauge | 最近一轮 fleet sweep（自动或手动）的错误数；看不全注册表的那一轮计 1 |
 
 运维面层级由此定型：`/debug/*`（pprof/stats/expvar）独立辅助监听、

@@ -414,11 +414,15 @@ func validKeyPath(key string) bool {
 }
 
 // NodePackEntry is one pack file a node reports to the fleet sweep: the pack
-// OID and the file's mtime — the sweep's in-flight protection input.
+// OID and the file's mtime — the sweep's in-flight protection input — and
+// whether the idx sits beside it (the sweep's repair input).
 type NodePackEntry struct {
 	OID model.OID `json:"oid"`
 	// ModUnix is the pack file's mtime (seconds); 0 when unavailable.
 	ModUnix int64 `json:"mtime"`
+	// HasIdx says whether pack-<oid>.idx is beside the pack: a copy
+	// without it reads whole and costs a failed single-object read first.
+	HasIdx bool `json:"has_idx"`
 }
 
 // ListRepoPacks enumerates the pack files under one storage key (fleet
@@ -445,6 +449,8 @@ func (l *LocalShardStore) ListRepoPacks(repo string) ([]NodePackEntry, error) {
 		if info, serr := d.Info(); serr == nil {
 			e.ModUnix = info.ModTime().Unix()
 		}
+		_, ierr := os.Stat(l.idxPath(repo, e.OID))
+		e.HasIdx = ierr == nil
 		out = append(out, e)
 		return nil
 	})
