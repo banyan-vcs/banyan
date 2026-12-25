@@ -481,9 +481,11 @@ func (s *Server) reportPush(ctx context.Context, id auth.Identity, vr VirtualRep
 // spoolPack streams the receive-pack body into a temp file, verifying the
 // pack trailer as the bytes fly past (storage.SpoolVerifiedCopy: a trailing
 // hash window, never the whole pack in memory). Returns the spooled path and
-// size; the caller owns removal.
+// size; the caller owns removal. The file lands in the configured spool
+// directory, the system temporary directory when none is given
+// (docs/storage/distribution.md §4.3).
 func (s *Server) spoolPack(br *bufio.Reader) (string, int64, error) {
-	tmp, err := os.CreateTemp("", "banyan-push-*.pack")
+	tmp, err := storage.CreateSpool("banyan-push-*.pack")
 	if err != nil {
 		return "", 0, err
 	}

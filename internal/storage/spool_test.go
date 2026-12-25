@@ -297,3 +297,52 @@ func TestLocalShardStoreCleanTmpRemovesRecv(t *testing.T) {
 		}
 	}
 }
+
+// TestSpoolDirHoldsUnregisteredBytes pins the one directory the receiving
+// pipeline parks unregistered pack bytes in (docs/storage/distribution.md
+// §4.3): files and directories the pipeline creates land under the
+// configured directory, and an empty setting returns to the system default.
+func TestSpoolDirHoldsUnregisteredBytes(t *testing.T) {
+	SetSpoolDir("")
+	defer SetSpoolDir("")
+	dir := filepath.Join(t.TempDir(), "spool")
+	SetSpoolDir(dir)
+
+	f, err := CreateSpool("banyan-push-*.pack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(f.Name()) != dir {
+		f.Close()
+		t.Fatalf("spool file landed in %s, want %s", filepath.Dir(f.Name()), dir)
+	}
+	f.Close()
+	sub, err := SpoolTempDir("banyan-import-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(sub) != dir {
+		t.Fatalf("spool directory landed in %s, want %s", filepath.Dir(sub), dir)
+	}
+
+	// The cache-less gateway's whole-pack read spools there too.
+	pack := encodeTestPack(t, "spooled-on-read")
+	rc, _, err := verifiedTempPack(bytes.NewReader(pack), PackChecksum(pack))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := rc.(*tempPackFile); !ok || filepath.Dir(c.name) != dir {
+		t.Fatalf("verified read landed in %v, want %s", rc, dir)
+	}
+	rc.Close()
+
+	SetSpoolDir("")
+	f, err = CreateSpool("banyan-push-*.pack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if dirOf := filepath.Dir(f.Name()); dirOf != dir && !strings.Contains(dirOf, os.TempDir()) && dirOf != os.TempDir() {
+		t.Fatalf("cleared setting: spool file landed in %s, want the system temporary directory", dirOf)
+	}
+}

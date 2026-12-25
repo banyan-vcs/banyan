@@ -241,11 +241,11 @@ func (s *ScatteredStore) OpenPack(ctx context.Context, repo string, packOID mode
 	return nil, 0, errNoHolder(packOID, holders)
 }
 
-// verifiedTempPack lands a holder's body in a system temp file with the
-// trailer verified, and answers a replay handle that removes the file on
-// Close (the cache-less verbatim path).
+// verifiedTempPack lands a holder's body in a spool file with the trailer
+// verified, and answers a replay handle that removes the file on Close (the
+// cache-less verbatim path).
 func verifiedTempPack(rc io.Reader, packOID model.OID) (io.ReadCloser, int64, error) {
-	tmp, err := os.CreateTemp("", "banyan-openpack-*")
+	tmp, err := CreateSpool("banyan-openpack-*")
 	if err != nil {
 		return nil, 0, err
 	}
