@@ -7,8 +7,6 @@ import (
 	"log"
 	"os"
 
-	"github.com/go-git/go-git/v5/plumbing/format/packfile"
-
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/metrics"
 	"github.com/banyan-vcs/banyan/internal/model"
@@ -382,14 +380,13 @@ func (s *ObjectService) IngestPack(ctx context.Context, repo string, packBytes [
 }
 
 // IngestPackFile ingests a spooled pack file — the large-push streaming
-// path (docs/storage/storage.md §4): ONE streaming scan (the Parser over the seekable file
-// with no storage, so object bodies never materialize — resident memory is
-// object-count metadata plus the bounded delta LRU) collects order/offsets/
-// crcs; the pack lands on storage via streaming copies (one independent
-// reader per replica); and nothing else is pre-warmed — the decoded-pack
-// cache stays cold and commit/tree indexes back-fill lazily on first touch
-// (CommitInfo/TreeEntries), so a multi-hundred-GB import costs the same
-// resident window as a small push.
+// path (docs/storage/storage.md §4): the bytes go from the spool to their
+// holders without this process parsing them, each holder writes the idx for
+// the copy it lands, and one idx read back names the objects to register
+// (placeSpool). Nothing is pre-warmed — the decoded-pack cache stays cold
+// and commit/tree indexes back-fill lazily on first touch (CommitInfo/
+// TreeEntries) — so a multi-hundred-GB import costs the same resident
+// window as a small push.
 //
 // The pack becomes the repository's at once. A push that still has policy
 // gates to pass stages instead (StagePackFile), so that a decline can take
@@ -397,79 +394,84 @@ func (s *ObjectService) IngestPack(ctx context.Context, repo string, packBytes [
 // import, a bundle — and for repack, whose merged pack must take over the
 // rows of the shards it replaces.
 func (s *ObjectService) IngestPackFile(ctx context.Context, repo, path string, size int64) (model.OID, error) {
-	scan, err := s.scanSpool(path, size)
+	p, err := s.placeSpool(ctx, repo, path, size)
 	if err != nil {
 		return "", err
 	}
-	if scan.empty {
-		return scan.packOID, nil
+	if p.empty {
+		return p.packOID, nil
 	}
-	key, kerr := s.storeKey(ctx, repo)
-	if kerr != nil {
-		return "", kerr
-	}
-	open := func() (io.ReadCloser, error) { return os.Open(path) }
-	confirmed, err := s.Backend.PutPackStream(ctx, key, scan.packOID, size, open, scan.idxBytes)
-	if err != nil {
-		return "", err
-	}
-	s.packs.rememberSize(repo, scan.packOID, size)
-	if err := s.Meta.PutPack(ctx, repo, scan.packOID, scan.order, confirmed); err != nil {
+	if err := s.Meta.PutPack(ctx, repo, p.packOID, p.objects, p.holders); err != nil {
 		return "", err
 	}
 	// packOrder feeds ExactPackHit; the decoded-pack cache stays cold by
 	// design (see the doc note above).
-	s.packs.recordOrder(repo, scan.packOID, scan.order)
+	s.packs.recordOrder(repo, p.packOID, p.objects)
 	mIngestPacks.With().Inc()
 	mIngestBytes.With().Add(size)
-	return scan.packOID, nil
+	return p.packOID, nil
 }
 
-// spoolScan is what one pass over a spooled pack file yields.
-type spoolScan struct {
-	packOID  model.OID
-	order    []model.OID
-	idxBytes []byte // nil when the scan could not index the pack
+// placedPack is a spooled pack after placement: what its registration needs.
+type placedPack struct {
+	packOID model.OID
+	objects []model.OID // sorted, the order the idx keeps them in
+	holders []string    // the confirmed holders
 	// empty: a zero-object pack. It is legal wire traffic — the client
 	// pushes refs whose objects the server already holds and git sends the
 	// empty pack anyway — with nothing to place or register.
 	empty bool
 }
 
-// scanSpool makes the one metadata-only pass over a spooled pack file.
-func (s *ObjectService) scanSpool(path string, size int64) (spoolScan, error) {
-	f, err := os.Open(path)
+// placeSpool lands a spooled pack on its holders and answers what its
+// registration needs (docs/storage/distribution.md §4.2 step 2). The pack's
+// identity is its trailer, read off the end of the file. Its holders write
+// the idx from the bytes each of them lands — the hashes, offsets and crcs
+// are taken there, R times in parallel — and this process reads one idx back
+// and makes no pass over the bytes itself. A holder from before idx
+// building leaves the work here as it was: one pass over the spool writes
+// the idx, and it is sent to the holders that take it.
+func (s *ObjectService) placeSpool(ctx context.Context, repo, path string, size int64) (placedPack, error) {
+	oid, empty, err := spoolOID(path, size, s.Algo)
 	if err != nil {
-		return spoolScan{}, err
+		return placedPack{}, err
 	}
-	defer f.Close()
-	obs := &idxObserver{}
-	parser, err := packfile.NewParser(packfile.NewScanner(f), obs)
-	if err != nil {
-		return spoolScan{}, err
-	}
-	checksum, err := parser.Parse()
-	if err != nil {
-		return spoolScan{}, fmt.Errorf("scan pack: %w", err)
-	}
-	// Shape gate (see IngestPack): one extra sequential pass over the
-	// freshly spooled file — page-cache hot — rejects a stream whose entry
-	// count overshoots its header before registration makes it load-bearing.
-	if serr := VerifyPackShapeStream(f, size); serr != nil {
-		return spoolScan{}, fmt.Errorf("scan pack: %w", serr)
-	}
-	out := spoolScan{packOID: model.OID(checksum.String()), order: obs.order}
-	if len(obs.order) == 0 {
-		out.empty = true
+	out := placedPack{packOID: oid, empty: empty}
+	if empty {
 		return out, nil
 	}
-	if len(obs.offsets) == len(obs.order) {
-		if b, err := EncodeIdx(s.Algo, out.packOID, obs.offsets, obs.crcs); err == nil {
-			out.idxBytes = b
-		} else {
-			log.Printf("ingest %s: idx encode failed (skip): %v", path, err)
-		}
+	key, kerr := s.storeKey(ctx, repo)
+	if kerr != nil {
+		return placedPack{}, kerr
 	}
+	open := func() (io.ReadCloser, error) { return os.Open(path) }
+	holders, idx, err := s.Backend.PutPackIndexed(ctx, key, oid, size, open)
+	if err != nil {
+		return placedPack{}, err
+	}
+	s.packs.rememberSize(repo, oid, size)
+	if idx == nil {
+		// The fallback is the gate too: the holders landed the pack before
+		// anyone parsed it, so a pack this pass refuses is taken off them.
+		built, berr := indexPackFile(path, size, s.Algo)
+		if berr != nil || built.packOID != oid || built.idxBytes == nil {
+			s.packs.forgetSize(repo, oid)
+			s.Backend.DeletePack(ctx, key, oid, holders)
+			if berr == nil {
+				berr = fmt.Errorf("pack %s: no idx could be written", oid)
+			}
+			return placedPack{}, berr
+		}
+		s.Backend.PutPackIdx(ctx, key, oid, holders, built.idxBytes)
+		idx = built.idxBytes
+	}
+	objects, oerr := idxOIDs(idx, s.Algo, oid)
+	if oerr != nil {
+		s.packs.forgetSize(repo, oid)
+		s.Backend.DeletePack(ctx, key, oid, holders)
+		return placedPack{}, oerr
+	}
+	out.objects, out.holders = objects, holders
 	return out, nil
 }
 

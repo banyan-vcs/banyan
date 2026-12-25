@@ -283,6 +283,12 @@ func (f *failPutBackend) PutPack(ctx context.Context, repo string, packOID model
 func (f *failPutBackend) PutPackStream(ctx context.Context, repo string, packOID model.OID, size int64, open func() (io.ReadCloser, error), idxBytes []byte) ([]string, error) {
 	return nil, fmt.Errorf("injected put failure")
 }
+func (f *failPutBackend) PutPackIndexed(ctx context.Context, repo string, packOID model.OID, size int64, open func() (io.ReadCloser, error)) ([]string, []byte, error) {
+	return nil, nil, fmt.Errorf("injected put failure")
+}
+func (f *failPutBackend) PutPackIdx(ctx context.Context, repo string, packOID model.OID, holders []string, idx []byte) error {
+	return fmt.Errorf("injected put failure")
+}
 func (f *failPutBackend) GetPack(ctx context.Context, repo string, packOID model.OID, holders []string) ([]byte, error) {
 	return f.inner.GetPack(ctx, repo, packOID, holders)
 }

@@ -230,14 +230,17 @@ pack 仓 unshallow 峰值 12.2MiB）。已窗口化的配套路径（2026-10-25
 receive-pack 收到 (ref 命令行, pack 流)
   ① spool：请求体流式落盘临时文件（64KiB 窗口），滑动窗口哈希
      边流边校验 pack trailer——内存与 pack 大小无关
-  ② 流式扫描：Parser 无 storage 模式（seekable 文件）只收集
-     order/offsets/crcs 元数据 + 写 idx v2（偏移全链 uint64，
-     大偏移走 8 字节表——单 pack 无 4GiB 限制）
+  ② 包的身份：读 spool 文件的头尾（2026-12-26，T237）——头部的对象数
+     说它是不是空包，尾部的校验和就是它的 OID。网关不扫包
   ③ 校验：head 对象存在性（全局索引）、锚点合法性
   ④ pack 流式写入分片：每副本独立打开 spool 文件（io.Copy，
      不解算不驻内存；随机 R 副本）；节点侧同样窗口化——
      PUT 请求体直接流式落盘（临时文件 + 滑动窗口哈希校验 trailer
      + OID 同一性 + Content-Length 核对，原子 rename）   ← 不解散！
+     落地之后节点用盘上的字节建自己的 idx（解 delta、算对象哈希、
+     收集偏移与 crc，R 份并行），应答带回一份，网关照它登记对象
+     位置。节点是建 idx 之前的版本时，网关照旧扫一遍 spool、自己写
+     idx 再送过去（docs/storage/distribution.md §4.1）
      落地后暂存（docs/storage/distribution.md §5）：登记持有者与
      对象位置（仓库已定位的对象不动），不登记 pack 行——策略门与
      钩子读得到新对象，repack、补副本、裁剪看不见它

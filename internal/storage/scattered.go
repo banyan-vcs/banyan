@@ -135,6 +135,84 @@ func (s *ScatteredStore) PrefersWholePack() bool { return true }
 // writer drawing its own reader of the same bytes (the spooled push file) —
 // the pack never sits whole in gateway memory.
 func (s *ScatteredStore) PutPackStream(ctx context.Context, repo string, packOID model.OID, size int64, open func() (io.ReadCloser, error), idxBytes []byte) ([]string, error) {
+	return s.place(ctx, repo, packOID, func(addr string) error {
+		return s.client(addr).PutPackStream(ctx, repo, packOID, size, open, idxBytes)
+	})
+}
+
+// PutPackIndexed fans the pack out the same way with no idx, each holder
+// writing its own (docs/storage/distribution.md §4.2 step 2). One of them
+// is asked for it afterwards; which one does not matter, a pack has one idx.
+// A holder from before idx building answers not-found: the caller writes the
+// idx itself, as the gateway always did.
+func (s *ScatteredStore) PutPackIndexed(ctx context.Context, repo string, packOID model.OID, size int64, open func() (io.ReadCloser, error)) ([]string, []byte, error) {
+	holders, err := s.place(ctx, repo, packOID, func(addr string) error {
+		return s.client(addr).PutPackBuild(ctx, repo, packOID, size, func() (io.Reader, error) { return open() })
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	idx, ierr := s.GetPackIdx(ctx, repo, packOID, holders)
+	if ierr != nil {
+		log.Printf("scattered: pack %s: no holder wrote an idx (%v); the gateway writes it", packOID, ierr)
+	}
+	return holders, idx, nil
+}
+
+// GetPackIdx reads a pack's idx from the first holder that has one; a pack
+// whose every holder lacks it answers ErrObjectNotFound. An idx that names
+// another pack is not one: the copy is left alone and the next holder read.
+func (s *ScatteredStore) GetPackIdx(ctx context.Context, repo string, packOID model.OID, holders []string) ([]byte, error) {
+	byID := s.healthyAddrs(ctx)
+	for _, id := range holders {
+		addr, ok := byID[id]
+		if !ok {
+			continue
+		}
+		idx, err := s.client(addr).GetIdx(ctx, repo, packOID)
+		if err != nil {
+			continue // not built here (or an older node): the next holder
+		}
+		if !IdxNamesPack(idx, algoOfPackOID(packOID), packOID) {
+			log.Printf("scattered: holder %s idx of %s names another pack", id, packOID)
+			continue
+		}
+		return idx, nil
+	}
+	return nil, fmt.Errorf("%w: idx of %s on %v", model.ErrObjectNotFound, packOID, holders)
+}
+
+// PutPackIdx lands an idx on each holder. A holder from before the idx
+// endpoint answers 404 and keeps its copy as it is; any other refusal is
+// logged the same way — the pack is on the node and reads whole without the
+// idx, and the sweep repairs the copy later (docs/storage/ha.md §8.7).
+func (s *ScatteredStore) PutPackIdx(ctx context.Context, repo string, packOID model.OID, holders []string, idx []byte) error {
+	byID := s.healthyAddrs(ctx)
+	for _, id := range holders {
+		addr, ok := byID[id]
+		if !ok {
+			continue
+		}
+		if err := s.client(addr).PutIdx(ctx, repo, packOID, idx); err != nil {
+			log.Printf("scattered: holder %s idx of %s: %v", id, packOID, err)
+		}
+	}
+	return nil
+}
+
+// healthyAddrs maps the health view's node IDs to addresses.
+func (s *ScatteredStore) healthyAddrs(ctx context.Context) map[string]string {
+	byID := map[string]string{}
+	for _, n := range s.healthyNodes(ctx) {
+		byID[n.ID] = n.Addr
+	}
+	return byID
+}
+
+// place draws R healthy nodes and puts the pack on them in parallel through
+// put, then answers the holders that confirmed, in target order. Fewer
+// confirmations than the write mode asks for is an error and names the count.
+func (s *ScatteredStore) place(ctx context.Context, repo string, packOID model.OID, put func(addr string) error) ([]string, error) {
 	healthy := s.healthyNodes(ctx)
 	if len(healthy) == 0 {
 		return nil, fmt.Errorf("scattered: no healthy storage nodes")
@@ -158,7 +236,7 @@ func (s *ScatteredStore) PutPackStream(ctx context.Context, repo string, packOID
 		wg.Add(1)
 		go func(i int, t meta.NodeInfo) {
 			defer wg.Done()
-			results[i] = result{node: t, ok: s.client(t.Addr).PutPackStream(ctx, repo, packOID, size, open, idxBytes) == nil}
+			results[i] = result{node: t, ok: put(t.Addr) == nil}
 		}(i, t)
 	}
 	wg.Wait()
