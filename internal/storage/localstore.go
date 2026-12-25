@@ -304,6 +304,39 @@ func (l *LocalShardStore) OpenIdx(repo string, packOID model.OID) (*os.File, int
 	return f, st.Size(), nil
 }
 
+// ReadIdx is a pack's idx as bytes; a missing idx is the file error.
+func (l *LocalShardStore) ReadIdx(repo string, packOID model.OID) ([]byte, error) {
+	return os.ReadFile(l.idxPath(repo, packOID))
+}
+
+// BuildIdx is the idx a holder writes for itself (docs/storage/distribution.md
+// §4.2 step 2): one pass over the pack it holds takes every object's hash,
+// offset and crc, and the idx v2 lands beside the pack. An idx already there
+// is the idx — a pack is immutable, so is its idx — and is answered without
+// a pass. The pass must find the pack's own checksum at its end: a file
+// that is not the pack it is named after gets no idx.
+func (l *LocalShardStore) BuildIdx(repo string, packOID model.OID) ([]byte, error) {
+	if idx, err := os.ReadFile(l.idxPath(repo, packOID)); err == nil {
+		return idx, nil
+	}
+	p := l.packPath(repo, packOID)
+	st, err := os.Stat(p)
+	if err != nil {
+		return nil, err
+	}
+	idx, err := indexPackFile(p, st.Size(), algoOfPackOID(packOID))
+	if err != nil {
+		return nil, fmt.Errorf("pack %s: %w", packOID, err)
+	}
+	if idx.packOID != packOID {
+		return nil, fmt.Errorf("pack %s: checksum mismatch (got %s)", packOID, idx.packOID)
+	}
+	if idx.idxBytes == nil {
+		return nil, fmt.Errorf("pack %s: no idx could be written", packOID)
+	}
+	return idx.idxBytes, landAtomic(l.idxPath(repo, packOID), idx.idxBytes)
+}
+
 // OpenPack opens the pack file for streaming (storenode GET, exact-pack
 // serve): disk → response without a memory transit.
 func (l *LocalShardStore) OpenPack(repo string, packOID model.OID) (*os.File, int64, error) {

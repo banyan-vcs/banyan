@@ -3,8 +3,6 @@ package storage
 import (
 	"context"
 	"errors"
-	"io"
-	"os"
 	"sync"
 
 	"github.com/banyan-vcs/banyan/internal/meta"
@@ -33,49 +31,43 @@ type StagedPack struct {
 }
 
 // StagePackFile is IngestPackFile up to the registration: the spooled pack
-// is scanned once, placed on its holders, and staged in the registry
-// instead of becoming the repository's. What the scan and the placement
-// cost is the same; what changes is that the bytes can still be taken back.
+// is placed on its holders — each writing its own idx (placeSpool) — and
+// staged in the registry instead of becoming the repository's. What the
+// placement costs is the same; what changes is that the bytes can still be
+// taken back.
 func (s *ObjectService) StagePackFile(ctx context.Context, repo, path string, size int64) (*StagedPack, error) {
-	scan, err := s.scanSpool(path, size)
+	p, err := s.placeSpool(ctx, repo, path, size)
 	if err != nil {
 		return nil, err
 	}
-	p := &StagedPack{svc: s, repo: repo, packOID: scan.packOID, size: size}
-	if scan.empty {
-		p.gone = true // nothing to place or register
-		return p, nil
+	sp := &StagedPack{svc: s, repo: repo, packOID: p.packOID, size: size}
+	if p.empty {
+		sp.gone = true // nothing to place or register
+		return sp, nil
 	}
-	key, err := s.storeKey(ctx, repo)
+	sp.key, err = s.storeKey(ctx, repo)
 	if err != nil {
 		return nil, err
 	}
-	p.key = key
-	open := func() (io.ReadCloser, error) { return os.Open(path) }
-	confirmed, err := s.Backend.PutPackStream(ctx, key, scan.packOID, size, open, scan.idxBytes)
-	if err != nil {
-		return nil, err
-	}
-	s.packs.rememberSize(repo, scan.packOID, size)
-	staged, err := s.Meta.StagePack(ctx, repo, scan.packOID, scan.order, confirmed)
+	staged, err := s.Meta.StagePack(ctx, repo, p.packOID, p.objects, p.holders)
 	if err != nil {
 		// The bytes are on the nodes and nothing vouches for them: the
 		// sweep collects them (docs/storage/ha.md §8.7).
-		s.packs.forgetSize(repo, scan.packOID)
+		s.packs.forgetSize(repo, p.packOID)
 		return nil, err
 	}
-	p.objects, p.holders = scan.order, confirmed
-	p.live = !staged
-	if p.live {
+	sp.objects, sp.holders = p.objects, p.holders
+	sp.live = !staged
+	if sp.live {
 		// Registered outright, by a refs from before staging: one of the
 		// repository's from now on, whole-pack hits included.
-		s.packs.recordOrder(repo, scan.packOID, scan.order)
+		s.packs.recordOrder(repo, p.packOID, p.objects)
 	}
 	// A staged pack is readable by object and never served whole: no clone
 	// may pick a pack a declined push is about to take back.
 	mIngestPacks.With().Inc()
 	mIngestBytes.With().Add(size)
-	return p, nil
+	return sp, nil
 }
 
 // OID is the pack's checksum.

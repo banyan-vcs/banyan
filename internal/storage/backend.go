@@ -26,6 +26,17 @@ type ShardBackend interface {
 	// bytes, so no copy of the pack ever sits in memory. size feeds
 	// Content-Length on the wire.
 	PutPackStream(ctx context.Context, repo string, packOID model.OID, size int64, open func() (io.ReadCloser, error), idxBytes []byte) ([]string, error)
+	// PutPackIndexed persists a pack from a stream with no idx in hand:
+	// each holder writes its own from the bytes it lands
+	// (docs/storage/distribution.md §4.2 step 2) and the backend answers
+	// one of them — nil when no holder did (a node from before idx
+	// building), leaving the idx to the caller. The pack is on its holders
+	// either way once this answers without an error.
+	PutPackIndexed(ctx context.Context, repo string, packOID model.OID, size int64, open func() (io.ReadCloser, error)) (holders []string, idx []byte, err error)
+	// PutPackIdx lands an idx the caller wrote on the given holders. A
+	// holder that keeps no idx for it is logged and left as it is: the
+	// pack reads whole from such a copy, as it always did.
+	PutPackIdx(ctx context.Context, repo string, packOID model.OID, holders []string, idx []byte) error
 	// GetPack reads one pack, trying the given holders in order (docs/storage/ha.md §3:
 	// any holder may serve — the OID trailer checksum proves integrity).
 	GetPack(ctx context.Context, repo string, packOID model.OID, holders []string) ([]byte, error)
@@ -101,6 +112,23 @@ func (b *LocalBackend) PutPackStream(_ context.Context, repo string, packOID mod
 		return nil, err
 	}
 	return []string{b.NodeID}, nil
+}
+
+// PutPackIndexed: this process is the holder, so the idx is written here.
+func (b *LocalBackend) PutPackIndexed(_ context.Context, repo string, packOID model.OID, size int64, open func() (io.ReadCloser, error)) ([]string, []byte, error) {
+	if err := b.Local.PutPackStream(repo, packOID, size, open, nil); err != nil {
+		return nil, nil, err
+	}
+	idx, err := b.Local.BuildIdx(repo, packOID)
+	if err != nil {
+		b.Local.DeletePack(repo, packOID)
+		return nil, nil, err
+	}
+	return []string{b.NodeID}, idx, nil
+}
+
+func (b *LocalBackend) PutPackIdx(_ context.Context, repo string, packOID model.OID, _ []string, idx []byte) error {
+	return landAtomic(b.Local.idxPath(repo, packOID), idx)
 }
 
 func (b *LocalBackend) GetPack(_ context.Context, repo string, packOID model.OID, _ []string) ([]byte, error) {

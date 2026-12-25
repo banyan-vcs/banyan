@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -234,6 +235,10 @@ func (s *Server) hPack(w http.ResponseWriter, r *http.Request) {
 		// One streaming landing with the trailer verified by a trailing
 		// hash window: the whole pack never transits node memory (the
 		// gateway's spool-then-stream chain ends here, docs/storage/storage.md §4).
+		if r.Header.Get("X-Banyan-Idx") == storage.IdxBuildHeader {
+			s.buildIdx(w, repo, oid, r)
+			return
+		}
 		idx := decodeIdx(r.Header.Get("X-Banyan-Idx"))
 		if err := s.local.ReceivePack(repo, oid, r.ContentLength, r.Body, idx); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -259,6 +264,35 @@ func (s *Server) hPack(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "PUT, GET, HEAD or DELETE", http.StatusMethodNotAllowed)
 	}
+}
+
+// buildIdx is the pack PUT for a gateway that sends no idx
+// (docs/storage/distribution.md §4.2 step 2): the pack lands as on any PUT,
+// then this node writes the idx for it from the bytes on its disk. The
+// status goes out before the pass begins — indexing a large pack takes
+// minutes, and no client should hold a status line that long — so the
+// verdict is the body: ok once the idx is beside the pack. A pack the pass
+// refuses is taken off the disk first; nothing unregistered stays behind.
+// A caller that went away during the pass leaves the pack for the sweep.
+func (s *Server) buildIdx(w http.ResponseWriter, repo string, oid model.OID, r *http.Request) {
+	if err := s.local.ReceivePack(repo, oid, r.ContentLength, r.Body, nil); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	_, err := s.local.BuildIdx(repo, oid)
+	if err == nil && r.Context().Err() != nil {
+		return
+	}
+	if err != nil {
+		s.local.DeletePack(repo, oid)
+		fmt.Fprintf(w, "error: %s\n", strings.ReplaceAll(err.Error(), "\n", " "))
+		return
+	}
+	fmt.Fprint(w, storage.IdxBuildOK)
 }
 
 func decodeIdx(v string) []byte {

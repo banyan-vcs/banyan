@@ -3,6 +3,9 @@ package storenode
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
+	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -133,4 +136,57 @@ func TestTheIdxEndpointRefusesWhatItCannotPair(t *testing.T) {
 
 	_, err := n.GetIdx(t.Context(), "r", "other")
 	require.ErrorIs(t, err, model.ErrObjectNotFound, "a pack without an idx answers not-found")
+}
+
+// TestANodeWritesTheIdxForThePackItLands (T237): a gateway that sends no
+// idx asks for one with X-Banyan-Idx: build. The node lands the pack, then
+// writes the idx from the bytes on its disk — the hashes, offsets and crcs
+// are taken here, where the bytes are — and answers ok. The status goes out
+// before the pass: it takes minutes for a large pack, and no client should
+// hold a status line that long. A pack the pass refuses leaves nothing
+// behind; a gateway that sends no idx and asks for none gets none.
+func TestANodeWritesTheIdxForThePackItLands(t *testing.T) {
+	pack, packOID, _, want, probe := bigPack(t, 50)
+	root, hs := servingNode(t)
+	n := storage.NewNodeClient(hs.URL)
+	idxPath := filepath.Join(root, "r", "packs", string(packOID[:2]), "pack-"+string(packOID)+".idx")
+	open := func() (io.Reader, error) { return bytes.NewReader(pack), nil }
+
+	require.NoError(t, n.PutPackBuild(t.Context(), "r", packOID, int64(len(pack)), open))
+	landed, err := os.ReadFile(idxPath)
+	require.NoError(t, err, "the idx landed beside the pack")
+	assert.True(t, storage.IdxNamesPack(landed, model.SHA1, packOID), "and names it")
+	typ, data, err := n.GetObject(t.Context(), "r", packOID, probe, model.SHA1)
+	require.NoError(t, err, "the node's own idx serves single-object reads")
+	assert.Equal(t, model.BlobType, typ)
+	assert.Equal(t, want, data)
+
+	// The same pack again: landed, and the idx already there is the idx.
+	st, err := os.Stat(idxPath)
+	require.NoError(t, err)
+	require.NoError(t, n.PutPackBuild(t.Context(), "r", packOID, int64(len(pack)), open))
+	again, err := os.Stat(idxPath)
+	require.NoError(t, err)
+	assert.Equal(t, st.ModTime(), again.ModTime(), "an idx is written once")
+
+	// A pack whose header counts one entry more than it carries: the
+	// trailer is recomputed to match, so the landing check passes and only
+	// the pass can refuse it. The node says so and keeps nothing of it.
+	bad := bytes.Clone(pack)
+	binary.BigEndian.PutUint32(bad[8:12], binary.BigEndian.Uint32(bad[8:12])+1)
+	sum := sha1.Sum(bad[:len(bad)-20])
+	copy(bad[len(bad)-20:], sum[:])
+	badOID := model.OID(hex.EncodeToString(sum[:]))
+	err = n.PutPackBuild(t.Context(), "r", badOID, int64(len(bad)), func() (io.Reader, error) { return bytes.NewReader(bad), nil })
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "idx not written: error: pack "+string(badOID))
+	_, statErr := os.Stat(filepath.Join(root, "r", "packs", string(badOID[:2]), "pack-"+string(badOID)+".pack"))
+	assert.True(t, os.IsNotExist(statErr), "a refused pack leaves no bytes")
+
+	// Without the request the node builds nothing: a gateway of an earlier
+	// release that sends no idx gets the landing it always got.
+	other, otherOID, _, _, otherProbe := bigPack(t, 5)
+	require.NoError(t, n.PutPack(t.Context(), "r", otherOID, other, nil))
+	_, _, err = n.GetObject(t.Context(), "r", otherOID, otherProbe, model.SHA1)
+	assert.Error(t, err, "no idx, no single-object read")
 }

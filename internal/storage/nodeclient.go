@@ -215,6 +215,64 @@ func (n *NodeClient) PutPackStream(ctx context.Context, repo string, packOID mod
 	return n.put(ctx, repo, packOID, func() (io.Reader, error) { return open() }, size, idxBytes)
 }
 
+// The idx-building PUT's spelling. The gateway asks with a header value no
+// idx ever decodes to; a node from before it builds idx files lands the pack
+// without one, as it always did. Such a PUT answers its status before the
+// pass over the bytes begins — it takes minutes for a large pack, and no
+// status can wait that long on the wire — and the verdict rides the body.
+const (
+	IdxBuildHeader = "build"
+	IdxBuildOK     = "ok\n"
+)
+
+// idxBuildBudget bounds how long one holder gets to write a pack's idx: a
+// fixed allowance for the small packs and a byte rate for the large ones.
+// The rate is well under what one goroutine indexes at, so a healthy node
+// finishes in a fraction of it; the bound is for a node that died part way.
+func idxBuildBudget(size int64) time.Duration {
+	return 10*time.Minute + time.Duration(float64(size)/(2<<20)*float64(time.Second))
+}
+
+// PutPackBuild streams the pack and asks the node to write its own idx from
+// the bytes it lands (docs/storage/distribution.md §4.2 step 2). The node
+// answers ok once the idx is beside the pack; a pack it could not index it
+// takes back before it says so, and the error names the reason. A node from
+// before idx building ignores the request, lands the pack and says nothing
+// more: an empty verdict is that, a landing without an idx.
+func (n *NodeClient) PutPackBuild(ctx context.Context, repo string, packOID model.OID, size int64, open func() (io.Reader, error)) error {
+	ctx, cancel := context.WithTimeout(ctx, idxBuildBudget(size))
+	defer cancel()
+	body, err := open()
+	if err != nil {
+		return err
+	}
+	if c, ok := body.(io.Closer); ok {
+		defer c.Close()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, n.packURL(repo, packOID), body)
+	if err != nil {
+		return err
+	}
+	if size > 0 {
+		req.ContentLength = size
+	}
+	req.Header.Set("X-Banyan-Idx", IdxBuildHeader)
+	resp, err := n.checked(req, "put "+string(packOID), http.StatusOK)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	verdict, rerr := io.ReadAll(resp.Body)
+	if rerr != nil {
+		return fmt.Errorf("storage %s put %s: the idx verdict did not arrive: %w", n.Addr, packOID, rerr)
+	}
+	// A verdict that is neither ok nor empty is a node naming its refusal.
+	if v := string(verdict); v != IdxBuildOK && bytes.TrimSpace(verdict) != nil {
+		return fmt.Errorf("storage %s put %s: idx not written: %s", n.Addr, packOID, bytes.TrimSpace(verdict))
+	}
+	return nil
+}
+
 // idxHeaderMax is the largest idx still sent in the pack PUT's X-Banyan-Idx
 // header. net/http refuses a request whose headers pass 1 MiB, and an idx
 // v2 is 28 bytes an object before base64 — a pack of some 28,000 objects
