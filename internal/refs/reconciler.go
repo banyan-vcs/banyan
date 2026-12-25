@@ -217,10 +217,19 @@ type SweepResult struct {
 	// StagedDropped counts staged packs whose registration was taken back
 	// (their files are counted in PacksDropped like any unregistered pack's).
 	StagedDropped int `json:"staged_dropped"`
+	// IdxBuilt counts idx files written for live copies that had none.
+	IdxBuilt int `json:"idx_built"`
 	// Failed counts per-node sweep errors (a node listing badly does not
 	// stop the rest of the fleet).
 	Failed int `json:"failed"`
 }
+
+// sweepIdxBuildsPerKey caps how many idx files one node is asked to write
+// for one storage key in a pass. Writing an idx is a pass over a pack —
+// seconds for a small one, minutes for a large one — and a fleet that
+// carries many idx-less copies from before T231 should not have every node
+// indexing for hours the moment it upgrades: each pass takes a share.
+const sweepIdxBuildsPerKey = 64
 
 func (o *SweepOptions) fill() {
 	if o.MinAge <= 0 {
@@ -245,7 +254,9 @@ func (o *SweepOptions) fill() {
 //	pack-level:  within a live key, a pack the registry does not know, or
 //	             knows but holds ELSEWHERE (a trim whose node delete failed)
 //	             is removed. Safety rests on register-follows-land being one
-//	             sequential span, backed by the MinAge grace.
+//	             sequential span, backed by the MinAge grace. A live copy
+//	             without its idx is given one: the node writes it from the
+//	             bytes it holds.
 //
 // tmp leftovers (.put-* from crashed landings) are cleaned per key under the
 // same grace. DryRun reports the same numbers without deleting.
@@ -329,6 +340,7 @@ func (r *Reconciler) SweepOnce(ctx context.Context, opt SweepOptions) SweepResul
 				registry[p.PackOID] = holders
 			}
 			staged := stagedByRepo[repo]
+			built := 0 // idx files this node is asked to write under this key
 			for _, e := range packs {
 				if staged[e.OID] {
 					continue // staged and not stale: its push may still land it
@@ -338,7 +350,23 @@ func (r *Reconciler) SweepOnce(ctx context.Context, opt SweepOptions) SweepResul
 				}
 				holders, known := registry[e.OID]
 				if known && holders[n.ID] {
-					continue // registered and held here: live data
+					// Live here. A copy without its idx is repaired in place:
+					// the node writes one from the bytes it holds. A young
+					// pack was skipped above — a node still indexing its
+					// landing must not be asked to index it twice.
+					if e.HasIdx || built >= sweepIdxBuildsPerKey {
+						continue
+					}
+					if !opt.DryRun {
+						if _, berr := r.client(n.Addr).BuildIdx(ctx, key, e.OID); berr != nil {
+							log.Printf("sweep %s %s %s: build idx: %v", n.ID, key, e.OID, berr)
+							res.Failed++
+							continue
+						}
+					}
+					built++
+					res.IdxBuilt++
+					continue
 				}
 				if !opt.DryRun {
 					if err := r.client(n.Addr).DeletePack(ctx, key, e.OID); err != nil {
@@ -467,7 +495,8 @@ func (r *Reconciler) stagedIsStale(ctx context.Context, repo, key string, oid mo
 // trailer + OID again on receipt). The source's idx travels along: a copy
 // of the bytes alone cannot do what the original does — single-object
 // reads need the idx, and a read that lands on a copy without it fails
-// there first. Register the new holder set last.
+// there first. A source without an idx is asked to write one first; one
+// that cannot leaves it to the targets. Register the new holder set last.
 func (r *Reconciler) copyPack(ctx context.Context, repo string, packOID model.OID, aliveSrc []string, targets []meta.NodeInfo) error {
 	key := r.nodeKey(ctx, repo)
 	var srcAddr string
@@ -488,10 +517,18 @@ func (r *Reconciler) copyPack(ctx context.Context, repo string, packOID model.OI
 		if !errors.Is(err, model.ErrObjectNotFound) {
 			return fmt.Errorf("read idx: %w", err)
 		}
-		// The source has no idx of its own: a copy made before idx
-		// travelled, or a node that went down between its two renames. The
-		// copy is written all the same and lacks what its source lacks.
-		log.Printf("reconciler %s: source %s has no idx; the copy will have none", packOID, srcAddr)
+		// The source has no idx of its own: a copy made before idx travelled,
+		// or a node that went down between its two renames. It is asked to
+		// write one from the bytes it holds — the source is repaired in
+		// place, and every copy made from it afterwards carries the idx.
+		idx, err = r.client(srcAddr).BuildIdx(ctx, key, packOID)
+		if err != nil {
+			if !errors.Is(err, model.ErrObjectNotFound) {
+				return fmt.Errorf("build idx at source: %w", err)
+			}
+			// A node from before the endpoint: the targets write their own.
+			log.Printf("reconciler %s: source %s writes no idx; the copies write their own", packOID, srcAddr)
+		}
 	}
 	size, serr := r.client(srcAddr).HeadPack(ctx, key, packOID) // -1: no size check
 	if serr != nil {
@@ -503,11 +540,22 @@ func (r *Reconciler) copyPack(ctx context.Context, repo string, packOID model.OI
 	}
 	var confirmed []string
 	for _, t := range targets {
+		if len(idx) == 0 {
+			// No idx to send: the target builds its own from the copy it
+			// lands. A target from before idx building lands the bytes and
+			// answers nothing more: a copy as copies used to be.
+			if perr := r.client(t.Addr).PutPackBuild(ctx, key, packOID, size, func() (io.Reader, error) { return open() }); perr != nil {
+				log.Printf("reconciler: put %s to %s: %v", packOID, t.ID, perr)
+				continue
+			}
+			confirmed = append(confirmed, t.ID)
+			continue
+		}
 		if err := r.client(t.Addr).PutPackStream(ctx, key, packOID, size, open, nil); err != nil {
 			log.Printf("reconciler: put %s to %s: %v", packOID, t.ID, err)
 			continue
 		}
-		if len(idx) > 0 && !r.putIdx(ctx, t, key, packOID, idx) {
+		if !r.putIdx(ctx, t, key, packOID, idx) {
 			continue
 		}
 		confirmed = append(confirmed, t.ID)

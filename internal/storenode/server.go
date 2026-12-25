@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -50,6 +51,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	inner := http.NewServeMux()
 	inner.HandleFunc("/internal/pack", s.hPack) // several methods: switches on its own
 	inner.HandleFunc("/internal/pack/idx", s.hIdx)
+	inner.HandleFunc("/internal/pack/idx/build", post(s.hBuildIdx))
 	inner.HandleFunc("/internal/pack/rename", post(s.hRename))
 	inner.HandleFunc("/internal/pack/delete-repo", post(s.hDeleteRepo))
 	inner.HandleFunc("/internal/pack/list", get(s.hListPacks))
@@ -338,6 +340,31 @@ func (s *Server) hIdx(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "PUT or GET", http.StatusMethodNotAllowed)
 	}
+}
+
+// hBuildIdx writes the idx for a pack this node already holds — the repair
+// of a copy that landed without one (a replica made from a source that had
+// none) — and answers it. The pass is synchronous; the caller is the
+// reconciler or the sweep, never a client's push.
+func (s *Server) hBuildIdx(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	repo, oid := q.Get("repo"), model.OID(q.Get("oid"))
+	if repo == "" || oid.IsZero() {
+		http.Error(w, "repo and oid required", http.StatusBadRequest)
+		return
+	}
+	idx, err := s.local.BuildIdx(repo, oid)
+	if err != nil {
+		if os.IsNotExist(err) {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.Itoa(len(idx)))
+	_, _ = w.Write(idx)
 }
 
 // HeartbeatLoop registers this node with the refs service until ctx is
