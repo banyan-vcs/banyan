@@ -37,8 +37,9 @@ type stagedPart struct {
 	packOID model.OID
 	objects []model.OID
 	holders []string
-	live    bool // committed — or registered outright by a refs service from before staging
-	gone    bool // dropped, or owning no object row
+	copies  []byte // a chunk's copy record, kept for the group registration at commit
+	live    bool   // committed — or registered outright by a refs service from before staging
+	gone    bool   // dropped, or owning no object row
 }
 
 // StagePackFile is IngestPackFile up to the registration: the spooled pack
@@ -57,7 +58,7 @@ func (s *ObjectService) StagePackFile(ctx context.Context, repo, path string, si
 	}
 	sp.parts = make([]stagedPart, len(p.parts))
 	for i, part := range p.parts {
-		sp.parts[i] = stagedPart{packOID: part.packOID, objects: part.objects, holders: part.holders}
+		sp.parts[i] = stagedPart{packOID: part.packOID, objects: part.objects, holders: part.holders, copies: part.copies}
 		staged, serr := s.Meta.StagePack(ctx, repo, part.packOID, part.objects, part.holders)
 		if serr != nil {
 			// The parts staged so far are taken back here. This one is on
@@ -138,7 +139,7 @@ func (p *StagedPack) Commit(ctx context.Context) error {
 		// stays cold, as IngestPackFile keeps it.
 		p.svc.packs.recordOrder(p.repo, part.packOID, part.objects)
 		if p.cut {
-			p.svc.recordGroup(ctx, p.repo, part.packOID, p.packOID, i)
+			p.svc.recordGroup(ctx, p.repo, part.packOID, p.packOID, i, part.copies)
 		}
 	}
 	return nil

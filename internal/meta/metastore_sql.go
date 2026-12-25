@@ -605,9 +605,10 @@ func (s *SQLMetaStore) GetPack(ctx context.Context, repo string, packOID model.O
 		return PackInfo{}, err
 	}
 	// Holders without a pack row: a staged pack, readable like any other —
-	// and without a group, which only a pack row carries.
+	// and without a group, which only a pack row carries. The copy record
+	// is not read here: PackGroup serves it, to the clones that need it.
 	var row packRow
-	live := orm.Model(&packRow{}).
+	live := orm.Model(&packRow{}).Select("repo", "pack_oid", "group_oid", "group_seq").
 		Where("repo = ? AND pack_oid = ?", repo, string(packOID)).Limit(1).Find(&row).Error == nil && row.PackOID != ""
 	if !live && len(nodes) == 0 {
 		return PackInfo{}, fmt.Errorf("%w: %s/%s", ErrPackNotFound, repo, packOID)
@@ -731,10 +732,10 @@ func (s *SQLMetaStore) SetPackNodes(ctx context.Context, repo string, packOID mo
 	})
 }
 
-// SetPackGroup names the pack a stored pack was cut from and its place in
-// it (docs/storage/distribution.md §4.2). The row goes with the pack: a
-// dropped pack's group needs no separate cleanup.
-func (s *SQLMetaStore) SetPackGroup(ctx context.Context, repo string, packOID, group model.OID, seq int) error {
+// SetPackGroup names the pack a stored pack was cut from, its place in it
+// and what it copied in (docs/storage/distribution.md §4.2). The row goes
+// with the pack: a dropped pack's group needs no separate cleanup.
+func (s *SQLMetaStore) SetPackGroup(ctx context.Context, repo string, packOID, group model.OID, seq int, copies []byte) error {
 	return s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := s.ormFenceReject(tx, repo); err != nil {
 			return err
@@ -749,8 +750,31 @@ func (s *SQLMetaStore) SetPackGroup(ctx context.Context, repo string, packOID, g
 		}
 		return txq(tx).Model(&packRow{}).
 			Where("repo = ? AND pack_oid = ?", repo, string(packOID)).
-			Updates(map[string]any{"group_oid": string(group), "group_seq": seq}).Error
+			Updates(map[string]any{"group_oid": string(group), "group_seq": seq, "copies": copies}).Error
 	})
+}
+
+func (s *SQLMetaStore) PackGroup(ctx context.Context, repo string, group model.OID) ([]GroupChunk, error) {
+	var rows []struct {
+		PackOID  string `gorm:"column:pack_oid"`
+		GroupSeq int    `gorm:"column:group_seq"`
+		NodeID   string `gorm:"column:node_id"`
+		Copies   []byte `gorm:"column:copies"`
+	}
+	err := s.orm.WithContext(ctx).Raw(
+		"SELECT p.pack_oid, p.group_seq, n.node_id, p.copies FROM packs p JOIN pack_nodes n ON p.repo = n.repo AND p.pack_oid = n.pack_oid WHERE p.repo = ? AND p.group_oid = ? ORDER BY p.group_seq, n.node_id",
+		repo, string(group)).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	var out []GroupChunk
+	for _, r := range rows {
+		if len(out) == 0 || out[len(out)-1].Seq != r.GroupSeq {
+			out = append(out, GroupChunk{PackOID: model.OID(r.PackOID), Seq: r.GroupSeq, Copies: r.Copies})
+		}
+		out[len(out)-1].Nodes = append(out[len(out)-1].Nodes, r.NodeID)
+	}
+	return out, nil
 }
 
 // StagePack, CommitPack and DropStagedPack are a received pack's quarantine

@@ -313,7 +313,7 @@ func (s *Server) serveFetchPack(ctx context.Context, w io.Writer, vr VirtualRepo
 	// depth/graft/have pruning typed (the shallow section is already on
 	// the wire above).
 	if f.deepenShaped() {
-		if s.tryDeepenServe(ctx, w, vr, f.wants, f.depth, f.clientShallow, f.haves) {
+		if s.tryDeepenServe(ctx, w, vr, f.wants, f.depth, f.clientShallow, f.haves, f.ofsDelta) {
 			return
 		}
 	}
@@ -764,7 +764,7 @@ func (s *Server) tryStreamingServe(ctx context.Context, out io.Writer, vr Virtua
 	if err != nil || len(typed) == 0 {
 		return false // the closure path reports enumeration errors with referrer context
 	}
-	return s.streamTypedPack(ctx, out, vr, typed, "clone", len(wants))
+	return s.streamTypedPack(ctx, out, vr, typed, "clone", len(wants), ofsDelta)
 }
 
 // tryDeepenServe is the deepen-shaped streaming rung (docs/storage/storage.md §3): shallow
@@ -778,12 +778,12 @@ func (s *Server) tryStreamingServe(ctx context.Context, out io.Writer, vr Virtua
 // wire (v1 writeShallowSection / v2 shallow-info); this rung only produces
 // the pack. Thin packs and filtered fetches stay on the ladder (bases
 // outside the pack / bounded sets by construction).
-func (s *Server) tryDeepenServe(ctx context.Context, out io.Writer, vr VirtualRepo, wants []model.OID, depth int, clientShallow, haves []model.OID) bool {
+func (s *Server) tryDeepenServe(ctx context.Context, out io.Writer, vr VirtualRepo, wants []model.OID, depth int, clientShallow, haves []model.OID, ofsDelta bool) bool {
 	typed, err := s.enumerateClosure(ctx, vr, wants, enumerateOpts{depth: depth, clientShallow: clientShallow, haves: haves})
 	if err != nil || len(typed) == 0 {
 		return false // the ladder reports enumeration errors with referrer context
 	}
-	return s.streamTypedPack(ctx, out, vr, typed, "deepen", len(wants))
+	return s.streamTypedPack(ctx, out, vr, typed, "deepen", len(wants), ofsDelta)
 }
 
 // streamTypedPack stages 2-3 of the streaming rung shared by the clone and
@@ -798,7 +798,13 @@ func (s *Server) tryDeepenServe(ctx context.Context, out io.Writer, vr VirtualRe
 // memory budget's quarter) return false and keep the closure+encode+cache
 // ladder. A miss before the first byte falls back to the closure path; a
 // break mid-encode is terminal like any dropped response.
-func (s *Server) streamTypedPack(ctx context.Context, out io.Writer, vr VirtualRepo, typed map[model.OID]model.ObjectType, shape string, nwants int) bool {
+//
+// A block group among the closure's packs is tried first
+// (docs/storage/distribution.md §4.2 step 3): the response then leads with
+// the pack the group was cut from, compressed data untouched. It keeps the
+// deltas the pack came in with, so a client that did not take OFS_DELTA
+// gets the encode.
+func (s *Server) streamTypedPack(ctx context.Context, out io.Writer, vr VirtualRepo, typed map[model.OID]model.ObjectType, shape string, nwants int, ofsDelta bool) bool {
 	oids := make([]model.OID, 0, len(typed))
 	for oid := range typed {
 		oids = append(oids, oid)
@@ -822,6 +828,20 @@ func (s *Server) streamTypedPack(ctx context.Context, out io.Writer, vr VirtualR
 	}
 	if known && total < s.streamServeMin() {
 		return false // small repo: the closure ladder keeps its response cache
+	}
+	if ofsDelta {
+		want := len(typed)
+		if spliced, serr := s.Objects.SpliceClosure(ctx, out, vr.Repo, typed, packs); spliced {
+			fetchGroupSplice.Add(1)
+			if serr != nil {
+				log.Printf("upload-pack %s%s: group splice broke: %v (terminal, bytes on the wire)", vr.Repo, vr.Sub, serr)
+				abortStream(out)
+				return true
+			}
+			log.Printf("upload-pack %s%s: %d wants → %d objects, block groups spliced, %d from other packs (%s, closure skipped)",
+				vr.Repo, vr.Sub, nwants, want, len(typed), shape)
+			return true
+		}
 	}
 	groups := make([]model.OID, 0, len(byPack))
 	for p := range byPack {

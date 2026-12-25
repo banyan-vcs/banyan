@@ -274,8 +274,10 @@ func TestGitalyMergeSurface(t *testing.T) {
 
 // failPutBackend wraps a backend and fails every pack write — the injection
 // point for the durability-gate tests (FlushSynthBatch must fail, and with
-// it the write that was about to CAS a ref onto unpersisted objects).
-type failPutBackend struct{ inner storage.ShardBackend }
+// it the write that was about to CAS a ref onto unpersisted objects). The
+// wrapped backend is embedded, so every read and the rest of the surface
+// pass through without being spelled here.
+type failPutBackend struct{ storage.ShardBackend }
 
 func (f *failPutBackend) PutPack(ctx context.Context, repo string, packOID model.OID, packBytes, idxBytes []byte) ([]string, error) {
 	return nil, fmt.Errorf("injected put failure")
@@ -288,31 +290,6 @@ func (f *failPutBackend) PutPackIndexed(ctx context.Context, repo string, packOI
 }
 func (f *failPutBackend) PutPackIdx(ctx context.Context, repo string, packOID model.OID, holders []string, idx []byte) error {
 	return fmt.Errorf("injected put failure")
-}
-func (f *failPutBackend) GetPack(ctx context.Context, repo string, packOID model.OID, holders []string) ([]byte, error) {
-	return f.inner.GetPack(ctx, repo, packOID, holders)
-}
-func (f *failPutBackend) OpenPack(ctx context.Context, repo string, packOID model.OID, holders []string) (io.ReadCloser, int64, error) {
-	return f.inner.OpenPack(ctx, repo, packOID, holders)
-}
-func (f *failPutBackend) PackSize(ctx context.Context, repo string, packOID model.OID, holders []string) (int64, error) {
-	return f.inner.PackSize(ctx, repo, packOID, holders)
-}
-func (f *failPutBackend) CheapPack(ctx context.Context, repo string, packOID model.OID, holders []string) ([]byte, bool) {
-	return f.inner.CheapPack(ctx, repo, packOID, holders)
-}
-func (f *failPutBackend) GetObject(ctx context.Context, repo string, packOID, oid model.OID, holders []string, algo model.HashAlgo) (model.ObjectType, []byte, error) {
-	return f.inner.GetObject(ctx, repo, packOID, oid, holders, algo)
-}
-func (f *failPutBackend) PrefersWholePack() bool { return f.inner.PrefersWholePack() }
-func (f *failPutBackend) DeletePack(ctx context.Context, repo string, packOID model.OID, holders []string) {
-	f.inner.DeletePack(ctx, repo, packOID, holders)
-}
-func (f *failPutBackend) RenameRepo(ctx context.Context, from, to string) error {
-	return f.inner.RenameRepo(ctx, from, to)
-}
-func (f *failPutBackend) DeleteRepo(ctx context.Context, repo string) error {
-	return f.inner.DeleteRepo(ctx, repo)
 }
 
 // A failed synthetic flush must fail the merge BEFORE any ref CAS: a head
@@ -336,7 +313,7 @@ func TestUserMergeDurabilityGate(t *testing.T) {
 
 	// Fail every pack write from here on (seeding is already persisted).
 	inner := objects.Backend
-	objects.Backend = &failPutBackend{inner: inner}
+	objects.Backend = &failPutBackend{ShardBackend: inner}
 
 	stream, err := op.UserMergeBranch(ctx)
 	require.NoError(t, err)

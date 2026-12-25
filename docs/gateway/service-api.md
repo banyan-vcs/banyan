@@ -310,6 +310,8 @@ debug:
   `banyan_fetch_exact_pack_stream`（clone 形态快路径，闭包跳过）/
   `banyan_fetch_verbatim_pack`（闭包后精确命中直传）/
   `banyan_fetch_closure_cache`（响应缓存）/
+  `banyan_fetch_streamed`（多包闭包流式编码）/
+  `banyan_fetch_group_splice`（块组拼接直传，docs/storage/distribution.md §4.2）/
   `banyan_fetch_encoded`（在线编码）/
   `banyan_fetch_thin` / `banyan_push_accepted`。任何服务事故的第一个
   性能问题（"实际走的哪级阶梯"）从此读数即答。

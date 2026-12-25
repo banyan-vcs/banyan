@@ -622,6 +622,7 @@ T46/T50 式内存链测量也从测试专有采样（BANYAN_HEAPPROF）获得生
 | 闭包响应缓存（P2-2，128MiB LRU） | 同 wants 重复克隆 | 一次内存读——闭包枚举整个跳过 |
 | 单包 verbatim 直传（SinglePackCover / ExactPackHit） | 单包仓 clone 形态 / 精确命中 | 256KiB 窗 io.Copy——节点盘→网络，零解码零枚举（uploadpack.go `streamPackVerbatim`） |
 | delta-free 流式重编码（tryStreamingServe） | 跨包闭包 | 按 pack 分组一遍读 ladder，逐对象写出 |
+| 块组拼接直传（T242，SpliceClosure） | 跨包闭包以一个块组为主 | 自有条目顺序拷贝，压缩数据不动，不解 delta（docs/storage/distribution.md §4.2 第 3 步） |
 
 增量 fetch 侧：have 减除 + 真 thin pack（REF_DELTA 对客户端持有基）+
 serve 在线 delta + filter 广告 + protocol v2。git.git 实测落点
