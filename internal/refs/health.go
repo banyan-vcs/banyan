@@ -34,6 +34,7 @@ type nodeRecord struct {
 	State       string
 	StateAt     time.Time
 	Maintenance bool
+	Pinned      bool
 }
 
 // NodeStatus is the externally visible health record.
@@ -70,6 +71,15 @@ func (h *HealthTable) Heartbeat(id, addr string) {
 	rec.LastSeen = time.Now()
 }
 
+// Pin registers a node that is up exactly as long as this process is: the
+// warehouse held in-process (the all-in-one role). No heartbeat will come
+// for it, so none is waited for.
+func (h *HealthTable) Pin(id, addr string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.nodes[id] = &nodeRecord{ID: id, Addr: addr, LastSeen: time.Now(), State: StateHealthy, Pinned: true}
+}
+
 func (h *HealthTable) SetMaintenance(id string, on bool) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -90,6 +100,8 @@ func (h *HealthTable) Tick() {
 	for _, rec := range h.nodes {
 		var state string
 		switch {
+		case rec.Pinned:
+			state = StateHealthy
 		case rec.Maintenance:
 			state = StateMaintenance
 		case now.Sub(rec.LastSeen) >= h.deadAfter:

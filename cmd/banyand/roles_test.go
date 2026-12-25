@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/banyan-vcs/banyan/internal/config"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/refs"
+	"github.com/banyan-vcs/banyan/internal/storage"
 	"github.com/banyan-vcs/banyan/internal/storenode"
 )
 
@@ -262,5 +264,62 @@ func TestRoleBannersNameTheirOwnFaces(t *testing.T) {
 	root(mux)
 	if got, want := banner(mux), "banyan — endpoints: /r/<repo>[/info/refs|/git-upload-pack|/git-receive-pack], /api/v1/*, /metrics\n"; got != want {
 		t.Fatalf("client-facing banner = %q, want %q", got, want)
+	}
+}
+
+// TestTheAllInOneSweepFollowsTheConfig (T243): the sweep the all-in-one
+// role starts takes its interval, its addressing and its token from the
+// config, the way the refs role's does — and the manual endpoint it mounts
+// on the client-facing listener answers the token alone.
+func TestTheAllInOneSweepFollowsTheConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "banyan.yaml")
+	if err := os.WriteFile(path, []byte("dev: true\ninternal_token: cluster-secret\nstorage:\n  mode: hashed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load([]string{"-config", path, "-sweep-interval-sec", "120"})
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	srv := localSweep(cfg, meta.NewMemoryMetaStore(), storage.NewLocalShardStore(t.TempDir()), "local-1")
+	if srv.Opt.SweepInterval != 2*time.Minute {
+		t.Fatalf("sweep interval = %s, want 2m", srv.Opt.SweepInterval)
+	}
+	if srv.Opt.AddressingMode != "hashed" {
+		t.Fatalf("addressing = %q, want hashed", srv.Opt.AddressingMode)
+	}
+	if srv.Recon.Local == nil {
+		t.Fatal("the sweep would ask a node over the wire: the warehouse is this process's own")
+	}
+	if got := srv.Health.Healthy(); len(got) != 1 || got[0].ID != "local-1" {
+		t.Fatalf("healthy nodes = %+v, want the one local node", got)
+	}
+
+	mux := http.NewServeMux()
+	srv.MountSweep(mux)
+	hs := httptest.NewServer(mux)
+	t.Cleanup(hs.Close)
+	for _, c := range []struct {
+		auth   string
+		status int
+	}{
+		{"", http.StatusUnauthorized},
+		{"Bearer wrong", http.StatusUnauthorized},
+		{"Bearer cluster-secret", http.StatusOK},
+	} {
+		req, err := http.NewRequest(http.MethodPost, hs.URL+"/internal/sweep", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.auth != "" {
+			req.Header.Set("Authorization", c.auth)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("POST /internal/sweep (%q): %v", c.auth, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != c.status {
+			t.Fatalf("POST /internal/sweep (%q) = %d, want %d", c.auth, resp.StatusCode, c.status)
+		}
 	}
 }

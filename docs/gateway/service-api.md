@@ -330,7 +330,7 @@ debug:
 |---|---|
 | `POST /internal/meta/begin-rename` · `abort-rename` | rename 写屏障两段式（docs/storage/storage.md §6b：围栏+墓碑） |
 | `POST /internal/meta/stage-pack` · `commit-pack` · `drop-staged-pack` · `staged-packs` | 收到的包先暂存后转正（docs/storage/distribution.md §5）：暂存只有持有者行与对象位置、没有 pack 行，`list-packs` 不列它 |
-| `POST /internal/sweep {"min_age_sec":n,"dry_run":b}` | 手动跑一轮 fleet GC 三段（暂存、整键、pack；docs/storage/ha.md §8.7）；refs 角色另按 `sweep_interval_sec`（默认 3600，0 关闭）自己跑 |
+| `POST /internal/sweep {"min_age_sec":n,"dry_run":b}` | 手动跑一轮 fleet GC 三段（暂存、整键、pack；docs/storage/ha.md §8.7）；refs 与一体化角色另按 `sweep_interval_sec`（默认 3600，0 关闭）自己跑，一体化角色配了 `internal_token` 才挂这个端点 |
 | `/internal/heartbeat` · `/internal/health/nodes` · `/internal/reconcile` · `/internal/authz/policy` · `/internal/meta/*` | 既有平面（docs/storage/ha.md） |
 
 **存储节点内部面**（storenode）：`/internal/pack`（GET 整包/流式）、
@@ -345,7 +345,8 @@ idx 从这里落盘，补副本也从这里取）、
 或带错一律 401，路径存不存在都这么答。生产姿态下 gateway/refs/storage
 三个角色必须配置（同一个值，只有 YAML 键，没有命令行标志），没配即拒启；
 `dev: true` 下可以不配，此时两面照旧不设门，refs 与存储节点的启动日志会
-写明。一体化角色没有这些面，这个键在它那里不起作用。手工调用因此要带
+写明。一体化角色没有这些面，这个键在它那里只管一件事：配了才挂出
+`POST /internal/sweep`（T243）。手工调用因此要带
 请求头：
 
 ```sh

@@ -66,7 +66,8 @@ meta: "mem"   # 本示例为 dev 姿态；生产部署删掉此行或改 postgre
 # recon_concurrency: 4
 
 # fleet 清扫自行运行的间隔（docs/storage/ha.md §8.7）：孤儿字节、推送死在落地
-# 之前留下的暂存登记。仅 refs 角色生效；0 关掉，只剩手动 POST /internal/sweep
+# 之前留下的暂存登记。refs 与一体化角色生效；0 关掉，只剩手动
+# POST /internal/sweep（一体化角色配了 internal_token 才挂这个端点）
 # sweep_interval_sec: 3600
 
 # storage 角色心跳间隔

@@ -214,6 +214,14 @@ func (s *Server) RunBackground(ctx context.Context) {
 			}
 		}
 	}()
+	s.RunSweep(ctx)
+}
+
+// RunSweep drives the fleet sweep on its own, when SweepInterval is set:
+// each tick is one pass, and a pass still running — its own last tick's, or
+// a manual call's — means the tick is skipped, not queued. The all-in-one
+// role runs this loop and not the reconciler's (NewLocalSweeper).
+func (s *Server) RunSweep(ctx context.Context) {
 	if s.Opt.SweepInterval <= 0 {
 		return
 	}
@@ -225,8 +233,6 @@ func (s *Server) RunBackground(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				// A pass still running — its own last tick's, or a manual
-				// call's — means this tick is skipped, not queued.
 				if !s.sweepMu.TryLock() {
 					continue
 				}
@@ -241,6 +247,15 @@ func (s *Server) RunBackground(ctx context.Context) {
 			}
 		}
 	}()
+}
+
+// MountSweep mounts the manual sweep by itself, behind the token — for a
+// process whose listener carries client faces too (the all-in-one role),
+// where the rest of the internal surface is not served.
+func (s *Server) MountSweep(mux *http.ServeMux) {
+	inner := http.NewServeMux()
+	inner.HandleFunc("/internal/sweep", s.hSweep)
+	mux.Handle("/internal/sweep", s.token.Guard(inner))
 }
 
 // --- helpers ---
