@@ -4,349 +4,228 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-A **git-compatible** version control server with a directory-anchored timeline
-data model and a sharded pack-CAS + central-metadata storage architecture.
+A git server for large monorepos. Clients stay on standard git: banyan
+replaces the server behind the protocol and gives every directory a history
+of its own.
 
 > The name comes from the banyan tree (榕树， "one tree becomes a forest"):
 > the trunk is the root timeline; the aerial roots are directory timelines —
 > each an independent repo, all anchored to the same tree.
 
-## Why banyan
+## Problems it solves
 
-Git is the industry standard — banyan never asks anyone to leave it. What
-it replaces is the storage server behind the protocol, because:
+Three things get hard when a git repository grows:
 
-- Huge repositories sit poorly on git. Android-scale monorepos mean tens
-  of GB, millions of objects, hour-long clones; shallow / sparse / partial
-  clone soften the symptoms, the "reachable means cloned" assumption
-  underneath stays.
-- Monorepos need directory-level permissions — departmental boundaries,
-  compliance isolation, vendor visibility. Git's model stops at repo
-  granularity, and splitting directories into separate repos destroys the
-  integrity a monorepo exists to provide.
-- AI agents push collaboration from human-days to agent-minutes,
-  straining git's centralized-ref model: push locks, full negotiation,
+- Big repositories are expensive to clone. An Android-scale monorepo is
+  tens of gigabytes and millions of objects. Shallow, sparse and partial
+  clone soften this; "reachable means cloned" is still the rule underneath.
+- Permissions stop at the repository. A monorepo needs access control per
+  directory: team boundaries, compliance, contractors. Git has no such
+  notion, and splitting the monorepo into many repositories gives up what a
+  monorepo is for.
+- Writers queue on one reference. AI agents push every few minutes, and
+  git's centralized refs answer with push locks, full negotiation and
   force-push cascades.
 
-Banyan's answer is two structural moves: a **sharded pack CAS + central
-metadata** (storage scales horizontally, never bound to a single machine)
-and a **directory-anchored timeline model** (every directory owns its
-commit history — any subtree is a repo, transfers are O(subtree), zero
-cross-directory locks, permission boundaries are timeline boundaries).
+## The design
 
-Long term: code storage as an independent infrastructure layer, like a
-database — any platform, client, and scale over standard protocols
-([docs/design/big-picture.md](docs/design/big-picture.md)).
+Three decisions answer them:
 
-## Measured performance
-
-Against a real `git http-backend` on the same machine, on **git.git itself**
-(85K commits, 2,031 refs, 324 MiB packs) — methodology and full tables in
-[docs/operations/performance.md](docs/operations/performance.md) §3b:
-
-- **Full clone: 1.13× git's bytes, warm wall time at parity (0.99×)** — the
-  consolidated single pack streams verbatim; no enumeration, no re-encode.
-- **Shallow clone: 0.61× git's wall time** (1.08× bytes).
-- **Advertisement: 0.99× git's bytes** for all 2,031 refs.
-- **Subtree clone: 35% of a full clone's bytes** on a real repository — a
-  shape git does not have.
-- **Constant-memory serving**: the flagship clone peaks at 2.4 GB heap under
-  a 6 GB soft limit, and the pack-serve window itself is bounded (12.3 MiB
-  peak for a 72 MiB three-pack clone, integration-tested under 64 MiB).
-
-## Architecture
+1. Every directory has its own **timeline**. A commit belongs to a
+   directory, so any subdirectory is a complete repository and a permission
+   boundary is a timeline boundary.
+2. A push writes one timeline. Writers in different directories never block
+   each other; the root repository is **woven on read**, its history
+   assembled linearly and never merged on write.
+3. Pack shards are immutable and metadata is central. Shards are
+   content-addressed and replicated across storage nodes; the
+   **refs service** is the only serialization point. The bytes need no
+   consensus protocol, and storage grows by adding nodes.
 
 <p align="center">
   <img src="docs/assets/architecture-simple.svg" width="800" alt="banyan simplified architecture: browsers reach a stateless web tier (banyand web — sign-in, import, capability profiles); git, GitLab and thin-CLI clients go straight to stateless gateways; a refs service as the only serialization point beside scattered pack storage; directory timelines woven into the root repository on read" />
 </p>
 
-The four mechanisms:
+Thin fronts sit over one protocol-agnostic core: git Smart HTTP v1/v2, SSH,
+the gitaly gRPC protocol and a JSON API. The reasoning is in
+[docs/design/overview.md](docs/design/overview.md) and
+[docs/design/data-model.md](docs/design/data-model.md); where banyan sits
+among existing platforms is in
+[docs/design/big-picture.md](docs/design/big-picture.md).
 
-- **Directory-anchored timelines** — every directory owns its commit
-  history, so any subtree is a semantically complete repo and a permission
-  boundary is a timeline boundary.
-- **Weave-on-read** — a push CASes exactly one directory timeline (zero
-  cross-directory locks); the root repository is woven linearly when it is
-  read, never merged on write.
-- **Sharded pack CAS + central metadata** — immutable content-addressed
-  pack shards scattered across N storage nodes with R replicas; a refs
-  service is the only serialization point, so bytes never need consensus.
-- **Thin fronts, one core** — git Smart HTTP v1/v2 + SSH, Gitaly gRPC
-  (163 RPCs — a GitLab drop-in) and the JSON API all delegate to the same
-  protocol-agnostic service core.
+## What you get
 
-## Design goals
-
-1. **Drop-in git compatibility** — plain `git clone / fetch / push` works
-   (Smart HTTP v1 + v2 fetch command set, docs/gateway/git-compat.md §9b).
-2. **Any subdirectory is a repo** — `/r/{repo}/tree/{subdir}` serves a
-   complete repository with full projected history; not sparse checkout.
-3. **Timeline-first write path (v5)** — a push touches one timeline (a
-   single CAS); the root view is woven on read, never merged on write.
-4. **Sharded pack storage** — immutable content-addressed shards, central
-   metadata index, server-side repack with delta encoding.
-5. **A thin client (`banyan`)** — workspace = checkout manifest + object
-   cache, never the commit closure; log/blame/diff answered server-side
-   over the JSON API.
-
-## What works today
-
-Everything below is landed and pinned by **113 top-level integration test
-functions** driving the real git CLI ([docs/operations/testing.md](docs/operations/testing.md));
-GitLab-mode rows are additionally verified against a real GitLab-CE
-([docs/integration/gitaly-compat.md](docs/integration/gitaly-compat.md) §8, [docs/integration/gitlab-integration.md](docs/integration/gitlab-integration.md)).
-
-**Git protocol** — what a plain git client can do:
-
-| Capability | Notes |
+| Area | What you get |
 |---|---|
-| Root + subtree `clone / fetch / push` | Smart HTTP v1 + v2 ([docs/gateway/git-compat.md](docs/gateway/git-compat.md)) |
-| Git over SSH | `ssh://` + public-key auth, v0 stateful + v2; same serving core, same authz |
-| Partial clone | `--filter=blob:none` / `tree:0`, lazy fetch by OID |
-| Shallow clone | depth / deepen / unshallow |
-| Tags and arbitrary `refs/<ns>` namespaces | stored and advertised verbatim |
-| Push options | `-o` negotiated and parsed |
-| Efficient transfers | verbatim single-pack streams; delta + thin packs on incremental fetch — measured on git.git: full clone 1.13× bytes, shallow clone 0.61× wall ([docs/operations/performance.md](docs/operations/performance.md) §3b); have subtraction |
+| [Git clients](docs/gateway/git-compat.md) | `clone / fetch / push` over Smart HTTP v1 and v2 and over SSH; partial and shallow clone; push options |
+| [Directory timelines](docs/design/data-model.md) | any directory clones as a complete repository, `/r/{repo}/tree/{subdir}`, with its full history |
+| [GitLab on banyan storage](docs/integration/gitaly-compat.md) | the gitaly gRPC protocol, 163 of 163 RPCs; verified against a real GitLab-CE 19.5 |
+| [Review](docs/design/merge-requests.md) and [branch rules](docs/design/branch-protection.md) | merge requests with approval, discussion and inline edits; per-branch rules for direct push, deletion, force push and approvals |
+| [Access control](docs/gateway/authorization.md) | repository, directory and branch granularity; passwords, tokens, SSH keys, OAuth login, GitLab SSO |
+| [Cluster](docs/storage/ha.md) | stateless gateways, one refs service, storage nodes with per-repository replication; a storage node can fail with reads and writes alive |
+| [Web tier](docs/web/web-layer.md) and [console](docs/web/console.md) | code browsing, history, diff and blame, merge requests, branch rules, members, tokens, repository import |
+| [CLI](docs/client/cli.md), [contract](api/README.md) and [agent skill](skills/README.md) | the thin-workspace CLI `banyan` (no `.git`, history stays on the server); an OpenAPI contract at `/api/v1/openapi.json`; a skill that teaches a coding agent to use it |
+| [Agent workflow](docs/design/workflow.md) | `banyan snapshot / stack / sync`: many commits to one directory land without rejecting each other |
 
-**Directory-anchored storage** — the data model in action:
+## Measured against git
 
-| Capability | Notes |
+Same machine, against a real `git http-backend`, on git.git itself
+(85K commits, 2,031 refs, 324 MiB packs). Method and full tables are in
+[docs/operations/performance.md](docs/operations/performance.md) §3b.
+
+| | banyan against git |
 |---|---|
-| Any subdirectory is a repo | `/r/{repo}/tree/{subdir}`, full projected history — `log / show / fsck` all work on it |
-| Per-directory timelines | a push CASes exactly one timeline — zero cross-directory locks; the root view is woven on read (v5) |
-| Directory workflow (M4) | per-timeline queue + server-side convergence: bursts land with zero rejections, conflicts isolated per ticket; `banyan snapshot` / `stack` / `sync` ([docs/design/workflow.md](docs/design/workflow.md), [docs/client/cli.md](docs/client/cli.md) §3.7-3.9) |
-| Personal branch namespaces | `refs/heads/<user>/*` visible to their owner alone — the monorepo too-many-branches answer |
-| Repack | fragment merge + delta encoding |
-| Bounded-memory serving | exact-pack verbatim streams; typed enumeration + windowed encode at any repo size ([docs/storage/storage.md](docs/storage/storage.md) §3) |
+| Full clone | 1.13× the bytes, wall time at parity (0.99×) |
+| Shallow clone | 0.61× the wall time, 1.08× the bytes |
+| Advertisement of all 2,031 refs | 0.99× the bytes |
+| Subtree clone, on a real repository | 35% of a full clone's bytes, a shape git does not have |
+| Memory | the flagship clone peaks at 2.4 GB heap under a 6 GB soft limit; the pack-serve window is bounded (12.3 MiB peak for a 72 MiB three-pack clone, integration-tested under 64 MiB) |
 
-**Platform integration** — GitLab drop-in:
-
-| Capability | Notes |
-|---|---|
-| Gitaly gRPC frontend | protocol v19.5.2, **163/163 RPCs** — Operation/Ref/Commit/Diff/Blob services, praefect (cluster-of-one), backups, bundles, history rewrite, sidechannel transport ([docs/integration/gitaly-compat.md](docs/integration/gitaly-compat.md)) |
-| GitLab-CE on banyan storage | project create, push/clone over HTTP **and** SSH, web browsing, MR merges, wiki, archives — live-verified against GitLab-CE 19.5 ([docs/integration/gitlab-integration.md](docs/integration/gitlab-integration.md)) |
-| Push policy gate | protected branches and friends enforced via `/internal/allowed`; Rails' rejection message reaches the git client verbatim |
-| Platform callbacks | post-receive adapter: activity events, pipelines, cache expiry, MR-from-push (`-o merge_request.create` verified live) |
-| Subtree projection refs | `refs/banyan/tree/<dir>` — one GitLab URL and one credential per subtree; pushes assemble upward into the root view |
-| Subtree management console | `/-/banyan/` under the GitLab URL (`banyand web` gitlab profile — banyan's subtree features only): subtree listings, activity, clone recipes, runtime access rules; GitLab SSO login ([docs/integration/gitlab-integration.md](docs/integration/gitlab-integration.md) §7b) |
-| GitLab push size limit | the Maximum-push-size setting enforced via `receive.maxInputSize` |
-
-**Production and operations**:
-
-| Capability | Notes |
-|---|---|
-| HA cluster | gateway + refs service + scattered multi-replica packs; node-failure recovery, dynamic per-repo replicas ([docs/storage/ha.md](docs/storage/ha.md); local-disk cluster today, MySQL/raft refs → HA-2) |
-| Authorization | repo / directory / branch granularity, fetch and push ([docs/gateway/authorization.md](docs/gateway/authorization.md); demo policy, opt-in) |
-| Personal access tokens | sha256 at rest, plaintext shown once, expiry/revocation on read; scopes are ceilings, never bypasses — TokenPolicy decorates any policy, RPC authz at the same seam |
-| Production posture | secure-by-default startup, DB-backed metadata by default, graceful drain, `/metrics` on every role (P0, [docs/project/roadmap.md](docs/project/roadmap.md)) |
-| Server-side diff & blame | path-diff and blame RPCs byte-equal to `git diff` / `git blame` |
-| Storage addressing | named vs hashed, renames never touch storage ([docs/storage/storage.md](docs/storage/storage.md) §6) |
-| Service layer + JSON API | `/api/v1/*` unified error envelope; SQLite / MySQL / Postgres metadata + YAML config |
-| Web tier (`banyand web`) | three-layer standalone deployment (web → gateway → storage): own database (sqlite / mysql / postgres, optionally shared with the gateway — the demo does), local + OAuth login (GitHub and multiple GitLab instances; gateway side `auth.oauth`), SPA hosting ([docs/web/web-layer.md](docs/web/web-layer.md)) |
-| Repository import | by URL from github.com / gitlab.com / private GitLab, session token or pasted PAT; server-side fetch through the same ingest a push rides, pack streamed to disk ([docs/web/web-layer.md](docs/web/web-layer.md) §4) |
-| Clients & UIs | thin-workspace CLI (`banyan`), React web console (code browsing, history/diff/blame, branches, tokens, subtrees, import), product console (`banyand console`, subtree-scoped roles — [docs/web/console.md](docs/web/console.md)); every HTTP operation is a protobuf IDL served as OpenAPI at `/api/v1/openapi.json` ([api/README.md](api/README.md)), the CLI drives it with no working tree, and [skills/banyan](skills/README.md) teaches an agent to |
-| Ops plane | pprof family, runtime snapshots, serve-path counters |
-
-The thin-CLI commit path is cross-verified by fresh git clones plus `fsck`;
-the gitaly frontend is cross-verified against git's own answers (T60), a
-workhorse-shaped transport emulator (T61), the multiplexed sidechannel
-transport real clones ride (T62), and the diff surface byte-compared with
-git diff (T63).
-
-## Repository layout
-
-```
-cmd/banyand/        server daemon (roles + subcommands: serve / web / console / bench)
-cmd/banyan/         thin-workspace CLI
-internal/model/     core data model (anchored commit / timeline / assembly / projection)
-internal/meta/       metadata plane (MetaStore: memory / SQL / sqlite, refs client,
-                    PAT registry, subtree rules, addressing)
-internal/storage/   object plane (sharded packs: shard / packfile / index / repack)
-internal/view/      read-time view engine (v5 weave, subtree views)
-internal/gitwire/   git wire protocol (smart HTTP v1 / upload-pack / receive-pack)
-internal/gitaly/   gitaly gRPC frontend shell (auth/lifecycle) over per-service
-                    families (repository/commit/ref/object/operations/transport/
-                    backup/node + kit shared plane), GitLab drop-in, docs/integration/gitaly-compat.md
-internal/gitalypb/ vendored gitaly protocol (v19.5.2, generated)
-internal/service/   protocol-agnostic service layer (shared by all frontends, docs/gateway/service-api.md)
-internal/rpc/       httpd JSON frontend (/api/v1)
-internal/importer/  server-side remote fetch (repo import + gitaly FetchRemote)
-internal/webapp/    the web tier behind `banyand web` (sessions DB, OAuth, import jobs, SPA)
-web/                the React console (Vite SPA, served by the web tier)
-internal/cli/       thin-workspace client implementation
-internal/config/    layered config (defaults < YAML < flags)
-```
+The full clone streams the consolidated single pack verbatim: no
+enumeration, no re-encoding.
 
 ## Quick start
 
-### One command with Docker
+One command starts the demo stack; three demo accounts come with it and
+data persists in the `banyan-data` volume.
 
 ```bash
-docker compose up -d          # build + run; data persists in the banyan-data volume
-                              # authorization is ON in the demo (docs/gateway/authorization.md):
-                              #   web UI  http://localhost:8101 (alice / bob / admin, password demo)
-                              #   git     http://alice:demo@localhost:8100/r/demo.git
+docker compose up -d
+# web UI  http://localhost:8101  (alice / bob / admin, password demo)
 
-# push any git repo (demo's main carries the default branch rule — the
-# administrator stands above it; docs/design/branch-protection.md) —
-# picture an Android-shaped monorepo: frameworks/base, system/core, external/skia
-git remote add banyan http://admin:demo@localhost:8100/r/demo.git
+git remote add banyan http://admin:demo@localhost:8100/r/demo.git   # the first push creates the repository
 git push banyan main
 
-# git over SSH too (throwaway demo keys in demo/ssh/, docs/operations/docker-demo.md §3b)
-git clone ssh://alice@localhost:8102/r/demo.git \
-  -c core.sshCommand="ssh -i demo/ssh/alice -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-
-git clone http://alice:demo@localhost:8100/r/demo.git            # the whole monorepo
-git clone http://alice:demo@localhost:8100/r/demo.git/tree/frameworks/base  # one project out of it
-
-# thin workspace: minimal download, no .git, server-side history —
-# `banyan login` (SSH or the web console, docs/client/cli.md §4.5) or
-# BANYAN_TOKEN is the credential; the auth-off "from source" -dev block below needs none
+git clone http://alice:demo@localhost:8100/r/demo.git               # the whole repository
+git clone http://alice:demo@localhost:8100/r/demo.git/tree/<dir>    # one directory of it
 ```
 
-### GitLab-CE on banyan storage
+Git over SSH listens on port 8102; the throwaway demo keys are in
+[demo/ssh/](demo/ssh/). A constrained network builds through a mirror:
+`docker compose build --build-arg GOPROXY=https://mirrors.aliyun.com/goproxy/`.
+The step-by-step walkthrough, pitfalls included, is
+[docs/operations/docker-demo.md](docs/operations/docker-demo.md).
 
-A real GitLab whose only Gitaly storage node is banyan — project create,
-HTTP push, web UI browsing all served by banyan's gitaly gRPC frontend
-(docs/integration/gitaly-compat.md; the compatibility layer's live-fire acceptance):
+### The cluster
+
+A refs service, four storage nodes and a stateless gateway. Packs scatter
+over the nodes with three replicas each; kill a node and reads and writes
+continue while the reconciler restores the replica target.
+
+```bash
+bash demo/cluster-demo.sh   # push, kill a node, recover, resize the replicas
+```
+
+By hand: `docker compose -f docker-compose.cluster.yml up -d`. It shares
+port 8100 with the single-node stack, so run one at a time. Design in
+[docs/storage/ha.md](docs/storage/ha.md).
+
+### GitLab on banyan storage
+
+A real GitLab whose only gitaly storage node is banyan.
 
 ```bash
 docker compose -f demo/gitlab/docker-compose.yml up -d   # GitLab-CE 19.5 + banyan (~4 GiB)
-demo/gitlab/provision.sh                                  # seed, push, read-back walkthrough
-# GitLab UI http://localhost:8180 — every git byte lives in banyan
-# Subtree console http://localhost:8180/-/banyan/ — GitLab SSO login
+demo/gitlab/provision.sh                                  # seed, push, read back
+# GitLab UI http://localhost:8180: every git byte lives in banyan
 ```
 
-Wiring an existing GitLab-CE (config, verification checklist, troubleshooting):
+Wiring an existing GitLab-CE is
 [docs/integration/gitlab-integration.md](docs/integration/gitlab-integration.md).
-
-
-Constrained networks can build through a mirror:
-`docker compose build --build-arg GOPROXY=https://mirrors.aliyun.com/goproxy/`.
-
-### HA cluster demo
-
-One command boots the split deployment (docs/storage/ha.md): a refs service, four
-storage nodes and a stateless gateway — packs scatter across the storage
-nodes with 3 replicas each; killing a storage node keeps reads and writes
-alive while the reconciler restores the replica target.
-
-```bash
-bash demo/cluster-demo.sh   # full walkthrough: push, kill a node, recover, resize R
-```
-
-Or drive it by hand: `docker compose -f docker-compose.cluster.yml up -d`,
-push to `http://localhost:8100/r/demo.git`, watch
-`GET /api/v1/cluster/nodes`, `docker stop banyan-s4`, push again — the
-background reconciler restores the 3-replica target on its own (verified on
-Docker 29.x; the same flows are pinned in-process by integration tests T23–T26).
 
 ### From source
 
 ```bash
-go build ./... && go vet ./... && go test ./...   # ~65s (integration needs git on PATH)
+go build ./... && go vet ./... && go test ./...   # integration needs git on PATH
+go run ./cmd/banyand -dev -listen 127.0.0.1:8097 -root ./banyan-data -meta sqlite
 
-# Start the server. The subcommand is `banyand serve`; bare flags — the
-# historical spelling in the Dockerfile CMD and the compose files — stay
-# accepted. Config resolves as defaults < YAML (-config) < explicit flags;
-# unknown config keys are rejected. -dev = unauthenticated local mode — production
-# posture refuses to start without auth (see banyan.example.yaml).
-go run ./cmd/banyand -dev -listen 127.0.0.1:8097 -root ./banyand-data -meta sqlite
-
-# Push any git repo (first push auto-creates it)
-git remote add banyan http://127.0.0.1:8097/r/myrepo.git
+git remote add banyan http://127.0.0.1:8097/r/myrepo.git   # the first push creates the repository
 git push banyan main
+git clone http://127.0.0.1:8097/r/myrepo.git/tree/<dir>
 
-# Clone the root repo (byte-identical HEAD, verified up to 4k-commit repos)
-git clone http://127.0.0.1:8097/r/myrepo.git
-
-# Clone any subdirectory as a standalone repo — full projected history,
-# git log / git show / git fsck all work on it. In an Android-shaped
-# monorepo: one project's history without the other gigabytes.
-git clone http://127.0.0.1:8097/r/myrepo.git/tree/frameworks/base
-
-# Thin workspace: minimal download, no .git, server-side history
-go run ./cmd/banyan clone http://127.0.0.1:8097/r/myrepo.git
-cd myrepo
-go run ../cmd/banyan status        # offline: manifest vs worktree
-echo change >> README && go run ../cmd/banyan commit -m "edit"   # server-side assembly
-go run ../cmd/banyan pull          # server-side tree-diff increment
-go run ../cmd/banyan log           # remote history, zero download
+go run ./cmd/banyan clone http://127.0.0.1:8097/r/myrepo.git   # thin workspace: no .git, history stays on the server
 ```
 
-## Non-goals (current stage)
+`-dev` is the unauthenticated local mode. Without it a server that faces
+clients refuses to start until authentication is configured
+([banyan.example.yaml](banyan.example.yaml),
+docs/gateway/authorization.md §0).
 
-- Push stays on protocol v0 (git itself never defined v2 for receive-pack); the fetch side speaks v2 natively (ls-refs + fetch, docs/gateway/git-compat.md 9b).
-- No DevOps platform features (MR/CI/permissions UI) — banyan is a
-  **storage layer**; collaboration stays on existing platforms (docs/design/big-picture.md).
-- No praefect replication protocol; multi-replica follows banyan's own
-  sharding roadmap (docs/storage/storage.md).
+## Status
+
+164 integration test functions in 12 packages drive the real git CLI
+([docs/operations/testing.md](docs/operations/testing.md)); the GitLab rows
+were verified against a real GitLab-CE as well
+([docs/integration/gitaly-compat.md](docs/integration/gitaly-compat.md) §8).
+
+What is not there yet:
+
+- Push stays on protocol v0; git itself never defined v2 for receive-pack.
+  Fetch speaks v2 natively (docs/gateway/git-compat.md §9b).
+- `--shallow-since` and `--shallow-exclude` are not offered, and a push from
+  a shallow clone is refused (docs/gateway/git-compat.md §8).
+- A force push that rewrites a subtree's history is refused unless the
+  repository opts in or a branch rule allows it.
+- The refs service is a single instance; storage nodes replicate through it.
+  Metadata lives in SQLite, MySQL or PostgreSQL, packs on local disks.
+- There is no praefect replication protocol: GitLab sees a cluster of one,
+  and replication is banyan's own (docs/storage/storage.md).
+- banyan is a storage layer, not a DevOps platform. It has what writing
+  needs (merge requests, branch rules, a web console) and leaves CI, issues
+  and the rest to platforms such as GitLab, which can run on banyan storage.
+
+Milestones and what comes next:
+[docs/project/roadmap.md](docs/project/roadmap.md).
 
 ## Documentation
 
-Reading order: story first, then the architecture layer by layer, then
-cross-cutting concerns, then operations.
+[docs/README.md](docs/README.md) indexes every document by what you want
+to do. The ones not linked above:
 
-**The story** — what banyan is and where it sits:
-
-| Doc | Contents |
+| Document | Read it for |
 |---|---|
-| [docs/design/overview.md](docs/design/overview.md) | Vision, design principles, architecture map |
-| [docs/design/big-picture.md](docs/design/big-picture.md) | Positioning: universal code storage layer + platform integration |
+| [docs/gateway/service-api.md](docs/gateway/service-api.md) | the service layer and how `banyand` assembles its roles |
+| [docs/storage/storage.md](docs/storage/storage.md) · [docs/storage/indexing-packing.md](docs/storage/indexing-packing.md) | how packs are stored, indexed and repacked |
+| [docs/storage/distribution.md](docs/storage/distribution.md) | how packs spread across the cluster as storage blocks and who holds a replica; access trade-offs for large repositories; how a push enters the cluster |
+| [docs/design/derived-data.md](docs/design/derived-data.md) | how answers such as log and blame are derived |
+| [docs/operations/performance.md](docs/operations/performance.md) | benchmarks, method and capacity estimates |
+| [docs/integration/gitaly-compat.md](docs/integration/gitaly-compat.md) | the gitaly protocol coverage, RPC by RPC |
 
-**Core design** — bottom-up by layer (model → storage → wire → service → client):
+## Repository layout
 
-| Doc | Contents |
-|---|---|
-| [docs/design/data-model.md](docs/design/data-model.md) | **Core**: anchored timelines, assembly, git projection |
-| [docs/storage/storage.md](docs/storage/storage.md) | Sharded pack storage: CAS, dual indexes, repack |
-| [docs/gateway/git-compat.md](docs/gateway/git-compat.md) | Git compatibility: Smart HTTP, SSH transport, virtual subtree repos |
-| [docs/gateway/service-api.md](docs/gateway/service-api.md) | Service layer + httpd/Gitaly frontends, API contracts |
-| [docs/client/cli.md](docs/client/cli.md) | Thin-client CLI command design |
-| [api/README.md](api/README.md) · [skills/README.md](skills/README.md) | The HTTP contract (protobuf IDL, generated OpenAPI, the CLI's generated types) and the agent skill that drives it |
+```
+cmd/banyand/        the server daemon: four serving roles, plus web / console / bench
+cmd/banyan/         the thin-workspace CLI
+internal/model/     the data model: anchored commit, timeline, assembly, projection
+internal/meta/      metadata: memory / SQLite / MySQL / PostgreSQL, refs client, tokens, rules
+internal/storage/   the object plane: sharded packs and their indexes, repack
+internal/view/      the read-time view engine: weaving, subtree views
+internal/gitwire/   git Smart HTTP: upload-pack and receive-pack
+internal/gitaly/    the gitaly gRPC frontend (vendored protocol in internal/gitalypb/)
+internal/service/   the protocol-agnostic service layer, shared by every front
+internal/rpc/       the JSON API (/api/v1)
+internal/importer/  server-side fetch from another git server: repository import, gitaly FetchRemote
+internal/webapp/    the web tier behind `banyand web`
+internal/console/   the control plane behind `banyand console`
+web/                the React console
+internal/cli/       the CLI's implementation
+internal/config/    layered config: defaults, then YAML, then flags
+```
 
-**Cross-cutting**:
+## Contributing
 
-| Doc | Contents |
-|---|---|
-| [docs/gateway/authorization.md](docs/gateway/authorization.md) | Authorization model (incl. secure-by-default startup), personal-branch visibility, web demo |
-| [docs/design/derived-data.md](docs/design/derived-data.md) | Derived data: commit-graph, path history, blame |
-| [docs/storage/indexing-packing.md](docs/storage/indexing-packing.md) | Indexes (generations) & packing (have subtraction, delta, repack) |
-| [docs/design/workflow.md](docs/design/workflow.md) | M4 design: per-directory commit queue + convergence (merge train) |
-| [docs/web/console.md](docs/web/console.md) | Product-side console (`banyand console`): group/project routing, PAT auth, member roles |
-**Operations & evolution**:
+The rules are in [AGENTS.md](AGENTS.md). In short: git's source is the
+behavioral reference; every commit builds and passes its tests on its own;
+a new capability lands with an integration case registered in
+[docs/operations/testing.md](docs/operations/testing.md).
 
-| Doc | Contents |
-|---|---|
-| [docs/storage/ha.md](docs/storage/ha.md) | High availability: all-in-one vs gateway + cluster, per-repo replicas |
-| [docs/operations/performance.md](docs/operations/performance.md) | Performance plan: bottlenecks, optimizations, SLO bench gates, measured benchmark reports (§3a synthetic, §3b real repositories incl. git.git) |
-| [docs/operations/docker-demo.md](docs/operations/docker-demo.md) | Docker demo walkthrough: auth, ssh, web UI, cluster pointers |
-| [docs/operations/testing.md](docs/operations/testing.md) | Integration test matrix |
-| [docs/project/roadmap.md](docs/project/roadmap.md) | Milestones & the production-readiness track |
-| [docs/integration/gitaly-compat.md](docs/integration/gitaly-compat.md) | Gitaly gRPC compat layer: coverage matrix (163 RPCs), design notes |
-| [docs/integration/gitlab-integration.md](docs/integration/gitlab-integration.md) | GitLab integration guide: wiring steps, verification checklist, troubleshooting |
-
-## Conventions
-
-- Layered commits (bottom-up): `docs → model → storage → gitwire → service →
-  cli`; every commit builds and passes its tests independently.
-- New capabilities land with an integration case registered in
-  [docs/operations/testing.md](docs/operations/testing.md); assertions use testify (require = scenario
-  gates, assert = independent checks).
-- git is the behavioral reference (its source is the oracle); go-git is just
-  a codec library, confined to `internal/storage/packfile.go`.
-
-## Tech base
-
-- Go + [go-git](https://github.com/go-git/go-git) (object model, packfile/idx
-  codec — library only, never a behavioral boundary)
-- Homegrown: timeline model, read-time weaving, sharded storage, virtual
-  repos, Smart HTTP layer, service layer, thin CLI
+Go, no cgo. [go-git](https://github.com/go-git/go-git) is a library here:
+it decodes packs and is the client when banyan talks to another git
+server. The serving path is banyan's own.
 
 ## License
 
-The core is **MIT** ([LICENSE](LICENSE)) — everything outside
+The core is **MIT** ([LICENSE](LICENSE)), everything outside
 [enterprise/](enterprise/). Enterprise capabilities are a separate Go
 module under [enterprise/LICENSE.enterprise](enterprise/LICENSE.enterprise):
 free to modify and test, production use requires a subscription. The core

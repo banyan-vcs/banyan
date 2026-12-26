@@ -22,8 +22,9 @@
     计数与字节、CAS 冲突（计数在两实现源头，双拓扑成立）、副本校验回退
     （评审 E 的可观测面）、reconciler/sweep 进度（`TestMetrics*` 差值
     断言）
-- **P1 · 运维闭环**（下一步）：sweep 周期化（`sweep_interval` 配置）+ 运营
-  CLI（repo rename/delete/sweep/backup）+ 备份策略与**恢复演练** runbook +
+- **P1 · 运维闭环**（下一步）：sweep 周期化已落地（`sweep_interval_sec`，
+  2026-12-25，docs/storage/ha.md §8.7）；剩运营 CLI（repo
+  rename/delete/sweep/backup）+ 备份策略与**恢复演练** runbook +
   磁盘水位/心跳告警语义
 - **P2 · 生产纵深**：HA-2 备份到对象存储 sink（机房级灾难恢复）；位图/
   commit-graph/M4.4 bench 从"blocker"降级为**容量规划数字**
@@ -119,6 +120,8 @@ git push → 根仓库 clone（4043 提交，HEAD 逐字节一致，755 文件�
       进程）、节点回归的影子转正与校验扫描（当前简化为心跳重注册+超副本剪枝）、
       备份与恢复工具
 - [ ] HA-3：机架/可用区感知放置、跨集群异步复制（容灾）、S3 类对象存储后端
+- [ ] 分布模型收口（[distribution.md](../storage/distribution.md)）：五条
+      不变量的现状修复（§5）；入库切块与持有者建 idx（§4.2，设计稿）
 
 v1 实施偏差（docs/storage/ha.md §0 记录）：refs 后端仅 SQLite（重启 RPO=0 已钉住，T26）；
 CommitPush 单事务未做（保持 PutPack+CASHead 两步，崩溃窗口=无害孤儿 pack）。

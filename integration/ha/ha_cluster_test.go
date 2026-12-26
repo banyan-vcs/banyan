@@ -51,6 +51,10 @@ type haCluster struct {
 	cancel   context.CancelFunc
 	mode     string            // storage addressing mode (docs/storage/storage.md §6): "" = named
 	token    clusterauth.Token // the credential every role shares (T221); "" = open surfaces
+	tune     []func(*refs.Options)
+	// objectsTune, when a test sets it before the gateway (re)starts, tunes
+	// the gateway's object service — the chunk settings (T240).
+	objectsTune func(*storage.ObjectService)
 
 	// Per-node internal request counters (T36: gateway disk-cache effect).
 	packGets atomic.Int32 // GET /internal/pack
@@ -61,7 +65,9 @@ var haNodeSeq atomic.Int32
 
 // startHACluster boots refs + N storage nodes + one gateway (named
 // addressing). startHAClusterMode covers hashed addressing (T40);
-// startHAClusterWith also hands every role the cluster token (T221).
+// startHAClusterWith also hands every role the cluster token (T221), and
+// tunes the refs options where a test needs a background loop to run (the
+// default harness keeps them idle and drives the passes directly).
 func startHACluster(t *testing.T, nodes int) *haCluster {
 	return startHAClusterMode(t, nodes, "")
 }
@@ -70,7 +76,7 @@ func startHAClusterMode(t *testing.T, nodes int, mode string) *haCluster {
 	return startHAClusterWith(t, nodes, mode, "")
 }
 
-func startHAClusterWith(t *testing.T, nodes int, mode string, token clusterauth.Token) *haCluster {
+func startHAClusterWith(t *testing.T, nodes int, mode string, token clusterauth.Token, tune ...func(*refs.Options)) *haCluster {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &haCluster{
@@ -81,6 +87,7 @@ func startHAClusterWith(t *testing.T, nodes int, mode string, token clusterauth.
 		cancel:  cancel,
 		mode:    mode,
 		token:   token,
+		tune:    tune,
 	}
 
 	// refs service on a dedicated listener (restartable in T26).
@@ -96,6 +103,9 @@ func startHAClusterWith(t *testing.T, nodes int, mode string, token clusterauth.
 	rmeta, backend := c.gatewayClients()
 	objects := storage.NewObjectServiceWithBackend(rmeta, backend, model.SHA1)
 	objects.Addressing = meta.NewAddressing(c.mode, rmeta)
+	if c.objectsTune != nil {
+		c.objectsTune(objects)
+	}
 	gmux := http.NewServeMux()
 	gitwire.NewServer(rmeta, objects, model.SHA1).Register(gmux)
 	support.NewAPI(rmeta, objects).Register(gmux)
@@ -111,7 +121,7 @@ func (c *haCluster) startRefs(ctx context.Context) {
 	meta, err := meta.NewSQLiteMetaStore(c.dbPath)
 	require.NoError(c.t, err)
 	c.Meta = meta
-	c.RefsSrv = refs.NewServer(meta, refs.Options{
+	opt := refs.Options{
 		DefaultReplicas:  3,
 		SuspectAfter:     400 * time.Millisecond,
 		DeadAfter:        1000 * time.Millisecond,
@@ -119,7 +129,11 @@ func (c *haCluster) startRefs(ctx context.Context) {
 		ReconConcurrency: 4,
 		AddressingMode:   c.mode,
 		InternalToken:    string(c.token),
-	})
+	}
+	for _, f := range c.tune {
+		f(&opt)
+	}
+	c.RefsSrv = refs.NewServer(meta, opt)
 	if c.refsAddr == "" {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(c.t, err)
@@ -208,6 +222,9 @@ func (c *haCluster) restartGateway(cacheDir string) {
 	}
 	objects := storage.NewObjectServiceWithBackend(rmeta, backend, model.SHA1)
 	objects.Addressing = meta.NewAddressing(c.mode, rmeta)
+	if c.objectsTune != nil {
+		c.objectsTune(objects)
+	}
 	gmux := http.NewServeMux()
 	gitwire.NewServer(rmeta, objects, model.SHA1).Register(gmux)
 	support.NewAPI(rmeta, objects).Register(gmux)

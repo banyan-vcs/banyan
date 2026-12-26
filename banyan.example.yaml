@@ -65,8 +65,28 @@ meta: "mem"   # 本示例为 dev 姿态；生产部署删掉此行或改 postgre
 # recon_interval_sec: 15
 # recon_concurrency: 4
 
+# fleet 清扫自行运行的间隔（docs/storage/ha.md §8.7）：孤儿字节、推送死在落地
+# 之前留下的暂存登记。refs 与一体化角色生效；0 关掉，只剩手动
+# POST /internal/sweep（一体化角色配了 internal_token 才挂这个端点）
+# sweep_interval_sec: 3600
+
 # storage 角色心跳间隔
 # heartbeat_sec: 3
+
+# --- 接收管线的暂存目录（docs/storage/distribution.md §4.3；all-in-one/gateway） ---
+
+# 推送的包、导入的下载在入库之前先落盘暂存：默认在系统临时目录，容器里
+# 那可能是内存盘或小盘。指定后启动时建好目录；大包推送与导入要指向一块
+# 够大的盘（暂存要装得下一次收到的最大的包）
+# spool_dir: "/var/lib/banyan/spool"
+
+# --- 入库时切块（docs/storage/distribution.md §4.2；all-in-one/gateway） ---
+
+# 超过阈值的包在入库时切成自包含的块，每块约一个预算：大包的扫描分散到
+# 各块的持有者上并行，单台节点不必装得下整个包。阈值默认 2 GiB（负数关掉），
+# 预算默认 32 MiB（最小 1 MiB）；复制进来的 base 会把块顶过预算
+# chunk_threshold_bytes: 2147483648
+# chunk_budget_bytes: 33554432
 
 # --- 网关磁盘 pack 缓存（docs/operations/performance.md P2-1；仅 gateway 角色生效） ---
 

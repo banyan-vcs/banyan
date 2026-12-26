@@ -53,7 +53,11 @@ type Config struct {
 	DeadSec       int    `yaml:"health_dead_sec"`
 	ReconSec      int    `yaml:"recon_interval_sec"`
 	ReconCurrency int    `yaml:"recon_concurrency"`
-	HeartbeatSec  int    `yaml:"heartbeat_sec"`
+	// SweepSec is how often the refs role runs the fleet sweep on its own
+	// (docs/storage/ha.md §8.7); 0 keeps it manual. The all-in-one role
+	// has no reconciler and ignores it.
+	SweepSec     int `yaml:"sweep_interval_sec"`
+	HeartbeatSec int `yaml:"heartbeat_sec"`
 	// InternalToken is the credential the cluster roles (gateway, refs,
 	// storage) share on their /internal/* surfaces (docs/storage/ha.md §9):
 	// refs and the storage nodes ask it of every caller, and every role
@@ -61,6 +65,23 @@ type Config struct {
 	// mode; the production posture refuses to start a cluster role
 	// without it. Like every cluster key, the all-in-one ignores it.
 	InternalToken string `yaml:"internal_token"`
+
+	// SpoolDir is where the receiving pipeline parks the bytes of a pack
+	// before they are the repository's (docs/storage/distribution.md §4.3):
+	// a pushed pack, an import's download, and a whole-pack read on a
+	// gateway without a disk cache. Empty leaves them in the system
+	// temporary directory — which, in a container, may be a memory disk or
+	// a small one. The directory is created at startup when it is given.
+	SpoolDir string `yaml:"spool_dir"`
+
+	// ChunkThresholdBytes is the pack size above which a received pack is
+	// cut into self-contained blocks at ingest, and ChunkBudgetBytes the
+	// size a block is laid out to (docs/storage/distribution.md §4.2). A
+	// block grows past its budget by the bases copied in to keep it
+	// self-contained. Zero keeps the defaults (2 GiB and 32 MiB); a
+	// negative threshold stores every pack whole.
+	ChunkThresholdBytes int64 `yaml:"chunk_threshold_bytes"`
+	ChunkBudgetBytes    int64 `yaml:"chunk_budget_bytes"`
 
 	Auth struct {
 		// Remote selects cluster mode on the gateway role: decisions run
@@ -226,6 +247,7 @@ func Default() Config {
 		DeadSec:       600,
 		ReconSec:      15,
 		ReconCurrency: 4,
+		SweepSec:      3600,
 		HeartbeatSec:  3,
 	}
 }
@@ -261,6 +283,7 @@ func ServeFlagTable() []ServeFlag {
 		{Name: "health-dead-sec", Kind: "int", Def: d.DeadSec, Usage: "node dead threshold in seconds"},
 		{Name: "recon-interval-sec", Kind: "int", Def: d.ReconSec, Usage: "reconciler interval in seconds"},
 		{Name: "recon-concurrency", Kind: "int", Def: d.ReconCurrency, Usage: "reconciler parallel pack copies"},
+		{Name: "sweep-interval-sec", Kind: "int", Def: d.SweepSec, Usage: "fleet sweep interval in seconds (docs/storage/ha.md §8.7); 0 keeps it manual"},
 		{Name: "heartbeat-sec", Kind: "int", Def: d.HeartbeatSec, Usage: "storage node heartbeat interval in seconds"},
 		{Name: "dev", Kind: "bool", Def: d.Dev, Usage: "development mode: unauthenticated git traffic, push auto-create, open gitaly frontend, open cluster-internal surfaces (production refuses these)"},
 	}
@@ -385,6 +408,7 @@ func LoadFromFlags(src FlagSource) (*Config, error) {
 	apply("health-dead-sec", &cfg.DeadSec, src.Int("health-dead-sec"))
 	apply("recon-interval-sec", &cfg.ReconSec, src.Int("recon-interval-sec"))
 	apply("recon-concurrency", &cfg.ReconCurrency, src.Int("recon-concurrency"))
+	apply("sweep-interval-sec", &cfg.SweepSec, src.Int("sweep-interval-sec"))
 	apply("heartbeat-sec", &cfg.HeartbeatSec, src.Int("heartbeat-sec"))
 	if src.Changed("dev") {
 		cfg.Dev = src.Bool("dev")
@@ -476,8 +500,38 @@ func (c *Config) normalizeCore() error {
 	if c.DefaultR < 1 {
 		c.DefaultR = 1
 	}
+	// Each pass lists every node's keys and packs and reads every
+	// repository's pack table. More often than once a minute is a wrong
+	// unit in the config file, not a tuning.
+	if c.SweepSec < 0 || (c.SweepSec > 0 && c.SweepSec < 60) {
+		return fmt.Errorf("config: sweep_interval_sec %d: want 0 (manual only) or at least 60", c.SweepSec)
+	}
+	if c.SpoolDir != "" {
+		// Resolved once here, so every spool of the process lands under the
+		// same absolute path however the roles were started.
+		abs, err := filepath.Abs(c.SpoolDir)
+		if err != nil {
+			return fmt.Errorf("config: spool_dir %q: %w", c.SpoolDir, err)
+		}
+		if err := os.MkdirAll(abs, 0o755); err != nil {
+			return fmt.Errorf("config: spool_dir %q: %w", c.SpoolDir, err)
+		}
+		if st, err := os.Stat(abs); err != nil || !st.IsDir() {
+			return fmt.Errorf("config: spool_dir %q: not a directory", c.SpoolDir)
+		}
+		c.SpoolDir = abs
+	}
+	// A budget under a mebibyte turns a repository of any size into
+	// thousands of blocks, each with metadata of its own; a negative one is
+	// a wrong unit in the file, not a tuning.
+	if c.ChunkBudgetBytes < 0 || (c.ChunkBudgetBytes > 0 && c.ChunkBudgetBytes < minChunkBudgetBytes) {
+		return fmt.Errorf("config: chunk_budget_bytes %d: want 0 (default) or at least %d", c.ChunkBudgetBytes, minChunkBudgetBytes)
+	}
 	return nil
 }
+
+// minChunkBudgetBytes is the smallest chunk budget the configuration takes.
+const minChunkBudgetBytes = 1 << 20
 
 func (c *Config) normalizeAuth() error {
 	if len(c.Auth.ProtectedBranches) > 0 {
@@ -612,6 +666,11 @@ func (c *Config) normalizeRoleRequirements() error {
 		// hold packs locally (all-in-one/storage) or never fetch them (refs).
 		return fmt.Errorf("config: cache.pack_dir is only meaningful for role gateway")
 	}
+	if c.SpoolDir != "" && c.Role != "all-in-one" && c.Role != "gateway" {
+		// Only the roles that receive packs spool one; the storage role lands
+		// into its own root, and refs never sees a pack body.
+		return fmt.Errorf("config: spool_dir is only meaningful for role all-in-one|gateway")
+	}
 	return nil
 }
 
@@ -653,6 +712,6 @@ func withScheme(addr string) string {
 
 // Describe renders the effective configuration for startup logging.
 func (c *Config) Describe() string {
-	return fmt.Sprintf("role=%s listen=%s root=%s meta=%s db=%q init_repo=%q refs_addr=%q node_id=%q advertise=%q default_replicas=%d write_acks=%s cache_pack_dir=%q debug_pprof=%q gitaly_listen=%q dev=%t",
-		c.Role, c.Listen, c.Root, c.MetaBackend, c.DBPath, c.InitRepo, c.RefsAddr, c.NodeID, c.Advertise, c.DefaultR, c.WriteAcks, c.Cache.PackDir, c.Debug.PprofAddr, c.Gitaly.Listen, c.Dev)
+	return fmt.Sprintf("role=%s listen=%s root=%s meta=%s db=%q init_repo=%q refs_addr=%q node_id=%q advertise=%q default_replicas=%d write_acks=%s cache_pack_dir=%q spool_dir=%q debug_pprof=%q gitaly_listen=%q dev=%t",
+		c.Role, c.Listen, c.Root, c.MetaBackend, c.DBPath, c.InitRepo, c.RefsAddr, c.NodeID, c.Advertise, c.DefaultR, c.WriteAcks, c.Cache.PackDir, c.SpoolDir, c.Debug.PprofAddr, c.Gitaly.Listen, c.Dev)
 }

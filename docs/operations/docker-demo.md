@@ -44,6 +44,8 @@ docker compose up -d        # 首次构建约 1-2 分钟
 # 受限网络走镜像：
 #   docker compose build --build-arg GOPROXY=https://mirrors.aliyun.com/goproxy/
 #   NPM_REGISTRY=https://registry.npmmirror.com docker compose up -d --build
+# 集群 demo 的走查脚本自己 --build，镜像源从环境变量给：
+#   GOPROXY=https://mirrors.aliyun.com/goproxy/ bash demo/cluster-demo.sh
 ```
 
 | 服务 | 端口 | 说明 |
@@ -180,7 +182,7 @@ docker compose down -v     # 连 banyan-data 一起删 = 完全重置
 |---|---|
 | 测匿名 401 却克隆成功 | 宿主机全局 `credential.helper=manager`（Windows 常见）静默补缓存凭证——命令加 `-c credential.helper=` |
 | URL 不带凭证时命令"挂住" | git 交互式询问用户名密码——脚本场景加 `GIT_TERMINAL_PROMPT=0` |
-| 首次 build 失败于 `go mod download` / `npm ci` | 默认源被墙——`--build-arg GOPROXY=…` / `NPM_REGISTRY=…`（§1） |
+| 首次 build 失败于 `go mod download` / `npm ci` | 默认源被墙——`--build-arg GOPROXY=…` / `NPM_REGISTRY=…`（§1）；集群 demo 的走查脚本自己 `--build`，构建参数传不进去，改用环境变量 `GOPROXY=… bash demo/cluster-demo.sh` |
 | 8100 探测到"别的 banyan" | 集群 demo 等旧容器未清——`docker ps` 核对，`docker compose -f docker-compose.cluster.yml down -v` 后重试 |
 | 改了 web 代码要重建 | `docker compose build --build-arg NPM_REGISTRY=… web && docker compose up -d web`——直接 `up -d --build web` 会连带重建 banyan（又需要 GOPROXY 镜像）；web 会话在内存，重建即全员登出 |
 

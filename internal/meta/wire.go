@@ -103,9 +103,34 @@ type putPackReq struct {
 	Nodes   []string    `json:"nodes"`
 }
 
+type commitPackReq struct {
+	packReq
+	Objects []model.OID `json:"objects"`
+}
+
+type commitPackResp struct {
+	Owned bool `json:"owned"`
+}
+
 type setPackNodesReq struct {
 	packReq
 	Nodes []string `json:"nodes"`
+}
+
+type setPackGroupReq struct {
+	packReq
+	Group  model.OID `json:"group"`
+	Seq    int       `json:"seq"`
+	Copies []byte    `json:"copies,omitempty"`
+}
+
+type packGroupReq struct {
+	Repo  string    `json:"repo"`
+	Group model.OID `json:"group"`
+}
+
+type packGroupResp struct {
+	Chunks []GroupChunk `json:"chunks"`
 }
 
 type locateReq struct {
@@ -288,6 +313,10 @@ type timelinesResp struct {
 	Timelines []model.Timeline `json:"timelines"`
 }
 
+type timelineTipsResp struct {
+	Timelines []model.TimelineTip `json:"timelines"`
+}
+
 type placementResp struct {
 	Replicas int `json:"replicas"`
 }
@@ -338,10 +367,53 @@ var (
 			return accepted, s.DropPack(ctx, req.Repo, req.PackOID)
 		},
 	}
+	// A received pack's quarantine (docs/storage/distribution.md §5): stage
+	// before the policy gates, commit before the first ref lands, drop when
+	// none does.
+	epStagePack = endpoint[putPackReq, ack]{
+		path: "/internal/meta/stage-pack",
+		serve: func(ctx context.Context, s stores, req putPackReq) (ack, error) {
+			_, err := s.StagePack(ctx, req.Repo, req.PackOID, nonNil(req.Objects), req.Nodes)
+			return accepted, err
+		},
+	}
+	epCommitPack = endpoint[commitPackReq, commitPackResp]{
+		path: "/internal/meta/commit-pack",
+		serve: func(ctx context.Context, s stores, req commitPackReq) (commitPackResp, error) {
+			owned, err := s.CommitPack(ctx, req.Repo, req.PackOID, nonNil(req.Objects))
+			return commitPackResp{owned}, err
+		},
+	}
+	epDropStagedPack = endpoint[packReq, ack]{
+		path: "/internal/meta/drop-staged-pack",
+		serve: func(ctx context.Context, s stores, req packReq) (ack, error) {
+			return accepted, s.DropStagedPack(ctx, req.Repo, req.PackOID)
+		},
+	}
+	epStagedPacks = endpoint[repoReq, objectsResp]{
+		path: "/internal/meta/staged-packs",
+		serve: func(ctx context.Context, s stores, req repoReq) (objectsResp, error) {
+			packs, err := s.StagedPacks(ctx, req.Repo)
+			return objectsResp{nonNil(packs)}, err
+		},
+	}
 	epSetPackNodes = endpoint[setPackNodesReq, ack]{
 		path: "/internal/meta/set-pack-nodes",
 		serve: func(ctx context.Context, s stores, req setPackNodesReq) (ack, error) {
 			return accepted, s.SetPackNodes(ctx, req.Repo, req.PackOID, req.Nodes)
+		},
+	}
+	epSetPackGroup = endpoint[setPackGroupReq, ack]{
+		path: "/internal/meta/set-pack-group",
+		serve: func(ctx context.Context, s stores, req setPackGroupReq) (ack, error) {
+			return accepted, s.SetPackGroup(ctx, req.Repo, req.PackOID, req.Group, req.Seq, req.Copies)
+		},
+	}
+	epPackGroup = endpoint[packGroupReq, packGroupResp]{
+		path: "/internal/meta/pack-group",
+		serve: func(ctx context.Context, s stores, req packGroupReq) (packGroupResp, error) {
+			chunks, err := s.PackGroup(ctx, req.Repo, req.Group)
+			return packGroupResp{nonNil(chunks)}, err
 		},
 	}
 	epLocate = endpoint[locateReq, locateResp]{
@@ -602,6 +674,16 @@ var (
 			return timelinesResp{nonNil(tls)}, err
 		},
 	}
+	// epListTimelineTips is the listing the view engine weaves from: every
+	// timeline with its head and base, so an advertisement reads the
+	// repository once however many branches it names.
+	epListTimelineTips = endpoint[repoReq, timelineTipsResp]{
+		path: "/internal/meta/list-timeline-tips",
+		serve: func(ctx context.Context, s stores, req repoReq) (timelineTipsResp, error) {
+			tips, err := s.ListTimelineTips(ctx, req.Repo)
+			return timelineTipsResp{nonNil(tips)}, err
+		},
+	}
 
 	// --- placement (docs/storage/storage.md §1.2) ---
 
@@ -625,7 +707,8 @@ var (
 type rpcEndpoint interface{ mount(*http.ServeMux, stores) }
 
 var rpcEndpoints = []rpcEndpoint{
-	epPutPack, epGetPack, epListPacks, epPackObjects, epDropPack, epSetPackNodes, epLocate,
+	epPutPack, epGetPack, epListPacks, epPackObjects, epDropPack, epStagePack, epCommitPack, epDropStagedPack, epStagedPacks,
+	epSetPackNodes, epSetPackGroup, epPackGroup, epLocate,
 	epCreateRepo, epGetRepo, epListRepos, epRenameRepo, epBeginRename, epAbortRename,
 	epDeleteRepo, epSetForcePush, epSetRepoParent, epSetRepoDescription, epSetRepoOwner,
 	epSetDefaultBranch,
@@ -633,7 +716,7 @@ var rpcEndpoints = []rpcEndpoint{
 	epBranchRules, epBranchRule, epPutBranchRule, epDeleteBranchRule,
 	epSetRepoBlob, epGetRepoBlob,
 	epLinkPool, epUnlinkPool, epPoolOf, epListPoolMembers, epDeletePoolRecords,
-	epTimeline, epCASHead, epEnsureTimeline, epSetTimelineBase, epListTimelines, epListAllTimelines,
+	epTimeline, epCASHead, epEnsureTimeline, epSetTimelineBase, epListTimelines, epListAllTimelines, epListTimelineTips,
 	epSetPlacement, epGetPlacement,
 }
 
@@ -701,6 +784,7 @@ var wireCodes = []struct {
 	{ErrRepoDepth, "REPO_DEPTH", http.StatusBadRequest},
 	{ErrTimelineUnknown, "TIMELINE_UNKNOWN", http.StatusNotFound},
 	{ErrPackNotFound, "PACK_NOT_FOUND", http.StatusNotFound},
+	{ErrPackNotStaged, "PACK_NOT_STAGED", http.StatusConflict},
 	{model.ErrObjectNotFound, "OBJECT_NOT_FOUND", http.StatusNotFound},
 	{ErrBlobNotFound, "BLOB_NOT_FOUND", http.StatusNotFound},
 	{ErrBranchRuleInvalid, "BRANCH_RULE_INVALID", http.StatusBadRequest},

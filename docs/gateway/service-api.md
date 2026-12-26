@@ -310,6 +310,8 @@ debug:
   `banyan_fetch_exact_pack_stream`（clone 形态快路径，闭包跳过）/
   `banyan_fetch_verbatim_pack`（闭包后精确命中直传）/
   `banyan_fetch_closure_cache`（响应缓存）/
+  `banyan_fetch_streamed`（多包闭包流式编码）/
+  `banyan_fetch_group_splice`（块组拼接直传，docs/storage/distribution.md §4.2）/
   `banyan_fetch_encoded`（在线编码）/
   `banyan_fetch_thin` / `banyan_push_accepted`。任何服务事故的第一个
   性能问题（"实际走的哪级阶梯"）从此读数即答。
@@ -327,10 +329,13 @@ debug:
 | 端点 | 用途 |
 |---|---|
 | `POST /internal/meta/begin-rename` · `abort-rename` | rename 写屏障两段式（docs/storage/storage.md §6b：围栏+墓碑） |
-| `POST /internal/sweep {"min_age_sec":n,"dry_run":b}` | fleet GC 两阶段（docs/storage/ha.md §8.7）；周期化见 docs/project/roadmap.md P1 |
+| `POST /internal/meta/stage-pack` · `commit-pack` · `drop-staged-pack` · `staged-packs` | 收到的包先暂存后转正（docs/storage/distribution.md §5）：暂存只有持有者行与对象位置、没有 pack 行，`list-packs` 不列它 |
+| `POST /internal/sweep {"min_age_sec":n,"dry_run":b}` | 手动跑一轮 fleet GC 三段（暂存、整键、pack；docs/storage/ha.md §8.7）；refs 与一体化角色另按 `sweep_interval_sec`（默认 3600，0 关闭）自己跑，一体化角色配了 `internal_token` 才挂这个端点 |
 | `/internal/heartbeat` · `/internal/health/nodes` · `/internal/reconcile` · `/internal/authz/policy` · `/internal/meta/*` | 既有平面（docs/storage/ha.md） |
 
 **存储节点内部面**（storenode）：`/internal/pack`（GET 整包/流式）、
+`/internal/pack/idx`（PUT/GET，idx 走请求体：放不进 `/internal/pack` 请求头的
+idx 从这里落盘，补副本也从这里取）、
 `/internal/object`（单对象）、`/internal/pack/list`（带 mtime，sweep 用）、
 `/internal/keys`（节点存储键清单，sweep 用）、`/internal/pack/clean-tmp`、
 `/internal/pack/rename`·`delete-repo`、`/internal/status`。
@@ -340,7 +345,8 @@ debug:
 或带错一律 401，路径存不存在都这么答。生产姿态下 gateway/refs/storage
 三个角色必须配置（同一个值，只有 YAML 键，没有命令行标志），没配即拒启；
 `dev: true` 下可以不配，此时两面照旧不设门，refs 与存储节点的启动日志会
-写明。一体化角色没有这些面，这个键在它那里不起作用。手工调用因此要带
+写明。一体化角色没有这些面，这个键在它那里只管一件事：配了才挂出
+`POST /internal/sweep`（T243）。手工调用因此要带
 请求头：
 
 ```sh
@@ -368,7 +374,8 @@ refs 自有监听；零依赖自研 registry，internal/metrics）——值班�
 | `banyan_pack_holder_fallbacks_total` | counter | 散布存储 holder 校验失败回退（抽取终验击中即计数——腐坏副本信号） |
 | `banyan_reconciler_under_replicated` / `banyan_reconciler_failed` | gauge | 最近的欠副本仓数/失败数 |
 | `banyan_reconciler_copied_total` / `banyan_reconciler_trimmed_total` | counter | 副本修复字节数/裁剪数 |
-| `banyan_sweep_keys_reclaimed_total` / `banyan_sweep_packs_reclaimed_total` | counter | fleet GC 回收量 |
+| `banyan_sweep_keys_reclaimed_total` / `banyan_sweep_packs_reclaimed_total` / `banyan_sweep_staged_reclaimed_total` / `banyan_sweep_idx_built_total` | counter | fleet GC 回收量（键 / pack 文件 / 收回的暂存登记）与补上的 idx 数，自动与手动共用 |
+| `banyan_sweep_failed` | gauge | 最近一轮 fleet sweep（自动或手动）的错误数；看不全注册表的那一轮计 1 |
 
 运维面层级由此定型：`/debug/*`（pprof/stats/expvar）独立辅助监听、
 部署决策开关；`/metrics` 在主监听、随进程常开（只读、无仓库内容，

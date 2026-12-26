@@ -319,35 +319,43 @@ func cliproFetch(res *service.FetchResult) *cliproto.FetchResult {
 
 // --- POST /api/v1/commit: server-side changeset assembly (docs/client/cli.md §4.2) ---
 
+// gateTimelineWrite is the gate the two timeline-writing endpoints share,
+// commit and sync. "" resolves to the repo's default branch, as on the git
+// wire, so protected-branch policy sees the real name and the write lands
+// under the one name; the caller is asked for push, then the branch rule
+// is asked for a plain push onto the timeline the write lands on. The
+// client has been answered by the time it returns false.
+func (s *Server) gateTimelineWrite(w http.ResponseWriter, r *http.Request, repo, sub, branch string) (string, bool) {
+	if branch == "" {
+		branch, _ = s.Svc.DefaultBranch(r.Context(), repo)
+	}
+	if !s.requirePush(w, r, repo, sub, branch) {
+		return branch, false
+	}
+	if anchor, ok := subAnchor(sub); ok {
+		if reason, _, rerr := s.ruleRefusal(r, repo, anchor, branch, meta.Write{}); rerr != nil {
+			writeServiceErr(w, rerr)
+			return branch, false
+		} else if reason != "" {
+			s.refuseRule(w, repo, "refs/heads/"+branch, anchor, branch, reason)
+			return branch, false
+		}
+	}
+	return branch, true
+}
+
 func (s *Server) handleCommit(w http.ResponseWriter, r *http.Request) {
 	var req service.CommitRequest
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	// The same push rule the git wire enforces: "" resolves to the repo's
-	// default branch so protected-branch policy sees the real name. The
-	// commit is given that name too — the gate and the write name one
-	// branch, resolved once.
-	branch := req.Branch
-	if branch == "" {
-		branch, _ = s.Svc.DefaultBranch(r.Context(), req.Repo)
-		req.Branch = branch
-	}
-	if !s.requirePush(w, r, req.Repo, req.Sub, branch) {
+	// A commit only ever advances its timeline, so the rule's push row is
+	// the whole question (docs/design/branch-protection.md §5).
+	branch, ok := s.gateTimelineWrite(w, r, req.Repo, req.Sub, req.Branch)
+	if !ok {
 		return
 	}
-	// A commit only ever advances its timeline, so the rule's push row is
-	// the whole question — asked of the timeline the commit lands on
-	// (docs/design/branch-protection.md §5).
-	if anchor, ok := subAnchor(req.Sub); ok {
-		if reason, _, rerr := s.ruleRefusal(r, req.Repo, anchor, branch, meta.Write{}); rerr != nil {
-			writeServiceErr(w, rerr)
-			return
-		} else if reason != "" {
-			s.refuseRule(w, req.Repo, "refs/heads/"+branch, anchor, branch, reason)
-			return
-		}
-	}
+	req.Branch = branch
 	res, err := s.Svc.CreateCommit(r.Context(), req)
 	if err != nil {
 		writeServiceErr(w, err)
@@ -360,34 +368,20 @@ func (s *Server) handleCommit(w http.ResponseWriter, r *http.Request) {
 // --- POST /api/v1/sync: explicit subtree→root alignment (docs/design/data-model.md §12) ---
 
 // handleSync replays a subtree timeline's local-only commits onto the root's
-// current projection (docs/client/cli.md §3.9). The same push rule the commit endpoint
-// enforces: sync rewrites the timeline head.
+// current projection (docs/client/cli.md §3.9). The commit endpoint's gate:
+// sync rewrites the subtree timeline's head, so the rule there is asked for
+// the push alone — a content-preserving rebase is how a timeline recovers,
+// and it must stay open under a rule (docs/design/branch-protection.md §4).
 func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	var req service.SyncRequest
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	branch := req.Branch
-	if branch == "" {
-		branch, _ = s.Svc.DefaultBranch(r.Context(), req.Repo)
-		req.Branch = branch
-	}
-	if !s.requirePush(w, r, req.Repo, req.Sub, branch) {
+	branch, ok := s.gateTimelineWrite(w, r, req.Repo, req.Sub, req.Branch)
+	if !ok {
 		return
 	}
-	// Sync rewrites the subtree timeline's head, so the rule there is asked
-	// for the push alone: a content-preserving rebase is how a timeline
-	// recovers, and it must stay open under a rule
-	// (docs/design/branch-protection.md §4).
-	if anchor, ok := subAnchor(req.Sub); ok {
-		if reason, _, rerr := s.ruleRefusal(r, req.Repo, anchor, branch, meta.Write{}); rerr != nil {
-			writeServiceErr(w, rerr)
-			return
-		} else if reason != "" {
-			s.refuseRule(w, req.Repo, "refs/heads/"+branch, anchor, branch, reason)
-			return
-		}
-	}
+	req.Branch = branch
 	res, err := s.Svc.SyncSubtree(r.Context(), req)
 	if err != nil {
 		writeServiceErr(w, err)

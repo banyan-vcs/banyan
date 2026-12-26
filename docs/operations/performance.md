@@ -622,6 +622,7 @@ T46/T50 式内存链测量也从测试专有采样（BANYAN_HEAPPROF）获得生
 | 闭包响应缓存（P2-2，128MiB LRU） | 同 wants 重复克隆 | 一次内存读——闭包枚举整个跳过 |
 | 单包 verbatim 直传（SinglePackCover / ExactPackHit） | 单包仓 clone 形态 / 精确命中 | 256KiB 窗 io.Copy——节点盘→网络，零解码零枚举（uploadpack.go `streamPackVerbatim`） |
 | delta-free 流式重编码（tryStreamingServe） | 跨包闭包 | 按 pack 分组一遍读 ladder，逐对象写出 |
+| 块组拼接直传（T242，SpliceClosure） | 跨包闭包以一个块组为主 | 自有条目顺序拷贝，压缩数据不动，不解 delta（docs/storage/distribution.md §4.2 第 3 步） |
 
 增量 fetch 侧：have 减除 + 真 thin pack（REF_DELTA 对客户端持有基）+
 serve 在线 delta + filter 广告 + protocol v2。git.git 实测落点
@@ -638,6 +639,7 @@ shallow 0.61x 耗时、广告 0.99x 字节、服务端峰值内存 2.4GB。
 | 织入物化包（合成批，P0-2/P2-3） | push 头 CAS 前 flush；warmView 推送期预热 | 每次根视图读取的在线织入 |
 | 投影头快照 `/.woven/proj/<dir>`（§3b ①） | HeadsFor 推导后；gitaly 档 push 内 | 每次广告的全史共享走（O(目录×全史)） |
 | 合笼包（主导规则 + 静默窗口 + 空闲内联收敛，§3b 发现⑤修复） | flush 后异步 / 开服前内联 | 多包态下单包梯失效 → 全量流式重编码 |
+| 入库切块（T240，docs/storage/distribution.md §4.2） | 推送、导入、合并产出的包超过阈值时 | 单台节点装下整个包；网关扫整个包。块组里的块不进合笼（T241） |
 
 这些不是缓存：**全网关立即可见**（pre-CAS flush 保证"登记即事实"——头
 CAS 前对象必已注册，集群下其他网关读得到）、**重启不失效**、**与 pack
@@ -699,6 +701,9 @@ banyan 的结构优势是**存储节点天然分布**：pack 不可变、内容�
   即可，不跨请求。
 - **filtered/partial fetch 走 closure() 全物化** → 传输层改造（按 filter
   裁剪枚举集），与缓存无关。
+- **大包入库的扫描成本与接收管线** → 存储层形态：入库时切块、持有者建
+  idx、块组拼接直传。设计稿、实测与暂存点的取舍见
+  [distribution.md](../storage/distribution.md) §4，这里不重复。
 
 ## 9. CLI 车道优化（2026-11-15，cliproto 原生协议）
 

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,6 +114,32 @@ func TestInvalidMetaFails(t *testing.T) {
 	path := writeYAML(t, "dev: true\nmeta: rocks\n")
 	if _, err := Load([]string{"-config", path}); err == nil {
 		t.Fatal("invalid meta in file must fail")
+	}
+}
+
+// The fleet sweep's interval (docs/storage/ha.md §8.7): hourly by default,
+// off with 0, and refused when negative or under a minute — each pass lists
+// every node's keys and packs, so a wrong unit must not pass silently.
+func TestSweepInterval(t *testing.T) {
+	cfg, err := Load([]string{"-dev"})
+	if err != nil || cfg.SweepSec != 3600 {
+		t.Fatalf("default sweep interval = %d (%v), want 3600", cfg.SweepSec, err)
+	}
+	path := writeYAML(t, "dev: true\nsweep_interval_sec: 0\n")
+	if cfg, err = Load([]string{"-config", path}); err != nil || cfg.SweepSec != 0 {
+		t.Fatalf("0 keeps the sweep manual: %d %v", cfg.SweepSec, err)
+	}
+	if cfg, err = Load([]string{"-config", path, "-sweep-interval-sec", "600"}); err != nil || cfg.SweepSec != 600 {
+		t.Fatalf("flag beats the file: %d %v", cfg.SweepSec, err)
+	}
+	for _, bad := range []string{"-1", "30"} {
+		if _, err = Load([]string{"-dev", "-sweep-interval-sec", bad}); err == nil || !strings.Contains(err.Error(), "sweep_interval_sec") {
+			t.Fatalf("sweep interval %s must be refused by name, got %v", bad, err)
+		}
+	}
+	path = writeYAML(t, "dev: true\nsweep_interval_sec: 45\n")
+	if _, err = Load([]string{"-config", path}); err == nil || !strings.Contains(err.Error(), "sweep_interval_sec") {
+		t.Fatalf("a too-short interval in the file must be refused by name, got %v", err)
 	}
 }
 
@@ -295,6 +322,73 @@ func TestOAuthValidation(t *testing.T) {
 		_, err := Load([]string{"-config", path})
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Fatalf("%s: err = %v, want %q", c.name, err, c.want)
+		}
+	}
+}
+
+func TestSpoolDir(t *testing.T) {
+	if cfg, err := Load([]string{"-dev"}); err != nil || cfg.SpoolDir != "" {
+		t.Fatalf("default spool dir = %q (%v), want the system temporary directory", cfg.SpoolDir, err)
+	}
+	// A directory that does not exist yet is created: the setting is the
+	// operator naming a place, not a prerequisite they must also provision.
+	want := filepath.Join(t.TempDir(), "spool", "pushes")
+	path := writeYAML(t, "dev: true\nspool_dir: "+filepath.ToSlash(want)+"\n")
+	cfg, err := Load([]string{"-config", path})
+	if err != nil {
+		t.Fatalf("spool_dir: %v", err)
+	}
+	if cfg.SpoolDir != want {
+		t.Fatalf("spool dir = %q, want %q", cfg.SpoolDir, want)
+	}
+	if st, err := os.Stat(want); err != nil || !st.IsDir() {
+		t.Fatalf("spool dir was not created: %v", err)
+	}
+	if !strings.Contains(cfg.Describe(), fmt.Sprintf("spool_dir=%q", want)) {
+		t.Fatalf("Describe must surface the spool directory: %s", cfg.Describe())
+	}
+
+	// A path that is a file is refused by name: every spool of the process
+	// would fail on its first push otherwise.
+	file := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path = writeYAML(t, "dev: true\nspool_dir: "+filepath.ToSlash(file)+"\n")
+	if _, err = Load([]string{"-config", path}); err == nil || !strings.Contains(err.Error(), "spool_dir") {
+		t.Fatalf("a file for spool_dir must be refused by name, got %v", err)
+	}
+	// The roles that never receive a pack refuse it: a spool directory set
+	// on refs or storage would be dead configuration.
+	path = writeYAML(t, "dev: true\nrole: refs\nspool_dir: "+filepath.ToSlash(want)+"\n")
+	if _, err = Load([]string{"-config", path}); err == nil || !strings.Contains(err.Error(), "spool_dir") {
+		t.Fatalf("spool_dir on the refs role must be refused by name, got %v", err)
+	}
+}
+
+// The two chunk settings (docs/storage/distribution.md §4.2): unset keeps
+// the built-in defaults, a negative threshold turns cutting off, and a
+// budget too small to be a budget is refused by name.
+func TestChunkSettings(t *testing.T) {
+	cfg, err := Load([]string{"-dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ChunkThresholdBytes != 0 || cfg.ChunkBudgetBytes != 0 {
+		t.Fatalf("defaults = %d / %d, want unset (the built-in defaults)", cfg.ChunkThresholdBytes, cfg.ChunkBudgetBytes)
+	}
+	path := writeYAML(t, "dev: true\nchunk_threshold_bytes: -1\nchunk_budget_bytes: 67108864\n")
+	cfg, err = Load([]string{"-config", path})
+	if err != nil {
+		t.Fatalf("chunk settings: %v", err)
+	}
+	if cfg.ChunkThresholdBytes != -1 || cfg.ChunkBudgetBytes != 64<<20 {
+		t.Fatalf("chunk settings = %d / %d", cfg.ChunkThresholdBytes, cfg.ChunkBudgetBytes)
+	}
+	for _, bad := range []string{"512", "-5"} {
+		path = writeYAML(t, "dev: true\nchunk_budget_bytes: "+bad+"\n")
+		if _, err = Load([]string{"-config", path}); err == nil || !strings.Contains(err.Error(), "chunk_budget_bytes") {
+			t.Fatalf("chunk_budget_bytes %s must be refused by name, got %v", bad, err)
 		}
 	}
 }

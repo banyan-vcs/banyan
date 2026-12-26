@@ -73,6 +73,7 @@ func (s *Server) advertiseV2Packets(out *bufWriter) {
 func (s *Server) serveUploadPackV2(w http.ResponseWriter, r *http.Request, vr VirtualRepo) {
 	w.Header().Set("Content-Type", "application/x-git-upload-pack-result")
 	w.Header().Set("Cache-Control", "no-cache")
+	r = r.WithContext(WithTipsMemo(r.Context()))
 	if _, err := s.Meta.GetRepo(r.Context(), vr.Repo); err != nil {
 		http.Error(w, "repository not found: "+vr.Repo, http.StatusNotFound)
 		return

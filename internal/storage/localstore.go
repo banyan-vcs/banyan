@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"bytes"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -232,9 +234,107 @@ func (l *LocalShardStore) ReceivePack(repo string, packOID model.OID, size int64
 		return err
 	}
 	if len(idxBytes) > 0 {
-		return os.WriteFile(l.idxPath(repo, packOID), idxBytes, 0o644)
+		return landAtomic(l.idxPath(repo, packOID), idxBytes)
 	}
 	return nil
+}
+
+// ReceiveIdx lands a pack's idx from a request-body stream (storenode PUT
+// /internal/pack/idx): one streaming copy into a temp file, never held
+// whole in memory — a multi-GB pack's idx is tens of MiB. The idx must
+// name the pack beside it, and that pack must already be there: an idx is
+// only ever landed after its pack, so one that arrives alone is a caller's
+// mistake and not a file to keep. size cross-checks the copy when positive.
+func (l *LocalShardStore) ReceiveIdx(repo string, packOID model.OID, size int64, r io.Reader) error {
+	if _, err := os.Stat(l.packPath(repo, packOID)); err != nil {
+		return fmt.Errorf("idx %s: pack not landed", packOID)
+	}
+	p := l.idxPath(repo, packOID)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(p), ".put-*")
+	if err != nil {
+		return err
+	}
+	n, cerr := io.Copy(tmp, r)
+	if cerr == nil && size > 0 && n != size {
+		cerr = fmt.Errorf("idx %s: short copy %d/%d", packOID, n, size)
+	}
+	width := algoOfPackOID(packOID).RawWidth()
+	tail := make([]byte, 2*width)
+	if cerr == nil && n < int64(8+256*4)+int64(len(tail)) {
+		cerr = fmt.Errorf("idx %s: truncated (%d bytes)", packOID, n)
+	}
+	if cerr == nil {
+		_, cerr = tmp.ReadAt(tail, n-int64(len(tail)))
+	}
+	packRaw, derr := hex.DecodeString(string(packOID))
+	if cerr == nil && (derr != nil || !bytes.Equal(tail[:width], packRaw)) {
+		cerr = fmt.Errorf("idx %s: trailer does not name the pack", packOID)
+	}
+	if cerr == nil {
+		cerr = tmp.Close()
+	} else {
+		_ = tmp.Close()
+	}
+	if cerr != nil {
+		_ = os.Remove(tmp.Name())
+		return cerr
+	}
+	if err := os.Rename(tmp.Name(), p); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	return nil
+}
+
+// OpenIdx opens a pack's idx for streaming (storenode GET /internal/pack/idx:
+// the copy a replica makes). A missing idx is the file error.
+func (l *LocalShardStore) OpenIdx(repo string, packOID model.OID) (*os.File, int64, error) {
+	f, err := os.Open(l.idxPath(repo, packOID))
+	if err != nil {
+		return nil, 0, err
+	}
+	st, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, 0, err
+	}
+	return f, st.Size(), nil
+}
+
+// ReadIdx is a pack's idx as bytes; a missing idx is the file error.
+func (l *LocalShardStore) ReadIdx(repo string, packOID model.OID) ([]byte, error) {
+	return os.ReadFile(l.idxPath(repo, packOID))
+}
+
+// BuildIdx is the idx a holder writes for itself (docs/storage/distribution.md
+// §4.2 step 2): one pass over the pack it holds takes every object's hash,
+// offset and crc, and the idx v2 lands beside the pack. An idx already there
+// is the idx — a pack is immutable, so is its idx — and is answered without
+// a pass. The pass must find the pack's own checksum at its end: a file
+// that is not the pack it is named after gets no idx.
+func (l *LocalShardStore) BuildIdx(repo string, packOID model.OID) ([]byte, error) {
+	if idx, err := os.ReadFile(l.idxPath(repo, packOID)); err == nil {
+		return idx, nil
+	}
+	p := l.packPath(repo, packOID)
+	st, err := os.Stat(p)
+	if err != nil {
+		return nil, err
+	}
+	idx, err := indexPackFile(p, st.Size(), algoOfPackOID(packOID))
+	if err != nil {
+		return nil, fmt.Errorf("pack %s: %w", packOID, err)
+	}
+	if idx.packOID != packOID {
+		return nil, fmt.Errorf("pack %s: checksum mismatch (got %s)", packOID, idx.packOID)
+	}
+	if idx.idxBytes == nil {
+		return nil, fmt.Errorf("pack %s: no idx could be written", packOID)
+	}
+	return idx.idxBytes, landAtomic(l.idxPath(repo, packOID), idx.idxBytes)
 }
 
 // OpenPack opens the pack file for streaming (storenode GET, exact-pack
@@ -314,11 +414,15 @@ func validKeyPath(key string) bool {
 }
 
 // NodePackEntry is one pack file a node reports to the fleet sweep: the pack
-// OID and the file's mtime — the sweep's in-flight protection input.
+// OID and the file's mtime — the sweep's in-flight protection input — and
+// whether the idx sits beside it (the sweep's repair input).
 type NodePackEntry struct {
 	OID model.OID `json:"oid"`
 	// ModUnix is the pack file's mtime (seconds); 0 when unavailable.
 	ModUnix int64 `json:"mtime"`
+	// HasIdx says whether pack-<oid>.idx is beside the pack: a copy
+	// without it reads whole and costs a failed single-object read first.
+	HasIdx bool `json:"has_idx"`
 }
 
 // ListRepoPacks enumerates the pack files under one storage key (fleet
@@ -345,6 +449,8 @@ func (l *LocalShardStore) ListRepoPacks(repo string) ([]NodePackEntry, error) {
 		if info, serr := d.Info(); serr == nil {
 			e.ModUnix = info.ModTime().Unix()
 		}
+		_, ierr := os.Stat(l.idxPath(repo, e.OID))
+		e.HasIdx = ierr == nil
 		out = append(out, e)
 		return nil
 	})

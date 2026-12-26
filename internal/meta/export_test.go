@@ -7,6 +7,7 @@ package meta
 var (
 	OpenersForTest   = metaOpeners
 	RunConformance   = runMetaConformance
+	RunStagedPacks   = runStagedPacks
 	RunBranchRules   = runBranchRuleConformance
 	RunRenameFence   = runRenameFence
 	RunRepoHierarchy = runRepoHierarchy

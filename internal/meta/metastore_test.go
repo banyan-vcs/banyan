@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -83,6 +84,7 @@ func TestMetaStoreConformance(t *testing.T) {
 			m, done := o(t)
 			defer done()
 			runMetaConformance(t, m)
+			runStagedPacks(t, m)
 			tr, ok := m.(TokenRegistry)
 			if !ok {
 				t.Fatal("metadata-owning store must implement TokenRegistry")
@@ -305,6 +307,46 @@ func runMetaConformance(t *testing.T, m MetaStore) {
 		t.Fatalf("listpacks = %v, %v", packs, err)
 	}
 
+	// --- block groups (docs/storage/distribution.md §4.2) ---
+	// A pack names the larger pack it was cut from, its place in it and
+	// what it copied in, on both reads; a pack that is not the repository's
+	// has no row to carry it.
+	copies := []byte{3, 0, 42, 7}
+	if err := m.SetPackGroup(ctx, "r1", "p0", "g1", 0, copies); err != nil {
+		t.Fatalf("set pack group: %v", err)
+	}
+	if err := m.SetPackGroup(ctx, "r1", "pX", "g1", 0, nil); !errors.Is(err, ErrPackNotFound) {
+		t.Fatalf("pack group on a missing pack = %v, want ErrPackNotFound", err)
+	}
+	if pi, err = m.GetPack(ctx, "r1", "p0"); err != nil || pi.GroupOID != "g1" || pi.GroupSeq != 0 {
+		t.Fatalf("getpack group = %+v, %v", pi, err)
+	}
+	if pi, err = m.GetPack(ctx, "r1", "p1"); err != nil || pi.GroupOID != "" || pi.GroupSeq != 0 {
+		t.Fatalf("a pack stored whole has a group: %+v, %v", pi, err)
+	}
+	if packs, err = m.ListPacks(ctx, "r1"); err != nil {
+		t.Fatalf("listpacks: %v", err)
+	}
+	for _, p := range packs {
+		want := ""
+		if p.PackOID == "p0" {
+			want = "g1"
+		}
+		if p.GroupOID != model.OID(want) || p.GroupSeq != 0 {
+			t.Fatalf("pack %s in group %q/%d, want %q/0", p.PackOID, p.GroupOID, p.GroupSeq, want)
+		}
+	}
+	// PackGroup answers one group in order, each chunk with its holders and
+	// its copy record; a group the repository does not know is empty.
+	chunks, gerr := m.PackGroup(ctx, "r1", "g1")
+	if gerr != nil || len(chunks) != 1 || chunks[0].PackOID != "p0" || chunks[0].Seq != 0 ||
+		len(chunks[0].Nodes) != 1 || !bytes.Equal(chunks[0].Copies, copies) {
+		t.Fatalf("pack group = %+v, %v", chunks, gerr)
+	}
+	if chunks, gerr = m.PackGroup(ctx, "r1", "nope"); gerr != nil || len(chunks) != 0 {
+		t.Fatalf("an unknown group = %+v, %v", chunks, gerr)
+	}
+
 	// --- repack support: PackObjects / DropPack ---
 	objs1, err := m.PackObjects(ctx, "r1", "p1")
 	if err != nil || len(objs1) != 3 {
@@ -327,6 +369,17 @@ func runMetaConformance(t *testing.T, m MetaStore) {
 	}
 	if loc, _ := m.LocateObjects(ctx, "r1", []model.OID{"a2"}); len(loc) != 1 {
 		t.Fatalf("surviving objects lost: %v", loc)
+	}
+	// The group left with the dropped pack: registered again, the same
+	// pack is a pack of its own.
+	if err := m.PutPack(ctx, "r1", "p0", []model.OID{"a0"}, []string{"n1"}); err != nil {
+		t.Fatalf("putpack p0 again: %v", err)
+	}
+	if pi, err = m.GetPack(ctx, "r1", "p0"); err != nil || pi.GroupOID != "" {
+		t.Fatalf("a re-registered pack kept its group: %+v, %v", pi, err)
+	}
+	if err := m.DropPack(ctx, "r1", "p0"); err != nil {
+		t.Fatalf("droppack p0 again: %v", err)
 	}
 
 	// --- branch ref-map (timelines) ---
@@ -361,6 +414,26 @@ func runMetaConformance(t *testing.T, m MetaStore) {
 	subs, err := m.ListTimelines(ctx, "r1", "/lib")
 	if err != nil || len(subs) != 1 || subs[0].Anchor != "/lib" {
 		t.Fatalf("list subtree timelines = %+v, %v", subs, err)
+	}
+	// The tips listing is both listings with the states attached.
+	tips, err := m.ListTimelineTips(ctx, "r1")
+	if err != nil || len(tips) != 2 {
+		t.Fatalf("list timeline tips = %+v, %v", tips, err)
+	}
+	for _, want := range []model.TimelineTip{
+		{Timeline: root, Head: "h2"},
+		{Timeline: sub, Head: "s1", Base: "h2"},
+	} {
+		found := false
+		for _, got := range tips {
+			found = found || got == want
+		}
+		if !found {
+			t.Fatalf("timeline tips %+v: missing %+v", tips, want)
+		}
+	}
+	if none, err := m.ListTimelineTips(ctx, "no-such-repo"); err != nil || len(none) != 0 {
+		t.Fatalf("tips of an unknown repo = %+v, %v; want none", none, err)
 	}
 	// Deletion via zero next.
 	if err := m.CASHead(ctx, sub, "s1", ""); err != nil {

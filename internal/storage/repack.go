@@ -115,11 +115,28 @@ func (r *Repacker) RunOnce(ctx context.Context, repo string) (string, error) {
 		res.PacksBefore, res.PacksAfter, res.Objects, res.BytesBefore, res.BytesAfter, res.Delta), nil
 }
 
+// mergeable is the repository's packs that a merge may take as input. The
+// chunks of a block group are left out (docs/storage/distribution.md §4.2
+// step 4): a pack too large to store whole was cut so that no node has to
+// hold all of it and its scan is spread over the fleet, and a merge would
+// glue it back together. Packs beside the group merge among themselves as
+// before.
+func mergeable(packs []meta.PackInfo) []meta.PackInfo {
+	out := make([]meta.PackInfo, 0, len(packs))
+	for _, p := range packs {
+		if p.GroupOID == "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // Repack is the implementation (on ObjectService: it owns the pack cache and
 // in-memory indexes that must follow the swap). Geometric strategy: only the
 // merge groups that break the factor-2 sequence are consolidated, one new
 // pack per group; singleton groups (large packs included) are untouched.
-// mergeMax caps each group's input bytes (0 = default).
+// mergeMax caps each group's input bytes (0 = default). The chunks of a
+// block group are not merge input (mergeable).
 func (s *ObjectService) Repack(ctx context.Context, repo string, threshold int, mergeMax int64) (RepackResult, error) {
 	return s.repack(ctx, repo, threshold, 2, mergeMax)
 }
@@ -136,7 +153,9 @@ func (s *ObjectService) repack(ctx context.Context, repo string, threshold, fact
 		mergeMax = repackMergeMaxBytes
 	}
 	res := RepackResult{PacksBefore: len(packs)}
-	if len(packs) < 2 || (threshold > 0 && len(packs) < threshold) {
+	// The chunks of a block group are never merge input.
+	candidates := mergeable(packs)
+	if len(candidates) < 2 || (threshold > 0 && len(candidates) < threshold) {
 		res.PacksAfter = len(packs)
 		return res, nil
 	}
@@ -149,8 +168,8 @@ func (s *ObjectService) repack(ctx context.Context, repo string, threshold, fact
 		counts int
 		size   int64
 	}
-	sized := make([]sizedPack, 0, len(packs))
-	for _, p := range packs {
+	sized := make([]sizedPack, 0, len(candidates))
+	for _, p := range candidates {
 		objs, oerr := s.Meta.PackObjects(ctx, repo, p.PackOID)
 		if oerr != nil {
 			log.Printf("repack %s: skip pack %s: %v", repo, p.PackOID, oerr)
@@ -319,7 +338,8 @@ var errConsolidateBusy = errors.New("consolidate: another round is in flight")
 // whole-pack direct serve dies with it: every clone re-encodes online
 // (docs/operations/performance.md §3b 合笼). Groups split at the same
 // per-group byte cap as Repack, so giant repos consolidate in bounded
-// chunks instead of one unbounded union.
+// chunks instead of one unbounded union. The chunks of a block group are
+// not merge input (mergeable).
 func (s *ObjectService) Consolidate(ctx context.Context, repo string) (RepackResult, error) {
 	if !s.consol.tryStart(repo) {
 		return RepackResult{}, errConsolidateBusy
@@ -339,8 +359,9 @@ func (s *ObjectService) Consolidate(ctx context.Context, repo string) (RepackRes
 		info meta.PackInfo
 		size int64
 	}
-	sizedPacks := make([]sized, 0, len(packs))
-	for _, p := range packs {
+	candidates := mergeable(packs) // the chunks of a block group are never merge input
+	sizedPacks := make([]sized, 0, len(candidates))
+	for _, p := range candidates {
 		sz := s.packSizeCached(ctx, repo, p.PackOID)
 		if sz < 0 {
 			sz = 0 // unknown (old node): size-blind placement is safe, the cap just loses a guard
@@ -565,7 +586,6 @@ func (s *ObjectService) registerAndSwap(ctx context.Context, repo, tmpName strin
 	if err != nil {
 		return "", 0, err
 	}
-	s.packs.rememberSize(repo, newOID, st.Size())
 	key, kerr := s.storeKey(ctx, repo)
 	if kerr != nil {
 		return newOID, st.Size(), kerr

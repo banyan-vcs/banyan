@@ -2,14 +2,36 @@
 #   docker compose -f docker-compose.cluster.yml up -d --build
 #   git push → http://localhost:8100/r/<repo>.git
 # Walkthrough script: demo/cluster-demo.sh
+# Constrained networks point the build at a Go module mirror:
+#   GOPROXY=https://mirrors.aliyun.com/goproxy/ bash demo/cluster-demo.sh
 # Every role runs -dev, so the cluster's /internal/* surfaces answer without
 # the token. A production cluster sets internal_token on gateway, refs and
 # storage alike and boots without -dev (docs/storage/ha.md §9).
+x-build: &build
+  context: .
+  args:
+    GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+
+# The image's HEALTHCHECK probes the all-in-one's port (8080). The refs and
+# storage roles listen elsewhere, so each service probes the port it serves on.
+x-storage-health: &storage-health
+  test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8103/"]
+  interval: 10s
+  timeout: 3s
+  start_period: 5s
+  retries: 3
+
 services:
   refs:
-    build: .
+    build: *build
     image: banyan:dev
     container_name: banyan-refs
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8102/"]
+      interval: 10s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
     command:
       ["-role", "refs", "-listen", "0.0.0.0:8102", "-dev", "-meta", "sqlite",
        "-db", "/var/lib/banyan/refs.db", "-root", "/var/lib/banyan",
@@ -21,40 +43,44 @@ services:
       - "8102:8102" # demo visibility: health table + manual reconcile
 
   s1:
-    build: .
+    build: *build
     image: banyan:dev
     container_name: banyan-s1
+    healthcheck: *storage-health
     command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-dev", "-node-id", "s1",
               "-advertise", "s1:8103", "-refs-addr", "refs:8102", "-root", "/var/lib/banyan"]
     volumes: [banyan-s1:/var/lib/banyan]
     depends_on: [refs]
   s2:
-    build: .
+    build: *build
     image: banyan:dev
     container_name: banyan-s2
+    healthcheck: *storage-health
     command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-dev", "-node-id", "s2",
               "-advertise", "s2:8103", "-refs-addr", "refs:8102", "-root", "/var/lib/banyan"]
     volumes: [banyan-s2:/var/lib/banyan]
     depends_on: [refs]
   s3:
-    build: .
+    build: *build
     image: banyan:dev
     container_name: banyan-s3
+    healthcheck: *storage-health
     command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-dev", "-node-id", "s3",
               "-advertise", "s3:8103", "-refs-addr", "refs:8102", "-root", "/var/lib/banyan"]
     volumes: [banyan-s3:/var/lib/banyan]
     depends_on: [refs]
   s4:
-    build: .
+    build: *build
     image: banyan:dev
     container_name: banyan-s4
+    healthcheck: *storage-health
     command: ["-role", "storage", "-listen", "0.0.0.0:8103", "-dev", "-node-id", "s4",
               "-advertise", "s4:8103", "-refs-addr", "refs:8102", "-root", "/var/lib/banyan"]
     volumes: [banyan-s4:/var/lib/banyan]
     depends_on: [refs]
 
   gateway:
-    build: .
+    build: *build
     image: banyan:dev
     container_name: banyan-gateway
     # -dev: the demo gateway runs unauthenticated; production posture

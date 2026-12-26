@@ -24,6 +24,7 @@ import (
 var (
 	fetchExactPackStream = expvar.NewInt("banyan_fetch_exact_pack_stream") // clone-shaped fast path (closure skipped)
 	fetchStreamed        = expvar.NewInt("banyan_fetch_streamed")          // multi-pack closure, streaming encode (closure skipped)
+	fetchGroupSplice     = expvar.NewInt("banyan_fetch_group_splice")      // a block group's pack spliced back (closure skipped)
 	fetchVerbatimPack    = expvar.NewInt("banyan_fetch_verbatim_pack")     // post-closure exact-pack hit
 	fetchThin            = expvar.NewInt("banyan_fetch_thin")
 	fetchClosureCache    = expvar.NewInt("banyan_fetch_closure_cache")

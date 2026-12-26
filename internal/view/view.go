@@ -20,7 +20,7 @@ package view
 import (
 	"container/heap"
 	"context"
-	"errors"
+	"fmt"
 	"log"
 	"sort"
 	"strings"
@@ -105,17 +105,25 @@ type rootKey struct {
 // to X: root-local projections and X's own locals fold as full X-scoped
 // trees, descendant locals graft at their relative paths.
 func (s *Service) SubtreeHead(ctx context.Context, repo string, sub model.AnchorPath, branch string) (head, rootLocal model.OID, err error) {
+	t, err := s.ReadTips(ctx, repo)
+	if err != nil {
+		return "", "", err
+	}
+	return s.SubtreeHeadFrom(ctx, repo, sub, branch, t)
+}
+
+// SubtreeHeadFrom is SubtreeHead woven from a reading the caller already
+// holds — one advertisement reads the repository once for every head it
+// names, root branches and directory views alike.
+func (s *Service) SubtreeHeadFrom(ctx context.Context, repo string, sub model.AnchorPath, branch string, t *Tips) (head, rootLocal model.OID, err error) {
 	// One weave materialization = one synth batch: every synthetic the
 	// projection + fold produce persists as a single pack (docs/operations/performance.md P0-2);
 	// the pre-CAS flush keeps "registration is the fact" intact.
 	s.Objects.BeginSynthBatch(repo)
 	defer s.Objects.EndSynthBatch(repo)
-	state, err := s.Meta.Timeline(ctx, model.Timeline{Repo: repo, Anchor: model.RootAnchor, Name: branch})
-	if errors.Is(err, meta.ErrTimelineUnknown) {
+	state, ok := t.state(repo, model.RootAnchor, branch)
+	if !ok {
 		return "", "", nil
-	}
-	if err != nil {
-		return "", "", err
 	}
 	rootLocal = state.Head
 
@@ -123,9 +131,15 @@ func (s *Service) SubtreeHead(ctx context.Context, repo string, sub model.Anchor
 	// combined chain (identity OIDs) and appended entries (projection-side
 	// delta + descendant locals) only ever follow it. With no entries it
 	// returns the prefix verbatim, so plain repos keep byte-stable views.
-	head, werr := s.weaveScopedAppend(ctx, repo, branch, sub, rootLocal)
+	head, werr := s.weaveScopedAppend(ctx, repo, branch, sub, rootLocal, t)
 	if werr != nil {
 		return "", "", werr
+	}
+	// The head leaves for clients and for the push guards from here. Whatever
+	// the projection and the fold synthesized for it is registered first: an
+	// empty result costs nothing, a failed one fails the view.
+	if err := s.Objects.FlushSynthBatch(repo); err != nil {
+		return "", "", fmt.Errorf("subtree view %s%s: persist view objects: %w", repo, sub, err)
 	}
 	return head, rootLocal, nil
 }
@@ -187,6 +201,31 @@ func (s *Service) subtreeTip(repo string, sub model.AnchorPath, branch string, r
 // ancestryWalkLimit bounds one ancestry walk: the commits it visits before
 // it gives up. A variable so a test can lower it.
 var ancestryWalkLimit = 100000
+
+// reachable walks the commit parents from `from` breadth-first and calls
+// visit for every commit outside stop. A commit whose info cannot be read
+// ends its branch there.
+func (s *Service) reachable(repo string, from model.OID, stop map[model.OID]bool, visit func(model.OID)) {
+	if from.IsZero() {
+		return
+	}
+	q := []model.OID{from}
+	seen := map[model.OID]bool{}
+	for len(q) > 0 {
+		oid := q[0]
+		q = q[1:]
+		if seen[oid] || stop[oid] {
+			continue
+		}
+		seen[oid] = true
+		visit(oid)
+		ci, err := s.Objects.CommitInfo(repo, oid)
+		if err != nil {
+			continue
+		}
+		q = append(q, ci.Parents...)
+	}
+}
 
 // descends reports whether target is an ancestor of from. Generation numbers
 // (git commit-graph semantics) prune the walk: a parent with gen < gen(target)
@@ -269,11 +308,79 @@ func (h *entryHeap) Pop() any {
 	return e
 }
 
+// Tips is one reading of a repository's timelines with their heads: every
+// head, base and marker a view reads, in one meta call. A weave takes one
+// reading and asks it everything; a caller that resolves many branches — an
+// advertisement — hands the same reading to each of them, so what it costs
+// is the reading, not the branch count (docs/storage/distribution.md §5).
+type Tips struct {
+	by    map[model.Timeline]model.TimelineState
+	order []model.Timeline
+}
+
+// ReadTips takes one reading of a repository's timelines.
+func (s *Service) ReadTips(ctx context.Context, repo string) (*Tips, error) {
+	all, err := s.Meta.ListTimelineTips(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	t := &Tips{by: make(map[model.Timeline]model.TimelineState, len(all)), order: make([]model.Timeline, 0, len(all))}
+	for _, tip := range all {
+		t.by[tip.Timeline] = model.TimelineState{Head: tip.Head, Base: tip.Base}
+		t.order = append(t.order, tip.Timeline)
+	}
+	return t, nil
+}
+
+// state answers one timeline's state; ok is false when the repository has
+// no such timeline.
+func (t *Tips) state(repo string, anchor model.AnchorPath, branch string) (model.TimelineState, bool) {
+	st, ok := t.by[model.Timeline{Repo: repo, Anchor: anchor, Name: branch}]
+	return st, ok
+}
+
+// Head answers one timeline's head — zero when there is no such timeline.
+func (t *Tips) Head(repo string, anchor model.AnchorPath, branch string) model.OID {
+	st, _ := t.state(repo, anchor, branch)
+	return st.Head
+}
+
+// Timelines lists what the reading holds, in the store's order: by anchor,
+// then name.
+func (t *Tips) Timelines() []model.Timeline { return t.order }
+
 // RootTip materializes the root view head: weave over scope "" (docs/design/data-model.md §13).
 func (s *Service) RootTip(ctx context.Context, repo, branch string) (model.OID, error) {
 	s.Objects.BeginSynthBatch(repo)
 	defer s.Objects.EndSynthBatch(repo)
-	return s.weave(ctx, repo, branch, model.RootAnchor)
+	t, err := s.ReadTips(ctx, repo)
+	if err != nil {
+		return "", err
+	}
+	return s.weave(ctx, repo, branch, model.RootAnchor, t)
+}
+
+// RootTips is RootTip for every named branch, woven from one reading of the
+// timelines. A branch whose view cannot be woven is left out of the answer,
+// and the first such failure is the call's error — the answer one branch
+// gives an advertisement (gitwire's ResolveRefs). A caller that tolerates a
+// missing branch reads the map and lets the error be.
+func (s *Service) RootTips(ctx context.Context, repo string, branches []string, t *Tips) (map[string]model.OID, error) {
+	s.Objects.BeginSynthBatch(repo)
+	defer s.Objects.EndSynthBatch(repo)
+	out := make(map[string]model.OID, len(branches))
+	var firstErr error
+	for _, branch := range branches {
+		oid, err := s.weave(ctx, repo, branch, model.RootAnchor, t)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("branch %s: %w", branch, err)
+			}
+			continue
+		}
+		out[branch] = oid
+	}
+	return out, firstErr
 }
 
 // weave materializes the view for one scope ("" = root view, X = subtree
@@ -289,38 +396,34 @@ func (s *Service) RootTip(ctx context.Context, repo, branch string) (model.OID, 
 // synthesized objects persist write-through. Root-local commits whose chain
 // was not interleaved are reused verbatim (identity fast path — OID-stable
 // root history for repos without subtree activity).
-func (s *Service) weave(ctx context.Context, repo, branch string, scope model.AnchorPath) (model.OID, error) {
-	state, err := s.Meta.Timeline(ctx, model.Timeline{Repo: repo, Anchor: model.RootAnchor, Name: branch})
-	if errors.Is(err, meta.ErrTimelineUnknown) {
+//
+// Every head, base and marker it reads comes from the one reading t.
+func (s *Service) weave(ctx context.Context, repo, branch string, scope model.AnchorPath, t *Tips) (model.OID, error) {
+	state, ok := t.state(repo, model.RootAnchor, branch)
+	if !ok {
 		return "", nil
-	}
-	if err != nil {
-		return "", err
 	}
 	rootLocal := state.Head
 
-	all, err := s.Meta.ListAllTimelines(ctx, repo)
-	if err != nil {
-		return "", err
-	}
 	type subSrc struct {
 		anchor model.AnchorPath
 		head   model.OID
+		base   model.OID
 	}
 	var subs []subSrc
 	var keySubs []string
-	for _, tl := range all {
+	for _, tl := range t.order {
 		if tl.Name != branch || tl.Anchor == model.RootAnchor || IsWovenFamily(tl.Anchor) {
 			continue
 		}
 		if scope != model.RootAnchor && tl.Anchor != scope && !isStrictlyBelow(tl.Anchor, scope) {
 			continue
 		}
-		st, terr := s.Meta.Timeline(ctx, tl)
-		if terr != nil || st.Head.IsZero() {
+		st, _ := t.state(repo, tl.Anchor, branch)
+		if st.Head.IsZero() {
 			continue
 		}
-		subs = append(subs, subSrc{tl.Anchor, st.Head})
+		subs = append(subs, subSrc{tl.Anchor, st.Head, st.Base})
 		keySubs = append(keySubs, string(tl.Anchor)+"@"+string(st.Head))
 	}
 	sort.Slice(subs, func(i, j int) bool { return subs[i].anchor < subs[j].anchor })
@@ -340,6 +443,9 @@ func (s *Service) weave(ctx context.Context, repo, branch string, scope model.An
 		kindGraft = 1
 	)
 	entries := map[model.OID]*weaveEntry{}
+	// Which root-local commit each directory entry's timeline forked from.
+	type fork struct{ base, oid model.OID }
+	var forked []fork
 	// Provenance-embedded sources (docs/design/data-model.md §13): every visited input commit
 	// records which source commit it folds (banyan-woven-from). After
 	// ResetWoven the per-source markers are gone, but the root-local spine
@@ -378,30 +484,9 @@ func (s *Service) weave(ctx context.Context, repo, branch string, scope model.An
 		}
 		entries[oid] = &weaveEntry{oid: oid, kind: kind, rel: rel, when: ci.When, ci: ci}
 	}
-	reachable := func(from model.OID, stop map[model.OID]bool, visit func(model.OID)) {
-		if from.IsZero() {
-			return
-		}
-		q := []model.OID{from}
-		seen := map[model.OID]bool{}
-		for len(q) > 0 {
-			oid := q[0]
-			q = q[1:]
-			if seen[oid] || stop[oid] {
-				continue
-			}
-			seen[oid] = true
-			visit(oid)
-			ci, err := s.Objects.CommitInfo(repo, oid)
-			if err != nil {
-				continue
-			}
-			q = append(q, ci.Parents...)
-		}
-	}
 	if scope.IsRoot() {
-		_, stop := s.markerStop(ctx, repo, branch, scope, model.RootAnchor, rootLocal)
-		reachable(rootLocal, stop, func(oid model.OID) { addEntry(oid, kindFull, "") })
+		_, stop := s.markerStop(repo, branch, scope, model.RootAnchor, rootLocal, t)
+		s.reachable(repo, rootLocal, stop, func(oid model.OID) { addEntry(oid, kindFull, "") })
 	} else if !rootLocal.IsZero() {
 		res, serr := model.SplitHistory(s.Objects.Lookup(repo), s.Algo, rootLocal, scope)
 		if serr != nil {
@@ -419,10 +504,7 @@ func (s *Service) weave(ctx context.Context, repo, branch string, scope model.An
 		// fork: the timeline was EnsureTimeline'd at the projection tip of
 		// the Base root commit. Materialize those projections so the walk
 		// can traverse them.
-		base := model.OID("")
-		if st, terr := s.Meta.Timeline(ctx, model.Timeline{Repo: repo, Anchor: ss.anchor, Name: branch}); terr == nil {
-			base = st.Base
-		}
+		base := ss.base
 		var p0 model.OID
 		if !base.IsZero() {
 			if res, serr := model.SplitHistory(s.Objects.Lookup(repo), s.Algo, base, ss.anchor); serr == nil {
@@ -433,8 +515,8 @@ func (s *Service) weave(ctx context.Context, repo, branch string, scope model.An
 			}
 		}
 		stop := map[model.OID]bool{}
-		reachable(p0, nil, func(oid model.OID) { stop[oid] = true })
-		if _, mstop := s.markerStop(ctx, repo, branch, scope, ss.anchor, ss.head); mstop != nil {
+		s.reachable(repo, p0, nil, func(oid model.OID) { stop[oid] = true })
+		if _, mstop := s.markerStop(repo, branch, scope, ss.anchor, ss.head, t); mstop != nil {
 			mergeStop(stop, mstop)
 		}
 		kind, rel := kindFull, model.AnchorPath("")
@@ -446,7 +528,12 @@ func (s *Service) weave(ctx context.Context, repo, branch string, scope model.An
 				rel = model.AnchorPath(strings.TrimPrefix(string(ss.anchor), string(scope)+"/"))
 			}
 		}
-		reachable(ss.head, stop, func(oid model.OID) { addEntry(oid, kind, rel) })
+		s.reachable(repo, ss.head, stop, func(oid model.OID) {
+			addEntry(oid, kind, rel)
+			if !base.IsZero() {
+				forked = append(forked, fork{base, oid})
+			}
+		})
 	}
 
 	// Rewrite-space append anchor (docs/design/data-model.md §13): the persisted woven tip.
@@ -454,7 +541,7 @@ func (s *Service) weave(ctx context.Context, repo, branch string, scope model.An
 	// (source space); prevWoven only anchors the fold OUTPUT so appends stay
 	// prefix-stable (arrival order, immune to commit-timestamp ties).
 	prevWoven := model.OID("")
-	if st, werr := s.Meta.Timeline(ctx, model.Timeline{Repo: repo, Anchor: wovenAnchorFor(scope), Name: branch}); werr == nil {
+	if st, ok := t.state(repo, wovenAnchorFor(scope), branch); ok {
 		prevWoven = st.Head
 	}
 
@@ -466,6 +553,21 @@ func (s *Service) weave(ctx context.Context, repo, branch string, scope model.An
 				children[p] = append(children[p], e.oid)
 				e.deps++
 			}
+		}
+	}
+	// A directory's entries wait for the root-local commit its timeline
+	// forked from: the commit is the root of their projection lineage, and
+	// committer time does not know that. A subtree history dated before the
+	// root's first commit would otherwise fold first in a rebuild — graft
+	// onto the empty tree, and leave the root's commit to answer the view
+	// with a tree recorded without it (T228). A base that is not an entry
+	// was folded in an earlier batch: nothing left to wait for.
+	for _, f := range forked {
+		e, isEntry := entries[f.oid]
+		_, isBase := entries[f.base]
+		if isEntry && isBase && f.base != f.oid {
+			children[f.base] = append(children[f.base], f.oid)
+			e.deps++
 		}
 	}
 	h := &entryHeap{}
@@ -522,15 +624,38 @@ func (s *Service) weave(ctx context.Context, repo, branch string, scope model.An
 				unlock(e.oid)
 				continue
 			}
+			// An entry that does not continue the woven chain — its parent is
+			// not the commit just folded — lands as its change, the way a
+			// rebase applies a commit. The entries folded before it in this
+			// batch changed the tree, and this entry's own whole tree was
+			// recorded without them: a root commit made beside an earlier
+			// subtree commit (one receive-pack, or two pushes inside the
+			// weave's warm-up window) would otherwise undo that change in
+			// the root view, and stay undone (T227). An entry that starts
+			// the view keeps its whole tree, and so does a merge: its tree
+			// is the resolution of two sides, not a change against one
+			// parent.
+			if scope.IsRoot() && len(e.ci.Parents) == 1 && !prev.IsZero() && prev != e.ci.Parents[0] {
+				// A parent that cannot be read leaves no change to apply:
+				// the entry keeps its whole tree, as it always did.
+				if pci, perr := s.Objects.CommitInfo(repo, e.ci.Parents[0]); perr == nil {
+					folded, ferr := model.FoldChange(store, s.Algo, pci.Tree, cur, e.ci.Tree)
+					if ferr != nil {
+						return "", ferr
+					}
+					tree = folded
+				}
+			}
 		default:
 			base := cur
 			if base.IsZero() {
 				base = empty
 			}
-			tree, err = model.ReplaceSubtree(store, s.Algo, base, e.rel, e.ci.Tree)
-			if err != nil {
-				return "", err
+			grafted, gerr := model.ReplaceSubtree(store, s.Algo, base, e.rel, e.ci.Tree)
+			if gerr != nil {
+				return "", gerr
 			}
+			tree = grafted
 			// Graft whose resulting tree is already the current state, is
 			// recorded somewhere in the woven chain, or was already produced
 			// earlier in THIS batch (cross-view rewrites of one change yield
@@ -578,24 +703,25 @@ func (s *Service) weave(ctx context.Context, repo, branch string, scope model.An
 	if !last.IsZero() && last != prevWoven {
 		// Durability before visibility: the woven tip's synthetics must be
 		// registered before the head CAS commits them (docs/storage/ha.md registration
-		// is the fact; docs/operations/performance.md P0-2 batching flush point). A failed flush
-		// defers the anchor rather than failing the read: weave synthetics
-		// are deterministically re-derived, so the next materialization
-		// retries both — advancing a persistent anchor past unpersisted
-		// objects is the one outcome this must never produce.
+		// is the fact; docs/operations/performance.md P0-2 batching flush point). A failed
+		// flush fails the read. Returning the tip anyway advertised objects that
+		// existed only in this process, and caching it kept every later read
+		// on that tip; advancing the markers with it told the next weave those
+		// sources were already folded. Nothing moves here until the flush
+		// answers: the synthetics wait in the batch, the sources are folded
+		// again from the same markers on the next call.
 		if err := s.Objects.FlushSynthBatch(repo); err != nil {
-			log.Printf("weave %s%s: synth flush deferred: %v", repo, scope, err)
-		} else {
-			wovenTL := model.Timeline{Repo: repo, Anchor: wovenAnchorFor(scope), Name: branch}
-			_ = s.Meta.EnsureTimeline(ctx, wovenTL, prevWoven, model.OID(""))
-			if err := s.Meta.CASHead(ctx, wovenTL, prevWoven, last); err != nil {
-				_ = err // benign race: the CAS winner stands
-			}
+			return "", fmt.Errorf("weave %s%s: persist woven objects: %w", repo, scope, err)
+		}
+		wovenTL := model.Timeline{Repo: repo, Anchor: wovenAnchorFor(scope), Name: branch}
+		_ = s.Meta.EnsureTimeline(ctx, wovenTL, prevWoven, model.OID(""))
+		if err := s.Meta.CASHead(ctx, wovenTL, prevWoven, last); err != nil {
+			_ = err // benign race: the CAS winner stands
 		}
 	}
-	s.advanceMarker(ctx, repo, branch, scope, model.RootAnchor, rootLocal)
+	s.advanceMarker(ctx, repo, branch, scope, model.RootAnchor, rootLocal, t)
 	for _, ss := range subs {
-		s.advanceMarker(ctx, repo, branch, scope, ss.anchor, ss.head)
+		s.advanceMarker(ctx, repo, branch, scope, ss.anchor, ss.head, t)
 	}
 	s.mu.Lock()
 	s.rootCache[key] = last
@@ -672,9 +798,9 @@ func (s *Service) ResetWoven(ctx context.Context, repo, branch string) error {
 // "collect all". A marker that is not an ancestor of the current head
 // (stale — the timeline was force-moved) is ignored so the source refolds
 // from scratch.
-func (s *Service) markerStop(ctx context.Context, repo, branch string, view, src model.AnchorPath, head model.OID) (model.OID, map[model.OID]bool) {
-	st, err := s.Meta.Timeline(ctx, model.Timeline{Repo: repo, Anchor: srcMarker(view, src), Name: branch})
-	if err != nil || st.Head.IsZero() || !s.descends(repo, head, st.Head) {
+func (s *Service) markerStop(repo, branch string, view, src model.AnchorPath, head model.OID, t *Tips) (model.OID, map[model.OID]bool) {
+	st, ok := t.state(repo, srcMarker(view, src), branch)
+	if !ok || st.Head.IsZero() || !s.descends(repo, head, st.Head) {
 		return "", nil
 	}
 	stop := map[model.OID]bool{}
@@ -698,13 +824,13 @@ func (s *Service) markerStop(ctx context.Context, repo, branch string, view, src
 // advanceMarker records how far the weave for one view folded along one
 // source chain. FF along the source; a lost CAS is a benign race (the winner
 // recorded an equally valid head).
-func (s *Service) advanceMarker(ctx context.Context, repo, branch string, view, src model.AnchorPath, head model.OID) {
+func (s *Service) advanceMarker(ctx context.Context, repo, branch string, view, src model.AnchorPath, head model.OID, t *Tips) {
 	if head.IsZero() {
 		return
 	}
 	tl := model.Timeline{Repo: repo, Anchor: srcMarker(view, src), Name: branch}
 	expected := model.OID("")
-	if st, err := s.Meta.Timeline(ctx, tl); err == nil {
+	if st, ok := t.state(repo, tl.Anchor, branch); ok {
 		expected = st.Head
 		if expected == head {
 			return
@@ -930,13 +1056,22 @@ func (s *Service) snapshotHeads(ctx context.Context, repo, branch string, rootLo
 // fsck reads). nil means "not covered": derive. O(dirs) meta reads, no
 // history walk, no object materialization.
 func (s *Service) SnapshotHeads(ctx context.Context, repo, branch string, rootLocal model.OID, dirs []string) map[string]model.OID {
+	t, err := s.ReadTips(ctx, repo)
+	if err != nil {
+		return nil
+	}
+	return s.SnapshotHeadsFrom(t, repo, branch, rootLocal, dirs)
+}
+
+// SnapshotHeadsFrom is SnapshotHeads read from a reading the caller holds.
+func (s *Service) SnapshotHeadsFrom(t *Tips, repo, branch string, rootLocal model.OID, dirs []string) map[string]model.OID {
 	if rootLocal.IsZero() || len(dirs) == 0 {
 		return nil
 	}
 	out := make(map[string]model.OID, len(dirs))
 	for _, d := range dirs {
-		st, err := s.Meta.Timeline(ctx, model.Timeline{Repo: repo, Anchor: projAnchor(d), Name: branch})
-		if err != nil || st.Head.IsZero() || st.Base != rootLocal {
+		st, ok := t.state(repo, projAnchor(d), branch)
+		if !ok || st.Head.IsZero() || st.Base != rootLocal {
 			return nil
 		}
 		out[d] = st.Head
@@ -981,6 +1116,14 @@ func (s *Service) HeadsFor(repo, branch string, rootLocal model.OID) map[string]
 		if !res.Head.IsZero() {
 			heads[dir] = res.Head
 		}
+	}
+	// The snapshot rows and the memo outlive this call, the rows even this
+	// process: the chains they name are registered before either is written.
+	// nil answers "not covered", the caller advertises no projection this
+	// time, and nothing recorded points at an object that is not stored.
+	if err := s.Objects.FlushSynthBatch(repo); err != nil {
+		log.Printf("projection heads %s/%s: persist: %v", repo, branch, err)
+		return nil
 	}
 	s.snapshotHeads(context.Background(), repo, branch, rootLocal, heads)
 	s.mu.Lock()

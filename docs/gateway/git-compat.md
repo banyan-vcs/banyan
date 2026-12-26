@@ -146,6 +146,8 @@ banyan 内部命名空间（仅 rpc 暴露，不上 wire）：
   refs/banyan//src/lib/main   ← 目录时间线原生形态
 ```
 
+某个分支的视图织不出来时，广告答 `ERR` pkt-line（v0 广告与 v2 的 ls-refs 都是），客户端看到 `remote error`；不再略去这个分支——略去会把一个有内容的仓库说成空的（2026-12-16，T229）。
+
 ## 6a. force push 语义（子树回滚守卫，2026-10-25）
 
 协议事实：**wire 上不存在"force"信号**——`--force` 只解除客户端的祖先

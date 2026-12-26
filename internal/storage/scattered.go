@@ -1,19 +1,15 @@
 package storage
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"math/rand"
-	"net"
-	"net/http"
-	"net/url"
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/banyan-vcs/banyan/internal/clusterauth"
@@ -22,17 +18,6 @@ import (
 	"github.com/banyan-vcs/banyan/internal/model"
 )
 
-// NodeClient is the gateway's / reconciler's HTTP client to one storage node
-// (docs/storage/ha.md §3): packs are raw bodies, content-addressed by query params.
-type NodeClient struct {
-	Addr string
-	// Token is the credential the node asks of every caller on that
-	// surface (internal/clusterauth). It rides each request, whichever
-	// method sent it: the transport reads the field as the request leaves.
-	Token clusterauth.Token
-	HTTP  *http.Client
-}
-
 // The replica-integrity plane's observability (review fix E): every holder
 // that fails trailer verification and falls through to the next replica —
 // a nonzero trend means disks are rotting somewhere.
@@ -40,346 +25,6 @@ var mHolderFallback = metrics.GetCounter("banyan_pack_holder_fallbacks_total",
 	"pack reads that failed verification on one holder and fell through to the next replica")
 
 func noteHolderFallback() { mHolderFallback.With().Inc() }
-
-// Node request timeouts are layered (docs/storage/ha.md §3): connection setup and
-// response headers get fixed transport budgets — the only phases with no
-// progress signal — while body streaming is governed by the caller's ctx
-// alone. A whole-client Timeout would cap every body read: a multi-GB pack
-// transfer would die at the 5-minute mark regardless of steady progress,
-// and a stalled small read would wait the full budget for nothing.
-var (
-	nodeDialTimeout         = 10 * time.Second
-	nodeResponseHeaderWait  = 60 * time.Second
-	nodeTLSHandshakeTimeout = 10 * time.Second
-)
-
-func NewNodeClient(addr string) *NodeClient {
-	n := &NodeClient{Addr: addr}
-	n.HTTP = &http.Client{Transport: clusterauth.Transport(&n.Token, &http.Transport{
-		DialContext:           (&net.Dialer{Timeout: nodeDialTimeout, KeepAlive: 30 * time.Second}).DialContext,
-		TLSHandshakeTimeout:   nodeTLSHandshakeTimeout,
-		ResponseHeaderTimeout: nodeResponseHeaderWait,
-		IdleConnTimeout:       90 * time.Second,
-	})}
-	return n
-}
-
-func (n *NodeClient) packURL(repo string, packOID model.OID) string {
-	return n.Addr + "/internal/pack?repo=" + url.QueryEscape(repo) + "&oid=" + url.QueryEscape(string(packOID))
-}
-
-// RenameRepo asks a node to move a repo directory between storage keys
-// (named addressing, docs/storage/storage.md §6). A node without the source answers OK —
-// the move is idempotent per node.
-func (n *NodeClient) RenameRepo(ctx context.Context, from, to string) error {
-	body := []byte(`{"from":` + strconv.Quote(from) + `,"to":` + strconv.Quote(to) + `}`)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.Addr+"/internal/pack/rename", bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := n.HTTP.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	io.Copy(io.Discard, resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("storage %s rename %s→%s: status %d", n.Addr, from, to, resp.StatusCode)
-	}
-	return nil
-}
-
-// DeleteRepo asks a node to drop a repo's whole storage directory.
-func (n *NodeClient) DeleteRepo(ctx context.Context, repo string) error {
-	body := []byte(`{"repo":` + strconv.Quote(repo) + `}`)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.Addr+"/internal/pack/delete-repo", bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := n.HTTP.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	io.Copy(io.Discard, resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("storage %s delete %s: status %d", n.Addr, repo, resp.StatusCode)
-	}
-	return nil
-}
-
-// ListKeys enumerates the storage keys present on the node (fleet sweep
-// whole-key phase, docs/storage/ha.md §8.7).
-func (n *NodeClient) ListKeys(ctx context.Context) ([]string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, n.Addr+"/internal/keys", nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := n.HTTP.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("storage %s list keys: status %d", n.Addr, resp.StatusCode)
-	}
-	var out struct {
-		Keys []string `json:"keys"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, err
-	}
-	return out.Keys, nil
-}
-
-// ListRepoPacks enumerates the pack files under one storage key with their
-// mtimes (fleet sweep pack phase: diff against the central registry).
-func (n *NodeClient) ListRepoPacks(ctx context.Context, repo string) ([]NodePackEntry, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		n.Addr+"/internal/pack/list?repo="+url.QueryEscape(repo), nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := n.HTTP.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("storage %s list %s: status %d", n.Addr, repo, resp.StatusCode)
-	}
-	var out struct {
-		Packs []NodePackEntry `json:"packs"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, err
-	}
-	return out.Packs, nil
-}
-
-// CleanTmp removes crashed-landing tmp files older than minAge under one
-// storage key; returns (removed, reclaimed bytes).
-func (n *NodeClient) CleanTmp(ctx context.Context, repo string, minAge time.Duration) (int, int64, error) {
-	body := []byte(`{"repo":` + strconv.Quote(repo) + `,"min_age_sec":` +
-		strconv.FormatInt(int64(minAge/time.Second), 10) + `}`)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.Addr+"/internal/pack/clean-tmp", bytes.NewReader(body))
-	if err != nil {
-		return 0, 0, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := n.HTTP.Do(req)
-	if err != nil {
-		return 0, 0, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return 0, 0, fmt.Errorf("storage %s clean %s: status %d", n.Addr, repo, resp.StatusCode)
-	}
-	var out struct {
-		Removed int   `json:"removed"`
-		Bytes   int64 `json:"bytes"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return 0, 0, err
-	}
-	return out.Removed, out.Bytes, nil
-}
-
-func (n *NodeClient) PutPack(ctx context.Context, repo string, packOID model.OID, packBytes, idxBytes []byte) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, n.packURL(repo, packOID), bytes.NewReader(packBytes))
-	if err != nil {
-		return err
-	}
-	if h := meta.EncodeIdxHeader(idxBytes); h != "" {
-		req.Header.Set("X-Banyan-Idx", h)
-	}
-	resp, err := n.HTTP.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	io.Copy(io.Discard, resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("storage %s put %s: status %d", n.Addr, packOID, resp.StatusCode)
-	}
-	return nil
-}
-
-// PutPackStream streams the pack body from open() (one pass, no buffering)
-// with ContentLength set so the node can size-check the landing file.
-func (n *NodeClient) PutPackStream(ctx context.Context, repo string, packOID model.OID, size int64, open func() (io.ReadCloser, error), idxBytes []byte) error {
-	src, err := open()
-	if err != nil {
-		return err
-	}
-	defer src.Close()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, n.packURL(repo, packOID), src)
-	if err != nil {
-		return err
-	}
-	if size > 0 {
-		req.ContentLength = size
-	}
-	if h := meta.EncodeIdxHeader(idxBytes); h != "" {
-		req.Header.Set("X-Banyan-Idx", h)
-	}
-	resp, err := n.HTTP.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	io.Copy(io.Discard, resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("storage %s put %s: status %d", n.Addr, packOID, resp.StatusCode)
-	}
-	return nil
-}
-
-func (n *NodeClient) GetPack(ctx context.Context, repo string, packOID model.OID) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, n.packURL(repo, packOID), nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := n.HTTP.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("%w: pack %s on %s", model.ErrObjectNotFound, packOID, n.Addr)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("storage %s get %s: status %d", n.Addr, packOID, resp.StatusCode)
-	}
-	return io.ReadAll(resp.Body)
-}
-
-// OpenPack streams a pack GET: the node's response body is handed back
-// unbuffered (disk → network → consumer), with Content-Length as size.
-func (n *NodeClient) OpenPack(ctx context.Context, repo string, packOID model.OID) (io.ReadCloser, int64, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, n.packURL(repo, packOID), nil)
-	if err != nil {
-		return nil, 0, err
-	}
-	resp, err := n.HTTP.Do(req)
-	if err != nil {
-		return nil, 0, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		rerr := fmt.Errorf("storage %s get %s: status %d", n.Addr, packOID, resp.StatusCode)
-		if resp.StatusCode == http.StatusNotFound {
-			rerr = fmt.Errorf("%w: pack %s on %s", model.ErrObjectNotFound, packOID, n.Addr)
-		}
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
-		return nil, 0, rerr
-	}
-	return resp.Body, resp.ContentLength, nil
-}
-
-// HeadPack probes a pack's size (Content-Length) without transferring it —
-// the whole-pack memoize guard's size check.
-func (n *NodeClient) HeadPack(ctx context.Context, repo string, packOID model.OID) (int64, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, n.packURL(repo, packOID), nil)
-	if err != nil {
-		return -1, err
-	}
-	resp, err := n.HTTP.Do(req)
-	if err != nil {
-		return -1, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return -1, fmt.Errorf("storage %s head %s: status %d", n.Addr, packOID, resp.StatusCode)
-	}
-	if resp.ContentLength < 0 {
-		return -1, nil
-	}
-	return resp.ContentLength, nil
-}
-
-// VerifyPack streams the pack from the node and checks its trailer with a
-// trailing hash window — full-content integrity at O(window) memory, the
-// multi-GB replica-verify path (reconciler).
-func (n *NodeClient) VerifyPack(ctx context.Context, repo string, packOID model.OID) error {
-	rc, _, err := n.OpenPack(ctx, repo, packOID)
-	if err != nil {
-		return err
-	}
-	defer rc.Close()
-	_, sum, ok, err := SpoolVerifiedCopy(io.Discard, rc, algoOfPackOID(packOID))
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("storage %s pack %s: checksum mismatch", n.Addr, packOID)
-	}
-	if sum != string(packOID) {
-		return fmt.Errorf("storage %s pack %s: checksum/oid mismatch (got %s)", n.Addr, packOID, sum)
-	}
-	return nil
-}
-
-func (n *NodeClient) DeletePack(ctx context.Context, repo string, packOID model.OID) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, n.packURL(repo, packOID), nil)
-	if err != nil {
-		return err
-	}
-	resp, err := n.HTTP.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	io.Copy(io.Discard, resp.Body)
-	return nil // 404 tolerated: CAS re-ingest may have skipped the write
-}
-
-func (n *NodeClient) objectURL(repo string, packOID, oid model.OID, algo model.HashAlgo) string {
-	return n.Addr + "/internal/object?repo=" + url.QueryEscape(repo) +
-		"&pack=" + url.QueryEscape(string(packOID)) +
-		"&oid=" + url.QueryEscape(string(oid)) +
-		"&algo=" + algoQuery(algo)
-}
-
-func algoQuery(algo model.HashAlgo) string {
-	if algo == model.SHA256 {
-		return "sha256"
-	}
-	return "sha1"
-}
-
-// AlgoFromQuery parses the algo parameter of /internal/object (storenode side).
-func AlgoFromQuery(v string) model.HashAlgo {
-	if v == "sha256" {
-		return model.SHA256
-	}
-	return model.SHA1
-}
-
-// GetObject extracts one object on the node via its local idx (docs/operations/performance.md
-// P1-1): the response body is the object, X-Banyan-Type carries its type.
-func (n *NodeClient) GetObject(ctx context.Context, repo string, packOID, oid model.OID, algo model.HashAlgo) (model.ObjectType, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, n.objectURL(repo, packOID, oid, algo), nil)
-	if err != nil {
-		return "", nil, err
-	}
-	resp, err := n.HTTP.Do(req)
-	if err != nil {
-		return "", nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		io.Copy(io.Discard, resp.Body)
-		return "", nil, fmt.Errorf("storage %s object %s/%s: status %d", n.Addr, packOID, oid, resp.StatusCode)
-	}
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", nil, err
-	}
-	return model.ObjectType(resp.Header.Get("X-Banyan-Type")), data, nil
-}
 
 // --- ScatteredStore: the gateway's shard backend (docs/storage/ha.md §3/§5) ---
 
@@ -404,6 +49,9 @@ type ScatteredStore struct {
 	healthyAt  time.Time
 	clientsMu  sync.Mutex
 	clients    map[string]*NodeClient
+	// reads counts the whole-pack reads: each starts at the next of the
+	// block's holders (docs/storage/distribution.md §2).
+	reads atomic.Uint64
 }
 
 func NewScatteredStore(refs *meta.RefsClient, defaultR int, writeAcks string) *ScatteredStore {
@@ -492,6 +140,108 @@ func (s *ScatteredStore) PrefersWholePack() bool { return true }
 // writer drawing its own reader of the same bytes (the spooled push file) —
 // the pack never sits whole in gateway memory.
 func (s *ScatteredStore) PutPackStream(ctx context.Context, repo string, packOID model.OID, size int64, open func() (io.ReadCloser, error), idxBytes []byte) ([]string, error) {
+	return s.place(ctx, repo, packOID, func(addr string) error {
+		return s.client(addr).PutPackStream(ctx, repo, packOID, size, open, idxBytes)
+	})
+}
+
+// PutPackIndexed fans the pack out the same way with no idx, each holder
+// writing its own (docs/storage/distribution.md §4.2 step 2). One of them
+// is asked for it afterwards; which one does not matter, a pack has one idx.
+// A holder from before idx building answers not-found: the caller writes the
+// idx itself, as the gateway always did.
+func (s *ScatteredStore) PutPackIndexed(ctx context.Context, repo string, packOID model.OID, size int64, open func() (io.ReadCloser, error)) ([]string, []byte, error) {
+	holders, err := s.place(ctx, repo, packOID, func(addr string) error {
+		return s.client(addr).PutPackBuild(ctx, repo, packOID, size, func() (io.Reader, error) { return open() })
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	idx, ierr := s.PackIdx(ctx, repo, packOID, holders)
+	if ierr != nil {
+		log.Printf("scattered: pack %s: no holder wrote an idx (%v); the gateway writes it", packOID, ierr)
+	}
+	return holders, idx, nil
+}
+
+// PackIdx reads a pack's idx from the first holder that has one; a pack
+// whose every holder lacks it answers ErrObjectNotFound. An idx that names
+// another pack is not one: the copy is left alone and the next holder read.
+func (s *ScatteredStore) PackIdx(ctx context.Context, repo string, packOID model.OID, holders []string) ([]byte, error) {
+	byID := s.healthyAddrs(ctx)
+	for _, id := range rotate(holders, s.reads.Add(1)) {
+		addr, ok := byID[id]
+		if !ok {
+			continue
+		}
+		idx, err := s.client(addr).GetIdx(ctx, repo, packOID)
+		if err != nil {
+			continue // not built here (or an older node): the next holder
+		}
+		if !IdxNamesPack(idx, algoOfPackOID(packOID), packOID) {
+			log.Printf("scattered: holder %s idx of %s names another pack", id, packOID)
+			continue
+		}
+		return idx, nil
+	}
+	return nil, fmt.Errorf("%w: idx of %s on %v", model.ErrObjectNotFound, packOID, holders)
+}
+
+// PutPackIdx lands an idx on each holder. A holder from before the idx
+// endpoint answers 404 and keeps its copy as it is; any other refusal is
+// logged the same way — the pack is on the node and reads whole without the
+// idx, and the sweep repairs the copy later (docs/storage/ha.md §8.7).
+func (s *ScatteredStore) PutPackIdx(ctx context.Context, repo string, packOID model.OID, holders []string, idx []byte) error {
+	byID := s.healthyAddrs(ctx)
+	for _, id := range holders {
+		addr, ok := byID[id]
+		if !ok {
+			continue
+		}
+		if err := s.client(addr).PutIdx(ctx, repo, packOID, idx); err != nil {
+			log.Printf("scattered: holder %s idx of %s: %v", id, packOID, err)
+		}
+	}
+	return nil
+}
+
+// healthyAddrs maps the health view's node IDs to addresses.
+func (s *ScatteredStore) healthyAddrs(ctx context.Context) map[string]string {
+	byID := map[string]string{}
+	for _, n := range s.healthyNodes(ctx) {
+		byID[n.ID] = n.Addr
+	}
+	return byID
+}
+
+// rotate answers a block's holders in the order to try them for one read,
+// starting at the k-th and wrapping around. Reads that all start at the
+// first holder put the whole of a hot block's load on one node while the
+// replicas beside it sat idle (docs/storage/distribution.md §2). Every
+// holder is still tried before a read fails.
+func rotate(holders []string, k uint64) []string {
+	if len(holders) < 2 {
+		return holders
+	}
+	start := int(k % uint64(len(holders)))
+	return append(append(make([]string, 0, len(holders)), holders[start:]...), holders[:start]...)
+}
+
+// whereToStart rotates a single-object read by the object's own name: the
+// same object keeps coming from the same holder, which then has it in its
+// page cache, and the objects of one pack spread over the holders.
+func whereToStart(oid model.OID) uint64 {
+	v, err := strconv.ParseUint(string(oid[:min(16, len(oid))]), 16, 64)
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
+// place draws R healthy nodes and puts the pack on them in parallel through
+// put, then answers the holders that confirmed, in target order. Fewer
+// confirmations than the write mode asks for is an error and names the count.
+func (s *ScatteredStore) place(ctx context.Context, repo string, packOID model.OID, put func(addr string) error) ([]string, error) {
 	healthy := s.healthyNodes(ctx)
 	if len(healthy) == 0 {
 		return nil, fmt.Errorf("scattered: no healthy storage nodes")
@@ -515,7 +265,7 @@ func (s *ScatteredStore) PutPackStream(ctx context.Context, repo string, packOID
 		wg.Add(1)
 		go func(i int, t meta.NodeInfo) {
 			defer wg.Done()
-			results[i] = result{node: t, ok: s.client(t.Addr).PutPackStream(ctx, repo, packOID, size, open, idxBytes) == nil}
+			results[i] = result{node: t, ok: put(t.Addr) == nil}
 		}(i, t)
 	}
 	wg.Wait()
@@ -548,11 +298,8 @@ func (s *ScatteredStore) OpenPack(ctx context.Context, repo string, packOID mode
 			return f, size, nil
 		}
 	}
-	byID := map[string]string{}
-	for _, n := range s.healthyNodes(ctx) {
-		byID[n.ID] = n.Addr
-	}
-	for _, id := range holders {
+	byID := s.healthyAddrs(ctx)
+	for _, id := range rotate(holders, s.reads.Add(1)) {
 		addr, ok := byID[id]
 		if !ok {
 			continue
@@ -598,11 +345,11 @@ func (s *ScatteredStore) OpenPack(ctx context.Context, repo string, packOID mode
 	return nil, 0, errNoHolder(packOID, holders)
 }
 
-// verifiedTempPack lands a holder's body in a system temp file with the
-// trailer verified, and answers a replay handle that removes the file on
-// Close (the cache-less verbatim path).
+// verifiedTempPack lands a holder's body in a spool file with the trailer
+// verified, and answers a replay handle that removes the file on Close (the
+// cache-less verbatim path).
 func verifiedTempPack(rc io.Reader, packOID model.OID) (io.ReadCloser, int64, error) {
-	tmp, err := os.CreateTemp("", "banyan-openpack-*")
+	tmp, err := CreateSpool("banyan-openpack-*")
 	if err != nil {
 		return nil, 0, err
 	}
@@ -645,11 +392,8 @@ func (s *ScatteredStore) PackSize(ctx context.Context, repo string, packOID mode
 			return size, nil
 		}
 	}
-	byID := map[string]string{}
-	for _, n := range s.healthyNodes(ctx) {
-		byID[n.ID] = n.Addr
-	}
-	for _, id := range holders {
+	byID := s.healthyAddrs(ctx)
+	for _, id := range rotate(holders, s.reads.Add(1)) {
 		addr, ok := byID[id]
 		if !ok {
 			continue
@@ -671,12 +415,9 @@ func (s *ScatteredStore) GetPack(ctx context.Context, repo string, packOID model
 	}
 	// Resolve holder IDs to addresses through the health view (dead holders
 	// may still be listed; their GET failing just falls through to the next).
-	byID := map[string]string{}
-	for _, n := range s.healthyNodes(ctx) {
-		byID[n.ID] = n.Addr
-	}
+	byID := s.healthyAddrs(ctx)
 	var lastErr error
-	for _, id := range holders {
+	for _, id := range rotate(holders, s.reads.Add(1)) {
 		addr, ok := byID[id]
 		if !ok {
 			continue
@@ -722,12 +463,9 @@ func (s *ScatteredStore) CheapPack(_ context.Context, repo string, packOID model
 // object instead of the whole pack. Any failure surfaces as an error; the
 // caller falls back to GetPack.
 func (s *ScatteredStore) GetObject(ctx context.Context, repo string, packOID, oid model.OID, holders []string, algo model.HashAlgo) (model.ObjectType, []byte, error) {
-	byID := map[string]string{}
-	for _, n := range s.healthyNodes(ctx) {
-		byID[n.ID] = n.Addr
-	}
+	byID := s.healthyAddrs(ctx)
 	var lastErr error
-	for _, id := range holders {
+	for _, id := range rotate(holders, whereToStart(oid)) {
 		addr, ok := byID[id]
 		if !ok {
 			continue

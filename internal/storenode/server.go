@@ -5,18 +5,20 @@
 package storenode
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/banyan-vcs/banyan/internal/clusterauth"
+	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/storage"
 )
@@ -24,7 +26,6 @@ import (
 // Server serves the storage role for one node.
 type Server struct {
 	NodeID    string
-	Root      string // shard root on local disk
 	Refs      string // refs service address (heartbeat target)
 	Advertise string // address other roles use to reach this node
 	// Token is the credential this node asks of every caller on its
@@ -33,17 +34,14 @@ type Server struct {
 	// refuses to start without it.
 	Token clusterauth.Token
 	local *storage.LocalShardStore
-	http  *http.Client
 }
 
 func New(nodeID, root, refsAddr, advertise string) *Server {
 	return &Server{
 		NodeID:    nodeID,
-		Root:      root,
 		Refs:      refsAddr,
 		Advertise: advertise,
 		local:     storage.NewLocalShardStore(root),
-		http:      &http.Client{Timeout: 10 * time.Second},
 	}
 }
 
@@ -51,28 +49,75 @@ func New(nodeID, root, refsAddr, advertise string) *Server {
 // whole: an endpoint added here stands behind the same gate.
 func (s *Server) Register(mux *http.ServeMux) {
 	inner := http.NewServeMux()
-	inner.HandleFunc("/internal/pack", s.hPack)
-	inner.HandleFunc("/internal/pack/rename", s.hRename)
-	inner.HandleFunc("/internal/pack/delete-repo", s.hDeleteRepo)
-	inner.HandleFunc("/internal/pack/list", s.hListPacks)
-	inner.HandleFunc("/internal/pack/clean-tmp", s.hCleanTmp)
-	inner.HandleFunc("/internal/keys", s.hKeys)
-	inner.HandleFunc("/internal/object", s.hObject)
-	inner.HandleFunc("/internal/status", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"role":"storage"}`))
-	})
+	inner.HandleFunc("/internal/pack", s.hPack) // several methods: switches on its own
+	inner.HandleFunc("/internal/pack/idx", s.hIdx)
+	inner.HandleFunc("/internal/pack/idx/build", post(s.hBuildIdx))
+	inner.HandleFunc("/internal/pack/rename", post(s.hRename))
+	inner.HandleFunc("/internal/pack/delete-repo", post(s.hDeleteRepo))
+	inner.HandleFunc("/internal/pack/list", get(s.hListPacks))
+	inner.HandleFunc("/internal/pack/clean-tmp", post(s.hCleanTmp))
+	inner.HandleFunc("/internal/keys", get(s.hKeys))
+	inner.HandleFunc("/internal/object", get(s.hObject))
+	inner.HandleFunc("/internal/status", get(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]string{"role": "storage"})
+	}))
 	mux.Handle("/internal/", s.Token.Guard(inner))
 }
+
+// --- what the handlers share ---
+
+// get and post are the two spellings of a warehouse endpoint: the method
+// is settled here, the handler starts on its own concerns.
+func get(h http.HandlerFunc) http.HandlerFunc  { return oneMethod(http.MethodGet, h) }
+func post(h http.HandlerFunc) http.HandlerFunc { return oneMethod(http.MethodPost, h) }
+
+func oneMethod(method string, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != method {
+			http.Error(w, method+" only", http.StatusMethodNotAllowed)
+			return
+		}
+		h(w, r)
+	}
+}
+
+// decode reads a JSON request; a body that does not decode is answered 400
+// and reports false.
+func decode[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
+	var v T
+	if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return v, false
+	}
+	return v, true
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// The write endpoints' bodies.
+type (
+	renameReq struct {
+		From string `json:"from"`
+		To   string `json:"to"`
+	}
+	repoReq struct {
+		Repo string `json:"repo"`
+	}
+	cleanTmpReq struct {
+		Repo      string `json:"repo"`
+		MinAgeSec int    `json:"min_age_sec"`
+	}
+)
+
+// --- the handlers ---
 
 // hListPacks enumerates the pack files under one storage key (fleet sweep
 // input, docs/storage/ha.md §8.7): [{oid, mtime}] — the sweep diffs this against the
 // central registry, keyed by the same storage key the gateway writes.
 func (s *Server) hListPacks(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "GET only", http.StatusMethodNotAllowed)
-		return
-	}
 	key := r.URL.Query().Get("repo")
 	if key == "" {
 		http.Error(w, "repo required", http.StatusBadRequest)
@@ -83,38 +128,28 @@ func (s *Server) hListPacks(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"packs": packs})
+	writeJSON(w, map[string]any{"packs": packs})
 }
 
 // hKeys enumerates the storage keys present on this node (whole-key phase
 // of the fleet sweep: deleted repos and rename laggards).
-func (s *Server) hKeys(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "GET only", http.StatusMethodNotAllowed)
-		return
-	}
+func (s *Server) hKeys(w http.ResponseWriter, _ *http.Request) {
 	keys, err := s.local.ListKeys()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"keys": keys})
+	writeJSON(w, map[string]any{"keys": keys})
 }
 
 // hCleanTmp removes crashed-landing leftovers older than min_age_sec under
 // one storage key (bounded janitor of the tmp+rename landing protocol).
 func (s *Server) hCleanTmp(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+	req, ok := decode[cleanTmpReq](w, r)
+	if !ok {
 		return
 	}
-	var req struct {
-		Repo      string `json:"repo"`
-		MinAgeSec int    `json:"min_age_sec"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Repo == "" {
+	if req.Repo == "" {
 		http.Error(w, "repo required", http.StatusBadRequest)
 		return
 	}
@@ -123,23 +158,18 @@ func (s *Server) hCleanTmp(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"removed": removed, "bytes": reclaimed})
+	writeJSON(w, map[string]any{"removed": removed, "bytes": reclaimed})
 }
 
 // hRename moves a repo directory between storage keys (named addressing,
 // docs/storage/storage.md §6). Missing source = OK (idempotent re-runs); existing target is
 // refused — the node is a warehouse, not a merger.
 func (s *Server) hRename(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+	req, ok := decode[renameReq](w, r)
+	if !ok {
 		return
 	}
-	var req struct {
-		From string `json:"from"`
-		To   string `json:"to"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.From == "" || req.To == "" ||
+	if req.From == "" || req.To == "" ||
 		strings.ContainsAny(req.From, `/\`) || strings.ContainsAny(req.To, `/\`) {
 		http.Error(w, "from and to required (single path segments)", http.StatusBadRequest)
 		return
@@ -156,14 +186,11 @@ func (s *Server) hRename(w http.ResponseWriter, r *http.Request) {
 // addressing; the store validates the path shape (clean relative, no
 // traversal).
 func (s *Server) hDeleteRepo(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+	req, ok := decode[repoReq](w, r)
+	if !ok {
 		return
 	}
-	var req struct {
-		Repo string `json:"repo"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Repo == "" {
+	if req.Repo == "" {
 		http.Error(w, "repo required", http.StatusBadRequest)
 		return
 	}
@@ -180,10 +207,6 @@ func (s *Server) hDeleteRepo(w http.ResponseWriter, r *http.Request) {
 // git object type. Missing pack/idx/object answer 404 — the gateway falls
 // back to the whole-pack path.
 func (s *Server) hObject(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "GET only", http.StatusMethodNotAllowed)
-		return
-	}
 	q := r.URL.Query()
 	repo, pack, oid := q.Get("repo"), model.OID(q.Get("pack")), model.OID(q.Get("oid"))
 	if repo == "" || pack.IsZero() || oid.IsZero() {
@@ -200,6 +223,8 @@ func (s *Server) hObject(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
+// hPack serves the pack itself: PUT lands it, GET and HEAD stream it out
+// of disk, DELETE drops it.
 func (s *Server) hPack(w http.ResponseWriter, r *http.Request) {
 	repo := r.URL.Query().Get("repo")
 	oid := model.OID(r.URL.Query().Get("oid"))
@@ -212,6 +237,10 @@ func (s *Server) hPack(w http.ResponseWriter, r *http.Request) {
 		// One streaming landing with the trailer verified by a trailing
 		// hash window: the whole pack never transits node memory (the
 		// gateway's spool-then-stream chain ends here, docs/storage/storage.md §4).
+		if r.Header.Get("X-Banyan-Idx") == storage.IdxBuildHeader {
+			s.buildIdx(w, repo, oid, r)
+			return
+		}
 		idx := decodeIdx(r.Header.Get("X-Banyan-Idx"))
 		if err := s.local.ReceivePack(repo, oid, r.ContentLength, r.Body, idx); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -239,6 +268,35 @@ func (s *Server) hPack(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// buildIdx is the pack PUT for a gateway that sends no idx
+// (docs/storage/distribution.md §4.2 step 2): the pack lands as on any PUT,
+// then this node writes the idx for it from the bytes on its disk. The
+// status goes out before the pass begins — indexing a large pack takes
+// minutes, and no client should hold a status line that long — so the
+// verdict is the body: ok once the idx is beside the pack. A pack the pass
+// refuses is taken off the disk first; nothing unregistered stays behind.
+// A caller that went away during the pass leaves the pack for the sweep.
+func (s *Server) buildIdx(w http.ResponseWriter, repo string, oid model.OID, r *http.Request) {
+	if err := s.local.ReceivePack(repo, oid, r.ContentLength, r.Body, nil); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	_, err := s.local.BuildIdx(repo, oid)
+	if err == nil && r.Context().Err() != nil {
+		return
+	}
+	if err != nil {
+		s.local.DeletePack(repo, oid)
+		fmt.Fprintf(w, "error: %s\n", strings.ReplaceAll(err.Error(), "\n", " "))
+		return
+	}
+	fmt.Fprint(w, storage.IdxBuildOK)
+}
+
 func decodeIdx(v string) []byte {
 	if v == "" {
 		return nil
@@ -250,25 +308,79 @@ func decodeIdx(v string) []byte {
 	return raw
 }
 
-// HeartbeatLoop registers this node with the refs service until ctx is done.
+// hIdx serves a pack's idx as its own file: PUT lands the request body as
+// the idx — the transport for an idx too large for the pack PUT's header —
+// and GET streams it back out, the copy a replica makes of a pack it does
+// not hold. The pack is landed first in both directions; an idx with no
+// pack beside it is refused.
+func (s *Server) hIdx(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	repo, oid := q.Get("repo"), model.OID(q.Get("oid"))
+	if repo == "" || oid.IsZero() {
+		http.Error(w, "repo and oid required", http.StatusBadRequest)
+		return
+	}
+	switch r.Method {
+	case http.MethodPut:
+		if err := s.local.ReceiveIdx(repo, oid, r.ContentLength, r.Body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	case http.MethodGet:
+		f, size, err := s.local.OpenIdx(repo, oid)
+		if err != nil {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		defer f.Close()
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+		_, _ = io.Copy(w, f)
+	default:
+		http.Error(w, "PUT or GET", http.StatusMethodNotAllowed)
+	}
+}
+
+// hBuildIdx writes the idx for a pack this node already holds — the repair
+// of a copy that landed without one (a replica made from a source that had
+// none) — and answers it. The pass is synchronous; the caller is the
+// reconciler or the sweep, never a client's push.
+func (s *Server) hBuildIdx(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	repo, oid := q.Get("repo"), model.OID(q.Get("oid"))
+	if repo == "" || oid.IsZero() {
+		http.Error(w, "repo and oid required", http.StatusBadRequest)
+		return
+	}
+	idx, err := s.local.BuildIdx(repo, oid)
+	if err != nil {
+		if os.IsNotExist(err) {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.Itoa(len(idx)))
+	_, _ = w.Write(idx)
+}
+
+// HeartbeatLoop registers this node with the refs service until ctx is
+// done. The beat rides the shared refs client (internal/meta): the same
+// token, the same error handling as every other caller of that surface.
 func (s *Server) HeartbeatLoop(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = 3 * time.Second
 	}
+	refs := meta.NewRefsClient(s.Refs)
+	refs.Token = s.Token
+	refs.HTTP.Timeout = 10 * time.Second // one small POST, nothing streams
 	beat := func() {
-		body := []byte(`{"node_id":"` + s.NodeID + `","addr":"` + s.Advertise + `"}`)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.Refs+"/internal/heartbeat", bytes.NewReader(body))
-		if err != nil {
-			return
-		}
-		req.Header.Set("Content-Type", "application/json")
-		s.Token.Sign(req)
-		resp, err := s.http.Do(req)
-		if err != nil {
+		if err := refs.Heartbeat(ctx, s.NodeID, s.Advertise); err != nil {
 			log.Printf("storenode %s: heartbeat: %v", s.NodeID, err)
-			return
 		}
-		resp.Body.Close()
 	}
 	beat() // register immediately
 	t := time.NewTicker(interval)

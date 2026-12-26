@@ -78,21 +78,10 @@ func evaluateHook(hs *hookService, ctx context.Context, repo, event, user string
 }
 
 func (hs *hookService) PreReceiveHook(stream gitalypb.HookService_PreReceiveHookServer) error {
-	first, err := stream.Recv()
-	if err != nil {
-		return status.Errorf(codes.InvalidArgument, "receiving first request: %v", err)
-	}
-	name, err := hs.ExistingRepo(stream.Context(), first.GetRepository())
+	name, stdin, env, err := hs.drainHookStream(stream.Context(), func() (hookMessage, error) { return stream.Recv() })
 	if err != nil {
 		return err
 	}
-	stdin, env := drainHookStdin(first.GetStdin(), first.GetEnvironmentVariables(), func() ([]byte, []string, error) {
-		req, rerr := stream.Recv()
-		if rerr != nil {
-			return nil, nil, rerr
-		}
-		return req.GetStdin(), req.GetEnvironmentVariables(), nil
-	})
 	v := evaluateHook(hs, stream.Context(), name, "pre-receive", envUser(env), hookUpdatesFromStdin(stdin), false)
 	if v.stderr != "" {
 		if err := stream.Send(&gitalypb.PreReceiveHookResponse{Stderr: []byte(v.stderr + "\n")}); err != nil {
@@ -104,21 +93,10 @@ func (hs *hookService) PreReceiveHook(stream gitalypb.HookService_PreReceiveHook
 }
 
 func (hs *hookService) PostReceiveHook(stream gitalypb.HookService_PostReceiveHookServer) error {
-	first, err := stream.Recv()
-	if err != nil {
-		return status.Errorf(codes.InvalidArgument, "receiving first request: %v", err)
-	}
-	name, err := hs.ExistingRepo(stream.Context(), first.GetRepository())
+	name, stdin, env, err := hs.drainHookStream(stream.Context(), func() (hookMessage, error) { return stream.Recv() })
 	if err != nil {
 		return err
 	}
-	stdin, env := drainHookStdin(first.GetStdin(), first.GetEnvironmentVariables(), func() ([]byte, []string, error) {
-		req, rerr := stream.Recv()
-		if rerr != nil {
-			return nil, nil, rerr
-		}
-		return req.GetStdin(), req.GetEnvironmentVariables(), nil
-	})
 	v := evaluateHook(hs, stream.Context(), name, "post-receive", envUser(env), hookUpdatesFromStdin(stdin), true)
 	if v.stderr != "" {
 		if err := stream.Send(&gitalypb.PostReceiveHookResponse{Stderr: []byte(v.stderr + "\n")}); err != nil {
@@ -131,18 +109,10 @@ func (hs *hookService) PostReceiveHook(stream gitalypb.HookService_PostReceiveHo
 
 func (hs *hookService) ReferenceTransactionHook(stream gitalypb.HookService_ReferenceTransactionHookServer) error {
 	// The callback registry has no transaction-phase events (banyan's
-	// writes are atomic); the hook acknowledges every state.
-	first, err := stream.Recv()
-	if err != nil {
-		return status.Errorf(codes.InvalidArgument, "receiving first request: %v", err)
-	}
-	if _, err := hs.ExistingRepo(stream.Context(), first.GetRepository()); err != nil {
+	// writes are atomic); the hook acknowledges every state once the
+	// client has said all of it.
+	if _, _, _, err := hs.drainHookStream(stream.Context(), func() (hookMessage, error) { return stream.Recv() }); err != nil {
 		return err
-	}
-	for {
-		if _, err := stream.Recv(); err != nil {
-			break
-		}
 	}
 	return stream.Send(&gitalypb.ReferenceTransactionHookResponse{
 		ExitStatus: &gitalypb.ExitStatus{Value: 0}})
@@ -215,21 +185,37 @@ func (hs *hookService) SignalPostReceiveReady(ctx context.Context, in *gitalypb.
 	return &gitalypb.SignalPostReceiveReadyResponse{}, nil
 }
 
-// drainHookStdin collects the streamed stdin tail (the first message's
-// bytes ride in directly).
-func drainHookStdin(firstStdin []byte, firstEnv []string,
-	recv func() ([]byte, []string, error)) ([]byte, []string) {
-	stdin := append([]byte(nil), firstStdin...)
-	env := firstEnv
+// hookMessage is the part of a hook request every hook reads; the hook
+// streams' three request types all answer it.
+type hookMessage interface {
+	GetRepository() *gitalypb.Repository
+	GetStdin() []byte
+	GetEnvironmentVariables() []string
+}
+
+// drainHookStream reads a hook's client stream to its end. The repository
+// is settled by the first message; stdin and the environment may arrive
+// spread over several. It answers the repository's name, the concatenated
+// stdin and the last environment sent. A stream that ends early — or
+// breaks — has said all it has: the hook runs on that.
+func (hs *hookService) drainHookStream(ctx context.Context, recv func() (hookMessage, error)) (string, []byte, []string, error) {
+	first, err := recv()
+	if err != nil {
+		return "", nil, nil, status.Errorf(codes.InvalidArgument, "receiving first request: %v", err)
+	}
+	name, err := hs.ExistingRepo(ctx, first.GetRepository())
+	if err != nil {
+		return "", nil, nil, err
+	}
+	stdin, env := append([]byte(nil), first.GetStdin()...), first.GetEnvironmentVariables()
 	for {
-		more, e, err := recv()
+		req, err := recv()
 		if err != nil {
-			break
+			return name, stdin, env, nil
 		}
-		stdin = append(stdin, more...)
-		if len(e) > 0 {
+		stdin = append(stdin, req.GetStdin()...)
+		if e := req.GetEnvironmentVariables(); len(e) > 0 {
 			env = e
 		}
 	}
-	return stdin, env
 }

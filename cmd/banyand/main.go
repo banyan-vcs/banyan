@@ -28,7 +28,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 
@@ -42,6 +41,7 @@ import (
 	"github.com/banyan-vcs/banyan/internal/demoseed"
 	"github.com/banyan-vcs/banyan/internal/gitaly"
 	"github.com/banyan-vcs/banyan/internal/gitwire"
+	"github.com/banyan-vcs/banyan/internal/legacyflag"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/metrics"
 	"github.com/banyan-vcs/banyan/internal/model"
@@ -81,7 +81,7 @@ Configuration resolves as defaults < YAML (-config) < explicit flags
 	root.AddCommand(newServeCmd(), newWebCmd(), newConsoleCmd(), newBenchCmd())
 
 	argv := prependServe(os.Args[1:])
-	root.SetArgs(normalizeLegacyDash(argv))
+	root.SetArgs(legacyflag.Normalize(argv))
 	ctx, stop := signalContext()
 	defer stop()
 	if err := root.ExecuteContext(ctx); err != nil {
@@ -106,38 +106,6 @@ func prependServe(argv []string) []string {
 		return append([]string{"serve"}, argv...)
 	}
 	return argv
-}
-
-// legacyLongDash matches the historical single-dash long flags (-config,
-// -listen): a dash, a lowercase letter, then at least one more
-// letter/digit/hyphen. True shorthands (-h) and negative numbers (a digit
-// first) do not match.
-var legacyLongDash = regexp.MustCompile(`^-[a-z][a-z0-9-]+$`)
-
-// normalizeLegacyDash rewrites single-dash long flags to their --form so
-// pflag accepts them verbatim. Tokens after the `--` terminator are
-// positional and pass through untouched.
-func normalizeLegacyDash(argv []string) []string {
-	out := make([]string, 0, len(argv))
-	positional := false
-	for _, a := range argv {
-		name := a
-		if i := strings.IndexByte(a, '='); i >= 0 { // -listen=:8080 → name -listen
-			name = a[:i]
-		}
-		switch {
-		case positional, a == "-", !strings.HasPrefix(a, "-"):
-			out = append(out, a)
-		case a == "--":
-			positional = true
-			out = append(out, a)
-		case strings.HasPrefix(a, "--") || !legacyLongDash.MatchString(name):
-			out = append(out, a)
-		default:
-			out = append(out, "-"+a)
-		}
-	}
-	return out
 }
 
 // newServeCmd builds the serving command: the 18-flag surface registers
@@ -191,6 +159,8 @@ func runServe(cmd *cobra.Command) {
 		log.Fatalf("%v\nusage: banyand [serve] [-config banyan.yaml] [-role all-in-one|gateway|refs|storage] [-listen addr] [-root dir] [-meta mem|sqlite] [-db path] [-refs-addr host:port] [-node-id id] [-init-repo name] [-dev]", err)
 	}
 	fmt.Fprintf(os.Stderr, "banyand config: %s\n", cfg.Describe())
+	// The receiving pipeline's spool directory, before any role builds.
+	storage.SetSpoolDir(cfg.SpoolDir)
 	// Ops plane (docs/gateway/service-api.md §6): pprof family + runtime snapshot + expvar
 	// counters on an auxiliary listener, off unless debug.pprof_addr is set.
 	// Started here so every role gets it.
@@ -337,6 +307,20 @@ func runAllInOne(ctx context.Context, cfg *config.Config) {
 	gw.Register(mux)
 	api.Register(mux)
 	root(mux)
+	// The fleet sweep, as on refs (docs/storage/ha.md §8.7): the packs a
+	// merge drops, the staged registrations of a push that died, the tmp
+	// files of crashed landings — nothing else reclaims them here either.
+	// The warehouse is this process's own, so the sweep asks it in-process.
+	// The manual endpoint would ride the public listener: it is mounted only
+	// behind a token.
+	sweeper := localSweep(cfg, ms, local, nodes[0].ID)
+	sweeper.RunSweep(ctx)
+	if cfg.SweepSec > 0 {
+		log.Printf("all-in-one: sweep every %s", time.Duration(cfg.SweepSec)*time.Second)
+	}
+	if cfg.InternalToken != "" {
+		sweeper.MountSweep(mux)
+	}
 	gs := startGitaly(cfg, ms, objects)
 	stopSSH, err := startSSH(cfg.SSH.Listen, sshHostKeyPath(cfg.SSH.HostKey, cfg.Root), gw)
 	if err != nil {
@@ -351,6 +335,16 @@ func runAllInOne(ctx context.Context, cfg *config.Config) {
 	}
 }
 
+// localSweep is the all-in-one role's fleet sweep, taking the interval, the
+// addressing and the token from the config the way the refs role does.
+func localSweep(cfg *config.Config, ms meta.MetaStore, local *storage.LocalShardStore, nodeID string) *refs.Server {
+	return refs.NewLocalSweeper(ms, local, nodeID, refs.Options{
+		SweepInterval:  time.Duration(cfg.SweepSec) * time.Second,
+		AddressingMode: cfg.Storage.Mode,
+		InternalToken:  cfg.InternalToken,
+	})
+}
+
 // newFrontends constructs and configures the gitwire and JSON RPC frontends
 // shared by all-in-one and gateway roles.
 func newFrontends(cfg *config.Config, ms meta.MetaStore, objects *storage.ObjectService) (*gitwire.Server, *rpc.Server) {
@@ -363,6 +357,8 @@ func newFrontends(cfg *config.Config, ms meta.MetaStore, objects *storage.Object
 	gw.FullCloneMaxBytes = cfg.FullCloneMaxBytes
 	gw.FetchMemBudget = cfg.FetchMemBudget
 	objects.FetchMemBudget = cfg.FetchMemBudget
+	objects.ChunkThreshold = cfg.ChunkThresholdBytes
+	objects.ChunkBudget = cfg.ChunkBudgetBytes
 	gw.AdvertiseProjections = cfg.AdvertiseProjections
 	return gw, api
 }
@@ -555,6 +551,7 @@ func runRefs(ctx context.Context, cfg *config.Config) {
 		DeadAfter:        time.Duration(cfg.DeadSec) * time.Second,
 		ReconInterval:    time.Duration(cfg.ReconSec) * time.Second,
 		ReconConcurrency: cfg.ReconCurrency,
+		SweepInterval:    time.Duration(cfg.SweepSec) * time.Second,
 		AddressingMode:   cfg.Storage.Mode,
 		InternalToken:    cfg.InternalToken,
 	})
@@ -564,9 +561,13 @@ func runRefs(ctx context.Context, cfg *config.Config) {
 	}
 	mux := refsMux(srv)
 	srv.RunBackground(ctx) // health ticker + reconciler stop with the process
-	log.Printf("refs: serving %s (default_replicas=%d suspect=%s dead=%s recon=%s×%d)",
+	sweepEvery := "manual only"
+	if cfg.SweepSec > 0 {
+		sweepEvery = (time.Duration(cfg.SweepSec) * time.Second).String()
+	}
+	log.Printf("refs: serving %s (default_replicas=%d suspect=%s dead=%s recon=%s×%d sweep=%s)",
 		cfg.Listen, cfg.DefaultR, time.Duration(cfg.SuspectSec)*time.Second,
-		time.Duration(cfg.DeadSec)*time.Second, time.Duration(cfg.ReconSec)*time.Second, cfg.ReconCurrency)
+		time.Duration(cfg.DeadSec)*time.Second, time.Duration(cfg.ReconSec)*time.Second, cfg.ReconCurrency, sweepEvery)
 	if err := serveHTTP(ctx, cfg.Listen, mux); err != nil {
 		log.Fatalf("http: %v", err)
 	}
@@ -587,9 +588,23 @@ func runStorage(ctx context.Context, cfg *config.Config) {
 	}
 }
 
+// root mounts what every role carries: a banner naming what the process
+// serves, and the metrics handler. This is the client-facing spelling, for
+// all-in-one and gateway — the git and JSON faces.
 func root(mux *http.ServeMux) {
+	rootBanner(mux, "banyan — endpoints: /r/<repo>[/info/refs|/git-upload-pack|/git-receive-pack], /api/v1/*, /metrics")
+}
+
+// internalRoot is the same root for the roles without client-facing faces:
+// the banner names the role and the one surface it has, so a probe landing
+// on the port knows what answered.
+func internalRoot(mux *http.ServeMux, role string) {
+	rootBanner(mux, "banyan "+role+" — endpoints: /internal/*, /metrics")
+}
+
+func rootBanner(mux *http.ServeMux, banner string) {
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintln(w, "banyan — endpoints: /r/<repo>[/info/refs|/git-upload-pack|/git-receive-pack], /api/v1/*, /metrics")
+		fmt.Fprintln(w, banner)
 	})
 	// Process telemetry (Prometheus text format): scrape target for every
 	// role. Internal by convention — front it with the same network
@@ -602,7 +617,7 @@ func root(mux *http.ServeMux) {
 func storageMux(node *storenode.Server) *http.ServeMux {
 	mux := http.NewServeMux()
 	node.Register(mux)
-	root(mux)
+	internalRoot(mux, "storage")
 	return mux
 }
 
@@ -614,6 +629,6 @@ func storageMux(node *storenode.Server) *http.ServeMux {
 func refsMux(srv *refs.Server) *http.ServeMux {
 	mux := http.NewServeMux()
 	srv.Register(mux)
-	root(mux)
+	internalRoot(mux, "refs")
 	return mux
 }

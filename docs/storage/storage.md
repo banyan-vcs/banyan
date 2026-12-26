@@ -32,13 +32,12 @@ Shard ::= {
 
 ### 1.2 放置：rendezvous hashing
 
-```
-节点选择：node = argmax_{n ∈ 活跃节点} H(pack_oid, n)
-副本因子 R（默认 3）：取哈希序前 R 个节点
-写入：主节点写成功 + R-1 副本确认 → 元数据提交
-```
+现行放置与副本的规则见 [distribution.md](distribution.md) §1、§2：从健康节点
+里随机取 R 个，登记即事实（[ha.md](ha.md) §3）。
 
-选 rendezvous 而非一致性哈希环：节点数变化时只重映射 1/N 的 key，无需虚拟节点层，代码可读（骨架中为完整实现）。
+标题里的 rendezvous hashing 是骨架期的方案，已被随机放置取代。它的长处是
+节点增减时少搬数据；pack 不可变、按块登记之后，读路径不再依赖放置函数，
+这个长处用不上。
 
 ### 1.3 双 idx 体系
 
@@ -231,17 +230,28 @@ pack 仓 unshallow 峰值 12.2MiB）。已窗口化的配套路径（2026-10-25
 receive-pack 收到 (ref 命令行, pack 流)
   ① spool：请求体流式落盘临时文件（64KiB 窗口），滑动窗口哈希
      边流边校验 pack trailer——内存与 pack 大小无关
-  ② 流式扫描：Parser 无 storage 模式（seekable 文件）只收集
-     order/offsets/crcs 元数据 + 写 idx v2（偏移全链 uint64，
-     大偏移走 8 字节表——单 pack 无 4GiB 限制）
+  ② 包的身份：读 spool 文件的头尾（2026-12-26，T237）——头部的对象数
+     说它是不是空包，尾部的校验和就是它的 OID。网关不扫包
+     包超过切块阈值（默认 2 GiB）时先切开（T240）：在 spool 上切成
+     自包含的块，一块走一遍下面的 ④，登记时各块记下来源包与次序
+     （docs/storage/distribution.md §4.2）；切不了的包整包走 ④
   ③ 校验：head 对象存在性（全局索引）、锚点合法性
   ④ pack 流式写入分片：每副本独立打开 spool 文件（io.Copy，
-     不解算不驻内存；rendezvous × R 副本）；节点侧同样窗口化——
+     不解算不驻内存；随机 R 副本）；节点侧同样窗口化——
      PUT 请求体直接流式落盘（临时文件 + 滑动窗口哈希校验 trailer
      + OID 同一性 + Content-Length 核对，原子 rename）   ← 不解散！
+     落地之后节点用盘上的字节建自己的 idx（解 delta、算对象哈希、
+     收集偏移与 crc，R 份并行），应答带回一份，网关照它登记对象
+     位置。节点是建 idx 之前的版本时，网关照旧扫一遍 spool、自己写
+     idx 再送过去（docs/storage/distribution.md §4.1）
+     落地后暂存（docs/storage/distribution.md §5）：登记持有者与
+     对象位置（仓库已定位的对象不动），不登记 pack 行——策略门与
+     钩子读得到新对象，repack、补副本、裁剪看不见它
   ⑤ 元数据事务（WAL 单写者）：
-       ObjectIndex 批量 upsert（oids → 新 pack）
        Timelines head CAS 前进
+     暂存的包在首个引用落地之前转正：补 pack 行，对象行里指向暂存
+     包的转过来，指向已有 pack 的不动。策略门拒绝、或没有一个引用
+     落地，就收回：删登记、删文件
   ⑥ commit/tree 索引惰性回填：首次读取时从 idx 偏移按需解压
      （CommitInfo/TreeEntries 的 miss→解包→回填路径）；
      整包解码缓存不预热——大仓导入的常驻内存 ∝ 对象数元数据
@@ -313,7 +323,7 @@ packs/objects/placement…）仍按名字键控，rename 为单事务全表改�
 |---|---|---|
 | 元数据服务 | 独立 ref 服务承载前序判断（[ha.md](ha.md) §0 v0.3 定稿：与 pack 存储分离；后端 MySQL/PG 或内嵌 raft） | WAL 与 CAS 需要线性化；pack 大流量不经串行点 |
 | 存储节点 | 无状态 HTTP 服务，底层对象存储（S3 类）或本地盘 | pack 不可变，S3 语义天然契合 |
-| 副本策略 | rendezvous × R，或对象存储自带 EC | pack 大且不可变，纠删码收益高 |
+| 副本策略 | 随机放置 × R（[distribution.md](distribution.md) §2），或对象存储自带 EC | pack 大且不可变，纠删码收益高 |
 | 缓存层 | 独立 cache 进程（LRU by pack_oid） | 三层同构，见 §3 |
 
 ## 6b. rename 写屏障：两段式围栏 + 墓碑（2026-11-04，一致性评审 F 项）
@@ -364,7 +374,7 @@ rename 移动期间并发 push——字节落旧名、注册/CAS 也落旧名，
 
 | 本文档概念 | 代码位置 |
 |---|---|
-| rendezvous / 副本放置 | `internal/storage/shard.go`（完整实现） |
+| 副本放置（随机取 R、R 路并行扇出） | `internal/storage/scattered.go`；骨架期的 `PickNodes` 留在 `internal/storage/shard.go`，无调用方 |
 | ShardBackend 接口 + 本地后端 | `internal/storage/backend.go` |
 | ObjectService 编排 | `internal/storage/shardstore.go` |
 | ObjectService 分出去的几块（解码包缓存与包序 / 合成对象与批持久化 / 位置缓存与读放大 / 合笼调度 / 响应包缓存；2026-12-09） | `internal/storage/packcache.go` / `synth.go` / `loccache.go` / `consolidator.go` / `respcache.go` |

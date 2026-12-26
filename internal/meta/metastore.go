@@ -190,6 +190,47 @@ type PackRegistry interface {
 	// holder swap after re-replication / trim — docs/storage/ha.md §8.3). The pack must
 	// already be registered.
 	SetPackNodes(ctx context.Context, repo string, packOID model.OID, nodes []string) error
+	// SetPackGroup records that a pack is the seq-th chunk of the pack named
+	// by group — the blocks a pack too large to store whole was cut into
+	// (docs/storage/distribution.md §4.2) — with the chunk's copy record:
+	// what it copied in from the pack's other chunks, in the cutter's
+	// encoding. The pack must be the repository's: a staged one has no row
+	// to carry it.
+	SetPackGroup(ctx context.Context, repo string, packOID, group model.OID, seq int, copies []byte) error
+	// PackGroup lists the chunks of one group in their order, each with its
+	// holders and its copy record. A group the repository does not know
+	// answers an empty list.
+	PackGroup(ctx context.Context, repo string, group model.OID) ([]GroupChunk, error)
+
+	// StagePack places a received pack where every request can read it and
+	// no maintenance touches it (docs/storage/distribution.md §5): its
+	// holders are recorded and its objects are located, but the pack is not
+	// one of the repository's — ListPacks does not name it, so repack,
+	// replication and trimming leave it alone — until CommitPack or
+	// DropStagedPack settles it. An object the repository already locates
+	// keeps its row: a pack that is dropped later must not take a live
+	// location with it. staged answers false when the pack was registered
+	// outright instead — a refs service from before staging knows no other
+	// way, and the caller then settles nothing.
+	StagePack(ctx context.Context, repo string, packOID model.OID, objects []model.OID, nodes []string) (staged bool, err error)
+	// CommitPack makes a staged pack one of the repository's. Objects of the
+	// pack whose row still points at a staged pack take this pack instead —
+	// a staged pack can be dropped, and a ref about to land must not name
+	// its objects — and rows that point at the repository's own packs stay.
+	// owned reports whether any row names the pack afterwards. A pack every
+	// object of which the repository already had owns none: the registry
+	// keeps nothing of it — not the repository's, no longer staged — and the
+	// caller takes its bytes back. A pack that was dropped answers
+	// ErrPackNotFound; one committed already is left as it is and owns.
+	CommitPack(ctx context.Context, repo string, packOID model.OID, objects []model.OID) (owned bool, err error)
+	// DropStagedPack forgets a staged pack: its holders and the object rows
+	// that point at it. Those rows name objects no pack of the repository
+	// has — CommitPack moved the rest — so nothing left behind loses a
+	// location. A pack that is the repository's is refused (ErrPackNotStaged):
+	// a ref may name it.
+	DropStagedPack(ctx context.Context, repo string, packOID model.OID) error
+	// StagedPacks lists the packs staged and not yet committed or dropped.
+	StagedPacks(ctx context.Context, repo string) ([]model.OID, error)
 }
 
 // PlacementStore is the per-repo replica target (docs/storage/ha.md §3/§6): 0 or a
@@ -226,6 +267,10 @@ type TimelineStore interface {
 	// ListAllTimelines enumerates every timeline of the repo across anchors
 	// (root view materialization input, docs/design/data-model.md §13).
 	ListAllTimelines(ctx context.Context, repo string) ([]model.Timeline, error)
+	// ListTimelineTips is ListAllTimelines with each timeline's state: the
+	// heads, bases and markers a view reads, in one call. Order is the
+	// same (anchor, then name).
+	ListTimelineTips(ctx context.Context, repo string) ([]model.TimelineTip, error)
 }
 
 // RepoStateReader is the read-only repository state the authorization policy
@@ -262,6 +307,19 @@ type ObjectLocation struct {
 type PackInfo struct {
 	PackOID model.OID `json:"pack_oid"`
 	Nodes   []string  `json:"nodes"` // holder node IDs, sorted
+	// GroupOID names the pack this one was cut from, and GroupSeq is its
+	// place in that pack; both are zero for a pack stored whole.
+	GroupOID model.OID `json:"group_oid,omitempty"`
+	GroupSeq int       `json:"group_seq,omitempty"`
+}
+
+// GroupChunk is one chunk of a block group as a clone reads it: its place
+// in the pack it was cut from, its holders, and what it copied in.
+type GroupChunk struct {
+	PackOID model.OID `json:"pack_oid"`
+	Seq     int       `json:"seq"`
+	Nodes   []string  `json:"nodes"`
+	Copies  []byte    `json:"copies,omitempty"`
 }
 
 // RepoInfo is repo registration info.
@@ -314,6 +372,8 @@ var (
 	ErrRepoExists      = fmt.Errorf("repo already exists")
 	ErrTimelineUnknown = fmt.Errorf("timeline unknown")
 	ErrPackNotFound    = fmt.Errorf("pack not found")
+	// ErrPackNotStaged: DropStagedPack met a pack that is the repository's.
+	ErrPackNotStaged = fmt.Errorf("pack is not staged")
 	// ErrRepoRenaming: a rename fence covers this name (docs/storage/storage.md §6b) — the
 	// caller retries; pushes surface it as a retryable failure so the client
 	// re-negotiates under the settled name.

@@ -61,8 +61,11 @@ func ddlSQLite() []string {
 	PRIMARY KEY(repo, anchor, name)
 )`,
 		`CREATE TABLE IF NOT EXISTS packs(
-	repo     TEXT NOT NULL,
-	pack_oid TEXT NOT NULL,
+	repo      TEXT NOT NULL,
+	pack_oid  TEXT NOT NULL,
+	group_oid TEXT NOT NULL DEFAULT '',
+	group_seq INTEGER NOT NULL DEFAULT 0,
+	copies    BLOB,
 	PRIMARY KEY(repo, pack_oid)
 )`,
 		`CREATE TABLE IF NOT EXISTS pack_nodes(
@@ -133,8 +136,11 @@ func ddlMySQL() []string {
 	PRIMARY KEY(repo, anchor, name)
 )`,
 		`CREATE TABLE IF NOT EXISTS packs(
-	repo     VARCHAR(190) NOT NULL,
-	pack_oid VARCHAR(64) NOT NULL,
+	repo      VARCHAR(190) NOT NULL,
+	pack_oid  VARCHAR(64) NOT NULL,
+	group_oid VARCHAR(64) NOT NULL DEFAULT '',
+	group_seq INTEGER NOT NULL DEFAULT 0,
+	copies    LONGBLOB,
 	PRIMARY KEY(repo, pack_oid)
 )`,
 		`CREATE TABLE IF NOT EXISTS pack_nodes(
@@ -205,8 +211,11 @@ func ddlPostgres() []string {
 	PRIMARY KEY(repo, anchor, name)
 )`,
 		`CREATE TABLE IF NOT EXISTS packs(
-	repo     TEXT NOT NULL,
-	pack_oid TEXT NOT NULL,
+	repo      TEXT NOT NULL,
+	pack_oid  TEXT NOT NULL,
+	group_oid TEXT NOT NULL DEFAULT '',
+	group_seq INTEGER NOT NULL DEFAULT 0,
+	copies    BYTEA,
 	PRIMARY KEY(repo, pack_oid)
 )`,
 		`CREATE TABLE IF NOT EXISTS pack_nodes(

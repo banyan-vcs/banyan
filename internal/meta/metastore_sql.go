@@ -147,9 +147,7 @@ func (s *SQLMetaStore) BeginRename(ctx context.Context, from, to string) error {
 		// only a DIFFERENT overlapping rename is refused. Completed renames
 		// (tombstones) never match: their source repo no longer exists.
 		q := txq(tx).Model(&renameFenceRow{}).Select("dst").Where("frm = ? AND done = 0", from).Limit(1)
-		if s.d.rowLock != "" {
-			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
+		q = s.locked(q)
 		var dst string
 		switch err := q.Row().Scan(&dst); {
 		case err == nil:
@@ -225,6 +223,36 @@ func (s *SQLMetaStore) SetDefaultBranch(ctx context.Context, repo string, branch
 		Where("name = ?", repo).Update("default_branch", branch).Error
 }
 
+// lockRepoRow is the locked existence check every fenced repo write shares:
+// the repo row is locked and must be there. On the MVCC backends two writers
+// to one repo take their turn on that lock; SQLite serializes writers on the
+// file lock, so a deferred tx is equally safe there.
+func (s *SQLMetaStore) lockRepoRow(tx *gorm.DB, repo string) error {
+	q := s.locked(txq(tx).Model(&repoRow{}).Select("1").Where("name = ?", repo).Limit(1))
+	var one int
+	switch err := q.Row().Scan(&one); {
+	case errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("%w: %s", ErrRepoNotFound, repo)
+	case err != nil:
+		return err
+	}
+	return nil
+}
+
+// updateRepoColumn is the fenced single-column update: the rename fence is
+// probed, the repo row is locked and must exist, then the column is set.
+func (s *SQLMetaStore) updateRepoColumn(ctx context.Context, repo, column string, value any) error {
+	return s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.ormFenceReject(tx, repo); err != nil {
+			return err
+		}
+		if err := s.lockRepoRow(tx, repo); err != nil {
+			return err
+		}
+		return txq(tx).Model(&repoRow{}).Where("name = ?", repo).Update(column, value).Error
+	})
+}
+
 // SetRepoParent re-homes a repo in the hierarchy (docs/design/data-model.md §14). The
 // ancestor walk and the UPDATE share one transaction whose chain reads take
 // row locks on the MVCC backends: two opposite-direction links racing each
@@ -236,28 +264,13 @@ func (s *SQLMetaStore) SetRepoParent(ctx context.Context, repo string, parent st
 		if err := s.ormFenceReject(tx, repo); err != nil {
 			return err
 		}
-		exists := func(name string) error {
-			q := txq(tx).Model(&repoRow{}).Select("1").Where("name = ?", name).Limit(1)
-			if s.d.rowLock != "" {
-				q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-			}
-			var one int
-			switch err := q.Row().Scan(&one); {
-			case errors.Is(err, sql.ErrNoRows):
-				return fmt.Errorf("%w: %s", ErrRepoNotFound, name)
-			default:
-				return err
-			}
-		}
-		if err := exists(repo); err != nil {
+		if err := s.lockRepoRow(tx, repo); err != nil {
 			return err
 		}
 		var walkErr error
 		if err := ValidateReparent(repo, parent, func(name string) (string, bool) {
 			q := txq(tx).Model(&repoRow{}).Select("parent").Where("name = ?", name).Limit(1)
-			if s.d.rowLock != "" {
-				q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-			}
+			q = s.locked(q)
 			var p string
 			switch err := q.Row().Scan(&p); {
 			case err == nil:
@@ -278,48 +291,14 @@ func (s *SQLMetaStore) SetRepoParent(ctx context.Context, repo string, parent st
 	})
 }
 
-// SetRepoDescription sets the display one-liner; the fence and existence
-// checks ride the same transaction shape as the hierarchy link.
+// SetRepoDescription sets the display one-liner; SetRepoOwner records the
+// repository owner. Both are the fenced column update.
 func (s *SQLMetaStore) SetRepoDescription(ctx context.Context, repo string, description string) error {
-	return s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := s.ormFenceReject(tx, repo); err != nil {
-			return err
-		}
-		q := txq(tx).Model(&repoRow{}).Select("1").Where("name = ?", repo).Limit(1)
-		if s.d.rowLock != "" {
-			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
-		var one int
-		switch err := q.Row().Scan(&one); {
-		case errors.Is(err, sql.ErrNoRows):
-			return fmt.Errorf("%w: %s", ErrRepoNotFound, repo)
-		case err != nil:
-			return err
-		}
-		return txq(tx).Model(&repoRow{}).Where("name = ?", repo).Update("description", description).Error
-	})
+	return s.updateRepoColumn(ctx, repo, "description", description)
 }
 
-// SetRepoOwner records the repository owner; the fence and existence checks
-// ride the same transaction shape as the description.
 func (s *SQLMetaStore) SetRepoOwner(ctx context.Context, repo string, owner string) error {
-	return s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := s.ormFenceReject(tx, repo); err != nil {
-			return err
-		}
-		q := txq(tx).Model(&repoRow{}).Select("1").Where("name = ?", repo).Limit(1)
-		if s.d.rowLock != "" {
-			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
-		var one int
-		switch err := q.Row().Scan(&one); {
-		case errors.Is(err, sql.ErrNoRows):
-			return fmt.Errorf("%w: %s", ErrRepoNotFound, repo)
-		case err != nil:
-			return err
-		}
-		return txq(tx).Model(&repoRow{}).Where("name = ?", repo).Update("owner", owner).Error
-	})
+	return s.updateRepoColumn(ctx, repo, "owner", owner)
 }
 
 func boolInt(b bool) int {
@@ -619,41 +598,47 @@ func (s *SQLMetaStore) PutPack(ctx context.Context, repo string, packOID model.O
 
 func (s *SQLMetaStore) GetPack(ctx context.Context, repo string, packOID model.OID) (PackInfo, error) {
 	orm := s.orm.WithContext(ctx)
-	var one int
-	switch err := orm.Model(&packRow{}).Select("1").
-		Where("repo = ? AND pack_oid = ?", repo, string(packOID)).Limit(1).Row().Scan(&one); {
-	case errors.Is(err, sql.ErrNoRows):
-		return PackInfo{}, fmt.Errorf("%w: %s/%s", ErrPackNotFound, repo, packOID)
-	case err != nil:
-		return PackInfo{}, err
-	}
 	var nodes []string
 	if err := orm.Model(&packNodeRow{}).
 		Where("repo = ? AND pack_oid = ?", repo, string(packOID)).
 		Order("node_id").Pluck("node_id", &nodes).Error; err != nil {
 		return PackInfo{}, err
 	}
-	return PackInfo{PackOID: packOID, Nodes: nodes}, nil
+	// Holders without a pack row: a staged pack, readable like any other —
+	// and without a group, which only a pack row carries. The copy record
+	// is not read here: PackGroup serves it, to the clones that need it.
+	var row packRow
+	live := orm.Model(&packRow{}).Select("repo", "pack_oid", "group_oid", "group_seq").
+		Where("repo = ? AND pack_oid = ?", repo, string(packOID)).Limit(1).Find(&row).Error == nil && row.PackOID != ""
+	if !live && len(nodes) == 0 {
+		return PackInfo{}, fmt.Errorf("%w: %s/%s", ErrPackNotFound, repo, packOID)
+	}
+	return PackInfo{PackOID: packOID, Nodes: nodes, GroupOID: model.OID(row.GroupOID), GroupSeq: row.GroupSeq}, nil
 }
 
 func (s *SQLMetaStore) ListPacks(ctx context.Context, repo string) ([]PackInfo, error) {
 	var rows []struct {
-		PackOID string `gorm:"column:pack_oid"`
-		NodeID  string `gorm:"column:node_id"`
+		PackOID  string `gorm:"column:pack_oid"`
+		NodeID   string `gorm:"column:node_id"`
+		GroupOID string `gorm:"column:group_oid"`
+		GroupSeq int    `gorm:"column:group_seq"`
 	}
 	err := s.orm.WithContext(ctx).Raw(
-		"SELECT p.pack_oid, n.node_id FROM packs p JOIN pack_nodes n ON p.repo = n.repo AND p.pack_oid = n.pack_oid WHERE p.repo = ?",
+		"SELECT p.pack_oid, n.node_id, p.group_oid, p.group_seq FROM packs p JOIN pack_nodes n ON p.repo = n.repo AND p.pack_oid = n.pack_oid WHERE p.repo = ?",
 		repo).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
-	byOID := map[model.OID][]string{}
+	byOID := map[model.OID]PackInfo{}
 	for _, r := range rows {
-		byOID[model.OID(r.PackOID)] = append(byOID[model.OID(r.PackOID)], r.NodeID)
+		p := byOID[model.OID(r.PackOID)]
+		p.PackOID, p.GroupOID, p.GroupSeq = model.OID(r.PackOID), model.OID(r.GroupOID), r.GroupSeq
+		p.Nodes = append(p.Nodes, r.NodeID)
+		byOID[p.PackOID] = p
 	}
 	out := make([]PackInfo, 0, len(byOID))
-	for packOID, nodes := range byOID {
-		out = append(out, PackInfo{PackOID: packOID, Nodes: nodes})
+	for _, p := range byOID {
+		out = append(out, p)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].PackOID < out[j].PackOID })
 	return out, nil
@@ -745,6 +730,197 @@ func (s *SQLMetaStore) SetPackNodes(ctx context.Context, repo string, packOID mo
 		}
 		return nil
 	})
+}
+
+// SetPackGroup names the pack a stored pack was cut from, its place in it
+// and what it copied in (docs/storage/distribution.md §4.2). The row goes
+// with the pack: a dropped pack's group needs no separate cleanup.
+func (s *SQLMetaStore) SetPackGroup(ctx context.Context, repo string, packOID, group model.OID, seq int, copies []byte) error {
+	return s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.ormFenceReject(tx, repo); err != nil {
+			return err
+		}
+		var one int
+		switch err := txq(tx).Model(&packRow{}).Select("1").
+			Where("repo = ? AND pack_oid = ?", repo, string(packOID)).Limit(1).Row().Scan(&one); {
+		case errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("%w: %s/%s", ErrPackNotFound, repo, packOID)
+		case err != nil:
+			return err
+		}
+		return txq(tx).Model(&packRow{}).
+			Where("repo = ? AND pack_oid = ?", repo, string(packOID)).
+			Updates(map[string]any{"group_oid": string(group), "group_seq": seq, "copies": copies}).Error
+	})
+}
+
+func (s *SQLMetaStore) PackGroup(ctx context.Context, repo string, group model.OID) ([]GroupChunk, error) {
+	var rows []struct {
+		PackOID  string `gorm:"column:pack_oid"`
+		GroupSeq int    `gorm:"column:group_seq"`
+		NodeID   string `gorm:"column:node_id"`
+		Copies   []byte `gorm:"column:copies"`
+	}
+	err := s.orm.WithContext(ctx).Raw(
+		"SELECT p.pack_oid, p.group_seq, n.node_id, p.copies FROM packs p JOIN pack_nodes n ON p.repo = n.repo AND p.pack_oid = n.pack_oid WHERE p.repo = ? AND p.group_oid = ? ORDER BY p.group_seq, n.node_id",
+		repo, string(group)).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	var out []GroupChunk
+	for _, r := range rows {
+		if len(out) == 0 || out[len(out)-1].Seq != r.GroupSeq {
+			out = append(out, GroupChunk{PackOID: model.OID(r.PackOID), Seq: r.GroupSeq, Copies: r.Copies})
+		}
+		out[len(out)-1].Nodes = append(out[len(out)-1].Nodes, r.NodeID)
+	}
+	return out, nil
+}
+
+// StagePack, CommitPack and DropStagedPack are a received pack's quarantine
+// (docs/storage/distribution.md §5). A staged pack is holders without a pack
+// row: readable by every request, invisible to the maintenance that walks
+// the pack table.
+func (s *SQLMetaStore) StagePack(ctx context.Context, repo string, packOID model.OID, objects []model.OID, nodes []string) (bool, error) {
+	if len(nodes) == 0 {
+		return false, fmt.Errorf("stagepack %s/%s: no nodes", repo, packOID)
+	}
+	err := s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.ormFenceReject(tx, repo); err != nil {
+			return err
+		}
+		var one int
+		switch err := txq(tx).Model(&repoRow{}).Select("1").Where("name = ?", repo).Limit(1).Row().Scan(&one); {
+		case errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("%w: %s", ErrRepoNotFound, repo)
+		case err != nil:
+			return err
+		}
+		holderRows := make([]packNodeRow, len(nodes))
+		for i, n := range nodes {
+			holderRows[i] = packNodeRow{Repo: repo, PackOID: string(packOID), NodeID: n}
+		}
+		if err := txq(tx).Clauses(clause.OnConflict{DoNothing: true}).
+			CreateInBatches(holderRows, sqlChunk).Error; err != nil {
+			return err
+		}
+		if len(objects) == 0 {
+			return nil
+		}
+		objRows := make([]objectRow, len(objects))
+		for i, o := range objects {
+			objRows[i] = objectRow{Repo: repo, OID: string(o), PackOID: string(packOID), NodeID: nodes[0]}
+		}
+		// Insert-ignore where PutPack upserts: an object the repository
+		// already locates keeps its row.
+		return txq(tx).Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(objRows, sqlChunk).Error
+	})
+	return true, err
+}
+
+func (s *SQLMetaStore) CommitPack(ctx context.Context, repo string, packOID model.OID, objects []model.OID) (owned bool, err error) {
+	err = s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.ormFenceReject(tx, repo); err != nil {
+			return err
+		}
+		var nodes []string
+		if err := txq(tx).Model(&packNodeRow{}).
+			Where("repo = ? AND pack_oid = ?", repo, string(packOID)).
+			Order("node_id").Pluck("node_id", &nodes).Error; err != nil {
+			return err
+		}
+		if len(nodes) == 0 {
+			return fmt.Errorf("%w: %s/%s: the staged pack is gone", ErrPackNotFound, repo, packOID)
+		}
+		live := false // committed already: a retried call keeps it as it is
+		switch err := txq(tx).Model(&packRow{}).Select("1").
+			Where("repo = ? AND pack_oid = ?", repo, string(packOID)).Limit(1).Row().Scan(new(int)); {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return err
+		default:
+			live = true
+		}
+		for start := 0; start < len(objects); start += sqlChunk {
+			batch := objects[start:min(start+sqlChunk, len(objects))]
+			// A row that points at another staged pack leaves it for this
+			// pack; one at a live pack stays, and so does the row staging
+			// already wrote for this one. Committing rewrites only what
+			// moved — the rows it does not touch are written once, at staging.
+			if derr := txq(tx).Where("repo = ? AND oid IN ? AND objects.pack_oid <> ? AND NOT EXISTS (SELECT 1 FROM packs p WHERE p.repo = objects.repo AND p.pack_oid = objects.pack_oid)",
+				repo, batch, string(packOID)).Delete(&objectRow{}).Error; derr != nil {
+				return derr
+			}
+			objRows := make([]objectRow, len(batch))
+			for i, o := range batch {
+				objRows[i] = objectRow{Repo: repo, OID: string(o), PackOID: string(packOID), NodeID: nodes[0]}
+			}
+			if ierr := txq(tx).Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(objRows, sqlChunk).Error; ierr != nil {
+				return ierr
+			}
+		}
+		if live {
+			owned = true
+			return nil
+		}
+		var n int64
+		if cerr := txq(tx).Model(&objectRow{}).
+			Where("repo = ? AND pack_oid = ?", repo, string(packOID)).Count(&n).Error; cerr != nil {
+			return cerr
+		}
+		if n == 0 {
+			// The repository already had every object: nothing names the
+			// pack. It is not the repository's, and no longer staged — the
+			// caller takes its bytes back.
+			return txq(tx).Where("repo = ? AND pack_oid = ?", repo, string(packOID)).Delete(&packNodeRow{}).Error
+		}
+		if perr := txq(tx).Clauses(clause.OnConflict{DoNothing: true}).
+			Create(&packRow{Repo: repo, PackOID: string(packOID)}).Error; perr != nil {
+			return perr
+		}
+		owned = true
+		return nil
+	})
+	return owned, err
+}
+
+func (s *SQLMetaStore) DropStagedPack(ctx context.Context, repo string, packOID model.OID) error {
+	return s.orm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.ormFenceReject(tx, repo); err != nil {
+			return err
+		}
+		var one int
+		switch err := txq(tx).Model(&packRow{}).Select("1").
+			Where("repo = ? AND pack_oid = ?", repo, string(packOID)).Limit(1).Row().Scan(&one); {
+		case err == nil:
+			return fmt.Errorf("%w: %s/%s", ErrPackNotStaged, repo, packOID)
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return err
+		}
+		for _, m := range []any{&objectRow{}, &packNodeRow{}} {
+			if err := txq(tx).Where("repo = ? AND pack_oid = ?", repo, string(packOID)).Delete(m).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *SQLMetaStore) StagedPacks(ctx context.Context, repo string) ([]model.OID, error) {
+	var oids []string
+	err := s.orm.WithContext(ctx).Raw(
+		"SELECT DISTINCT n.pack_oid FROM pack_nodes n LEFT JOIN packs p ON p.repo = n.repo AND p.pack_oid = n.pack_oid WHERE n.repo = ? AND p.pack_oid IS NULL",
+		repo).Scan(&oids).Error
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(oids)
+	out := make([]model.OID, len(oids))
+	for i, o := range oids {
+		out[i] = model.OID(o)
+	}
+	return out, nil
 }
 
 func (s *SQLMetaStore) SetPlacement(ctx context.Context, repo string, replicas int) error {
@@ -839,9 +1015,7 @@ func (s *SQLMetaStore) CASHead(ctx context.Context, tl model.Timeline, expected,
 		}
 		q := txq(tx).Model(&timelineRow{}).
 			Where("repo = ? AND anchor = ? AND name = ?", tl.Repo, string(tl.Anchor), tl.Name)
-		if s.d.rowLock != "" {
-			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
+		q = s.locked(q)
 		var row timelineRow
 		err := q.Take(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -949,6 +1123,25 @@ func (s *SQLMetaStore) ListAllTimelines(ctx context.Context, repo string) ([]mod
 	out := make([]model.Timeline, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, model.Timeline{Repo: repo, Anchor: model.AnchorPath(r.Anchor), Name: r.Name})
+	}
+	return out, nil
+}
+
+func (s *SQLMetaStore) ListTimelineTips(ctx context.Context, repo string) ([]model.TimelineTip, error) {
+	var rows []timelineRow
+	err := s.orm.WithContext(ctx).
+		Where("repo = ?", repo).
+		Order("anchor, name").Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.TimelineTip, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, model.TimelineTip{
+			Timeline: model.Timeline{Repo: repo, Anchor: model.AnchorPath(r.Anchor), Name: r.Name},
+			Head:     model.OID(r.Head),
+			Base:     model.OID(r.Base),
+		})
 	}
 	return out, nil
 }

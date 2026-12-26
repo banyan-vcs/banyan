@@ -2,12 +2,12 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"os"
-
-	"github.com/go-git/go-git/v5/plumbing/format/packfile"
+	"sync"
 
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/metrics"
@@ -72,6 +72,15 @@ type ObjectService struct {
 	// MemoMaxBytes ceiling still applies on top. 0 = the 200 MiB default;
 	// negative keeps the fixed packMemoMaxBytes cap.
 	FetchMemBudget int64
+
+	// ChunkThreshold is the pack size above which a received pack is cut
+	// into self-contained blocks at ingest (docs/storage/distribution.md
+	// §4.2), and ChunkBudget the size a block is laid out to — the copies
+	// that keep it self-contained can run a little past it. Zero keeps the
+	// defaults (defaultChunkThreshold, defaultChunkBudget); a negative
+	// threshold stores every pack whole.
+	ChunkThreshold int64
+	ChunkBudget    int64
 
 	packs   *packCache
 	synths  *synthStore
@@ -333,6 +342,23 @@ func (s *ObjectService) memoMax() int64 {
 	return decodedMemoMaxBytes
 }
 
+// chunkThreshold is the pack size chunking starts above: the setting when
+// it is set, the default otherwise. A negative setting stores every pack
+// whole.
+func (s *ObjectService) chunkThreshold() int64 {
+	if s.ChunkThreshold != 0 {
+		return s.ChunkThreshold
+	}
+	return defaultChunkThreshold
+}
+
+func (s *ObjectService) chunkBudget() int64 {
+	if s.ChunkBudget > 0 {
+		return s.ChunkBudget
+	}
+	return defaultChunkBudget
+}
+
 // IngestPack handles one pushed pack (docs/storage/storage.md §4 write path, docs/storage/ha.md §5):
 // decode → backend placement/persist (returns the CONFIRMED holder set C) →
 // metadata registration (registration is the fact) → build in-memory indexes.
@@ -382,70 +408,276 @@ func (s *ObjectService) IngestPack(ctx context.Context, repo string, packBytes [
 }
 
 // IngestPackFile ingests a spooled pack file — the large-push streaming
-// path (docs/storage/storage.md §4): ONE streaming scan (the Parser over the seekable file
-// with no storage, so object bodies never materialize — resident memory is
-// object-count metadata plus the bounded delta LRU) collects order/offsets/
-// crcs; the pack lands on storage via streaming copies (one independent
-// reader per replica); and nothing else is pre-warmed — the decoded-pack
-// cache stays cold and commit/tree indexes back-fill lazily on first touch
-// (CommitInfo/TreeEntries), so a multi-hundred-GB import costs the same
-// resident window as a small push.
+// path (docs/storage/storage.md §4): the bytes go from the spool to their
+// holders without this process parsing them, each holder writes the idx for
+// the copy it lands, and one idx read back names the objects to register
+// (placeSpool). Nothing is pre-warmed — the decoded-pack cache stays cold
+// and commit/tree indexes back-fill lazily on first touch (CommitInfo/
+// TreeEntries) — so a multi-hundred-GB import costs the same resident
+// window as a small push.
+//
+// The pack becomes the repository's at once. A push that still has policy
+// gates to pass stages instead (StagePackFile), so that a decline can take
+// the bytes back; this is for the callers with no gate behind them — an
+// import, a bundle — and for repack, whose merged pack must take over the
+// rows of the shards it replaces.
+//
+// It answers the received pack's checksum. A pack large enough to be cut
+// is registered as its chunks, named after it as their group.
 func (s *ObjectService) IngestPackFile(ctx context.Context, repo, path string, size int64) (model.OID, error) {
-	f, err := os.Open(path)
+	p, err := s.placeSpool(ctx, repo, path, size)
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
-	obs := &idxObserver{}
-	parser, err := packfile.NewParser(packfile.NewScanner(f), obs)
-	if err != nil {
-		return "", err
+	if p.empty {
+		return p.packOID, nil
 	}
-	checksum, err := parser.Parse()
-	if err != nil {
-		return "", fmt.Errorf("scan pack: %w", err)
-	}
-	// Shape gate (see IngestPack): one extra sequential pass over the
-	// freshly spooled file — page-cache hot — rejects a stream whose entry
-	// count overshoots its header before registration makes it load-bearing.
-	if serr := VerifyPackShapeStream(f, size); serr != nil {
-		return "", fmt.Errorf("scan pack: %w", serr)
-	}
-	if len(obs.order) == 0 {
-		// A zero-object pack is legal wire traffic: the client pushes refs
-		// whose objects the server already holds and git sends the empty
-		// pack anyway. Nothing to place or register.
-		return model.OID(checksum.String()), nil
-	}
-	packOID := model.OID(checksum.String())
-
-	var idxBytes []byte
-	if len(obs.offsets) == len(obs.order) {
-		if b, err := EncodeIdx(s.Algo, packOID, obs.offsets, obs.crcs); err == nil {
-			idxBytes = b
-		} else {
-			log.Printf("ingest %s: idx encode failed (skip): %v", repo, err)
+	for i, part := range p.parts {
+		if err := s.Meta.PutPack(ctx, repo, part.packOID, part.objects, part.holders); err != nil {
+			return "", err
 		}
+		// packOrder feeds ExactPackHit; the decoded-pack cache stays cold by
+		// design (see the doc note above).
+		s.packs.recordOrder(repo, part.packOID, part.objects)
+		if p.cut {
+			s.recordGroup(ctx, repo, part.packOID, p.packOID, i, part.copies)
+		}
+	}
+	mIngestPacks.With().Inc()
+	mIngestBytes.With().Add(size)
+	return p.packOID, nil
+}
+
+// recordGroup puts a landed chunk in its block group, with what it copied
+// in. A group that is not recorded costs the verbatim serve of the pack it
+// came from and nothing else: the chunks stay packs of their own.
+func (s *ObjectService) recordGroup(ctx context.Context, repo string, packOID, group model.OID, seq int, copies []byte) {
+	if err := s.Meta.SetPackGroup(ctx, repo, packOID, group, seq, copies); err != nil {
+		log.Printf("ingest %s: chunk %s of %s not recorded: %v", repo, packOID, group, err)
+	}
+}
+
+// placedPart is one pack after placement: what its registration needs. It
+// is the received pack, or one of the chunks of a pack too large to store
+// whole.
+type placedPart struct {
+	packOID model.OID
+	objects []model.OID // sorted, the order the idx keeps them in
+	holders []string    // the confirmed holders
+	// copies is a chunk's copy record (encodeCopies); nil for a whole pack.
+	copies []byte
+}
+
+// placedPack is a spooled pack after placement.
+type placedPack struct {
+	packOID model.OID // the received pack's checksum; a cut pack's chunks are named after it
+	key     string    // the storage key the parts were placed under
+	parts   []placedPart
+	// cut: the pack was cut, and parts are its chunks in their order.
+	cut bool
+	// empty: a zero-object pack. It is legal wire traffic — the client
+	// pushes refs whose objects the server already holds and git sends the
+	// empty pack anyway — with nothing to place or register.
+	empty bool
+}
+
+// placeSpool lands a spooled pack on its holders and answers what its
+// registration needs (docs/storage/distribution.md §4.2). The pack's
+// identity is its trailer, read off the end of the file. Its holders write
+// the idx from the bytes each of them lands — the hashes, offsets and crcs
+// are taken there, R times in parallel — and this process reads one idx back
+// and makes no pass over the bytes itself. A holder from before idx
+// building leaves the work here as it was: one pass over the pack writes
+// the idx, and it is sent to the holders that take it.
+//
+// A pack over the chunk threshold is cut first (placeChunks): one pass
+// over it finds the entry boundaries and it becomes several packs, each
+// placed as a pack of its own. A pack that does not cut — one that fits a
+// chunk, carries a base too heavy to copy, or is not a well-formed pack
+// at all — is stored whole as before.
+func (s *ObjectService) placeSpool(ctx context.Context, repo, path string, size int64) (placedPack, error) {
+	oid, empty, err := spoolOID(path, size, s.Algo)
+	if err != nil {
+		return placedPack{}, err
+	}
+	out := placedPack{packOID: oid, empty: empty}
+	if empty {
+		return out, nil
 	}
 	key, kerr := s.storeKey(ctx, repo)
 	if kerr != nil {
-		return "", kerr
+		return placedPack{}, kerr
+	}
+	out.key = key
+	if threshold := s.chunkThreshold(); threshold > 0 && size > threshold {
+		c, cut, cerr := cutSpool(path, size, s.Algo, oid, s.chunkBudget())
+		if cerr == nil {
+			defer c.f.Close()
+			return s.placeChunks(ctx, repo, key, c, cut)
+		}
+		if !errors.Is(cerr, errNotChunkable) {
+			// A malformed pack fails here the same way it fails on the
+			// holders: nothing is placed either way.
+			log.Printf("ingest %s: pack %s is stored whole: %v", repo, oid, cerr)
+		}
 	}
 	open := func() (io.ReadCloser, error) { return os.Open(path) }
-	confirmed, err := s.Backend.PutPackStream(ctx, key, packOID, size, open, idxBytes)
+	holders, idx, err := s.Backend.PutPackIndexed(ctx, key, oid, size, open)
 	if err != nil {
-		return "", err
+		return placedPack{}, err
 	}
-	s.packs.rememberSize(repo, packOID, size)
-	if err := s.Meta.PutPack(ctx, repo, packOID, obs.order, confirmed); err != nil {
-		return "", err
+	s.packs.rememberSize(repo, oid, size)
+	objects, err := s.placedObjects(ctx, repo, key, placedRef{oid, holders}, idx, func() (packIndex, error) {
+		return indexPackFile(path, size, s.Algo)
+	})
+	if err != nil {
+		return placedPack{}, err
 	}
-	// packOrder feeds ExactPackHit; the decoded-pack cache stays cold by
-	// design (see the doc note above).
-	s.packs.recordOrder(repo, packOID, obs.order)
-	mIngestPacks.With().Inc()
-	mIngestBytes.With().Add(size)
-	return packOID, nil
+	out.parts = []placedPart{{packOID: oid, objects: objects, holders: holders}}
+	return out, nil
+}
+
+// placedRef names a pack that was just placed, as the idx fallback needs
+// it: its checksum and the holders that confirmed it.
+type placedRef struct {
+	packOID model.OID
+	holders []string
+}
+
+// placedObjects reads the idx of a pack that was just placed and answers
+// the pack's objects. The idx is the one a holder built, when the holders
+// are from a release that builds one; otherwise build writes it here and
+// it is sent to the holders. The fallback is the gate too: the holders
+// landed the pack before anyone parsed it, so a pack no idx can be written
+// for is taken off them.
+func (s *ObjectService) placedObjects(ctx context.Context, repo, key string, ref placedRef, idx []byte, build func() (packIndex, error)) ([]model.OID, error) {
+	if idx == nil {
+		built, berr := build()
+		if berr != nil || built.packOID != ref.packOID || built.idxBytes == nil {
+			s.packs.forgetSize(repo, ref.packOID)
+			s.Backend.DeletePack(ctx, key, ref.packOID, ref.holders)
+			if berr == nil {
+				berr = fmt.Errorf("pack %s: no idx could be written", ref.packOID)
+			}
+			return nil, berr
+		}
+		s.Backend.PutPackIdx(ctx, key, ref.packOID, ref.holders, built.idxBytes)
+		idx = built.idxBytes
+	}
+	objects, oerr := idxOIDs(idx, s.Algo, ref.packOID)
+	if oerr != nil {
+		s.packs.forgetSize(repo, ref.packOID)
+		s.Backend.DeletePack(ctx, key, ref.packOID, ref.holders)
+		return nil, oerr
+	}
+	return objects, nil
+}
+
+// cutSpool makes the boundary pass over a spooled pack and lays out its
+// chunks: the cutter, kept open for the readers its chunks draw, and the
+// cut. A pack that does not cut answers an error wrapping errNotChunkable.
+func cutSpool(path string, size int64, algo model.HashAlgo, oid model.OID, budget int64) (*chunker, *chunkCut, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	c, err := newChunker(f, size, algo, oid)
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	cut, err := c.cut(budget, budget)
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	return c, cut, nil
+}
+
+// placeChunks lands a cut pack's chunks, a few at a time. Each chunk is a
+// placement of its own — its holders build its idx in parallel — so the
+// scan of one large pack is spread over the fleet as many small ones
+// (docs/storage/distribution.md §4.2 step 2). Nothing is registered here;
+// a chunk that fails takes the whole pack back with it.
+func (s *ObjectService) placeChunks(ctx context.Context, repo, key string, c *chunker, cut *chunkCut) (placedPack, error) {
+	parts := make([]placedPart, len(cut.chunks))
+	errs := make([]error, len(cut.chunks))
+	gate := make(chan struct{}, chunkWorkers)
+	var wg sync.WaitGroup
+	for i, ch := range cut.chunks {
+		wg.Add(1)
+		go func(i int, ch *chunk) {
+			defer wg.Done()
+			gate <- struct{}{}
+			defer func() { <-gate }()
+			parts[i], errs[i] = s.placeChunk(ctx, repo, key, c, ch)
+			if errs[i] == nil {
+				parts[i].copies = encodeCopies(ch, len(cut.chunks))
+			}
+		}(i, ch)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err == nil {
+			continue
+		}
+		for j, part := range parts {
+			if errs[j] == nil {
+				s.packs.forgetSize(repo, part.packOID)
+				s.Backend.DeletePack(ctx, key, part.packOID, part.holders)
+			}
+		}
+		return placedPack{}, fmt.Errorf("pack %s: chunk %d of %d: %w", cut.group, i, len(cut.chunks), err)
+	}
+	return placedPack{packOID: cut.group, key: key, parts: parts, cut: true}, nil
+}
+
+// placeChunk seals one chunk and places it like a whole pack (placeSpool):
+// its holders land it and build the idx from what they land, and the idx
+// read back names its objects.
+func (s *ObjectService) placeChunk(ctx context.Context, repo, key string, c *chunker, ch *chunk) (placedPart, error) {
+	if err := c.seal(ch); err != nil {
+		return placedPart{}, err
+	}
+	open := func() (io.ReadCloser, error) { return c.open(ch) }
+	holders, idx, err := s.Backend.PutPackIndexed(ctx, key, ch.oid, ch.size, open)
+	if err != nil {
+		return placedPart{}, err
+	}
+	s.packs.rememberSize(repo, ch.oid, ch.size)
+	objects, err := s.placedObjects(ctx, repo, key, placedRef{ch.oid, holders}, idx, func() (packIndex, error) {
+		return indexSpooledChunk(c, ch)
+	})
+	if err != nil {
+		return placedPart{}, err
+	}
+	return placedPart{packOID: ch.oid, objects: objects, holders: holders}, nil
+}
+
+// indexSpooledChunk writes a chunk out once and indexes the copy: the
+// indexer reads a file, and a chunk exists only as ranges of the spool.
+func indexSpooledChunk(c *chunker, ch *chunk) (packIndex, error) {
+	f, err := CreateSpool("banyan-chunk-*.pack")
+	if err != nil {
+		return packIndex{}, err
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	r, err := c.open(ch)
+	if err != nil {
+		f.Close()
+		return packIndex{}, err
+	}
+	n, cerr := io.Copy(f, r)
+	r.Close()
+	if cerr != nil {
+		f.Close()
+		return packIndex{}, cerr
+	}
+	if err := f.Close(); err != nil {
+		return packIndex{}, err
+	}
+	return indexPackFile(name, n, c.algo)
 }
 
 // ExactPackHit implements the hot-path whole-pack direct serve (docs/storage/storage.md §5):
@@ -533,8 +765,19 @@ func (s *ObjectService) CachedPackSize(ctx context.Context, repo string, packOID
 // packHolders resolves a pack's full holder set from the pack registry,
 // falling back to the single location hint when the pack is not registered
 // (should not happen — registration precedes visibility).
+//
+// The registry is a refs round trip, and the per-object read path asks once
+// per object: a pack over the whole-pack memo cap paid it for every object
+// it served (docs/storage/distribution.md §5). The answer is kept briefly
+// beside the locations — long enough for the reads that follow one locate,
+// short enough for holders that moved.
 func (s *ObjectService) packHolders(ctx context.Context, repo string, packOID model.OID, hint string) []string {
-	if info, err := s.Meta.GetPack(ctx, repo, packOID); err == nil {
+	if holders, ok := s.locs.holders(repo, packOID); ok {
+		return holders
+	}
+	info, err := s.Meta.GetPack(ctx, repo, packOID)
+	if err == nil {
+		s.locs.putHolders(repo, packOID, info.Nodes)
 		return info.Nodes
 	}
 	if hint != "" {
@@ -568,7 +811,10 @@ func (s *ObjectService) OpenPackStream(ctx context.Context, repo string, packOID
 // behind the full-clone budget (docs/operations/performance.md §6) and the hook payload's
 // repo_bytes field (docs/gateway/git-compat.md §7). Sizes are content-immutable and
 // probe-cached (ingest primes them), so after the first ask this is map
-// lookups over the pack registry.
+// lookups over the pack registry. A staged pack is not one of the
+// repository's and is not counted: it is not what a clone would transfer,
+// and it may still be taken back. The push that staged it adds the pack's
+// bytes to its own hook payload (StagedPack.PendingBytes).
 func (s *ObjectService) RepoBytes(ctx context.Context, repo string) (int64, error) {
 	packs, err := s.Meta.ListPacks(ctx, repo)
 	if err != nil {

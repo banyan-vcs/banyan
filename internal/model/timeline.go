@@ -77,6 +77,16 @@ type TimelineState struct {
 	Base OID `json:"base"`
 }
 
+// TimelineTip is one timeline of a repository with its state, the way a
+// listing answers it. Timeline alone is a key, so every caller that lists
+// timelines went on to read each one's head; a listing of tips answers
+// that in the same call.
+type TimelineTip struct {
+	Timeline
+	Head OID `json:"head"`
+	Base OID `json:"base"`
+}
+
 // RefName renders the git-visible ref of this timeline inside the (virtual) repo.
 func (t Timeline) RefName() string {
 	return "refs/heads/" + t.Name

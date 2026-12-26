@@ -103,6 +103,15 @@ func answered(err error, status int) bool {
 	return errors.As(err, &se) && se.status == status
 }
 
+// Heartbeat registers or refreshes one storage node in the refs health
+// table (docs/storage/ha.md §3); the node calls it on its own interval.
+func (c *RefsClient) Heartbeat(ctx context.Context, nodeID, addr string) error {
+	return c.post(ctx, "/internal/heartbeat", struct {
+		NodeID string `json:"node_id"`
+		Addr   string `json:"addr"`
+	}{nodeID, addr}, nil)
+}
+
 // HealthyNodes lists storage nodes currently eligible for placement.
 func (c *RefsClient) HealthyNodes(ctx context.Context) ([]NodeInfo, error) {
 	var out struct {
@@ -357,9 +366,59 @@ func (m *RemoteMeta) DropPack(ctx context.Context, repo string, packOID model.OI
 	return err
 }
 
+// StagePack stages a received pack. A refs service from before staging has
+// no such endpoint: for it the pack is registered outright, as every pack
+// used to be, and staged answers false — the caller settles nothing.
+// Gateways upgrade before refs (docs/storage/ha.md §9), so pushes go
+// through here until refs follows.
+func (m *RemoteMeta) StagePack(ctx context.Context, repo string, packOID model.OID, objects []model.OID, nodes []string) (bool, error) {
+	_, err := rpc(ctx, m.Refs, epStagePack, putPackReq{packReq{repo, packOID}, objects, nodes})
+	if err == nil {
+		return true, nil
+	}
+	if !answered(err, http.StatusNotFound) {
+		return false, err
+	}
+	return false, m.PutPack(ctx, repo, packOID, objects, nodes)
+}
+
+func (m *RemoteMeta) CommitPack(ctx context.Context, repo string, packOID model.OID, objects []model.OID) (bool, error) {
+	out, err := rpc(ctx, m.Refs, epCommitPack, commitPackReq{packReq{repo, packOID}, objects})
+	return out.Owned, err
+}
+
+func (m *RemoteMeta) DropStagedPack(ctx context.Context, repo string, packOID model.OID) error {
+	_, err := rpc(ctx, m.Refs, epDropStagedPack, packReq{repo, packOID})
+	return err
+}
+
+func (m *RemoteMeta) StagedPacks(ctx context.Context, repo string) ([]model.OID, error) {
+	out, err := rpc(ctx, m.Refs, epStagedPacks, repoReq{repo})
+	if answered(err, http.StatusNotFound) {
+		return nil, nil // a refs service from before staging has none
+	}
+	return out.Objects, err
+}
+
 func (m *RemoteMeta) SetPackNodes(ctx context.Context, repo string, packOID model.OID, nodes []string) error {
 	_, err := rpc(ctx, m.Refs, epSetPackNodes, setPackNodesReq{packReq{repo, packOID}, nodes})
 	return err
+}
+
+func (m *RemoteMeta) SetPackGroup(ctx context.Context, repo string, packOID, group model.OID, seq int, copies []byte) error {
+	_, err := rpc(ctx, m.Refs, epSetPackGroup, setPackGroupReq{packReq{repo, packOID}, group, seq, copies})
+	if answered(err, http.StatusNotFound) {
+		return nil // a refs service from before block groups has no endpoint
+	}
+	return err
+}
+
+func (m *RemoteMeta) PackGroup(ctx context.Context, repo string, group model.OID) ([]GroupChunk, error) {
+	out, err := rpc(ctx, m.Refs, epPackGroup, packGroupReq{repo, group})
+	if answered(err, http.StatusNotFound) {
+		return nil, nil // a refs service from before block groups has no endpoint
+	}
+	return out.Chunks, err
 }
 
 func (m *RemoteMeta) LocateObjects(ctx context.Context, repo string, oids []model.OID) (map[model.OID]ObjectLocation, error) {
@@ -403,6 +462,39 @@ func (m *RemoteMeta) ListTimelines(ctx context.Context, repo string, anchor mode
 func (m *RemoteMeta) ListAllTimelines(ctx context.Context, repo string) ([]model.Timeline, error) {
 	out, err := rpc(ctx, m.Refs, epListAllTimelines, repoReq{repo})
 	return out.Timelines, err
+}
+
+func (m *RemoteMeta) ListTimelineTips(ctx context.Context, repo string) ([]model.TimelineTip, error) {
+	out, err := rpc(ctx, m.Refs, epListTimelineTips, repoReq{repo})
+	if err == nil {
+		return out.Timelines, nil
+	}
+	if !answered(err, http.StatusNotFound) {
+		return nil, err
+	}
+	// A refs service from before the endpoint has the answer only the long
+	// way: name every timeline, then read each one. Upgrading gateways
+	// before refs goes through here until refs follows.
+	return m.timelineTipsOneByOne(ctx, repo)
+}
+
+func (m *RemoteMeta) timelineTipsOneByOne(ctx context.Context, repo string) ([]model.TimelineTip, error) {
+	all, err := m.ListAllTimelines(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.TimelineTip, 0, len(all))
+	for _, tl := range all {
+		st, terr := m.Timeline(ctx, tl)
+		if errors.Is(terr, ErrTimelineUnknown) {
+			continue // gone between the two reads: it is not in the listing now
+		}
+		if terr != nil {
+			return nil, terr
+		}
+		out = append(out, model.TimelineTip{Timeline: tl, Head: st.Head, Base: st.Base})
+	}
+	return out, nil
 }
 
 // --- placement ---

@@ -74,19 +74,7 @@ func (rs *repositoryService) CreateFork(ctx context.Context, req *gitalypb.Creat
 // BackupCustomHooks is the backup-sink spelling of GetCustomHooks: the
 // same tarball stream under the backup pipe's name.
 func (rs *repositoryService) BackupCustomHooks(req *gitalypb.BackupCustomHooksRequest, stream gitalypb.RepositoryService_BackupCustomHooksServer) error {
-	ctx := stream.Context()
-	name, err := rs.ExistingRepo(ctx, req.GetRepository())
-	if err != nil {
-		return err
-	}
-	data, found, err := rs.Meta.GetRepoBlob(ctx, name, kit.CustomHooksKey)
-	if err != nil {
-		return status.Error(codes.Internal, err.Error())
-	}
-	if !found || len(data) == 0 {
-		return nil
-	}
-	return kit.StreamBytes(data, func(p []byte) error {
+	return rs.streamCustomHooks(stream.Context(), req.GetRepository(), func(p []byte) error {
 		return stream.Send(&gitalypb.BackupCustomHooksResponse{Data: p})
 	})
 }
