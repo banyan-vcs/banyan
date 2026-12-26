@@ -7,7 +7,9 @@ import (
 	"log"
 	"math/rand"
 	"os"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/banyan-vcs/banyan/internal/clusterauth"
@@ -47,6 +49,9 @@ type ScatteredStore struct {
 	healthyAt  time.Time
 	clientsMu  sync.Mutex
 	clients    map[string]*NodeClient
+	// reads counts the whole-pack reads: each starts at the next of the
+	// block's holders (docs/storage/distribution.md §2).
+	reads atomic.Uint64
 }
 
 func NewScatteredStore(refs *meta.RefsClient, defaultR int, writeAcks string) *ScatteredStore {
@@ -164,7 +169,7 @@ func (s *ScatteredStore) PutPackIndexed(ctx context.Context, repo string, packOI
 // another pack is not one: the copy is left alone and the next holder read.
 func (s *ScatteredStore) PackIdx(ctx context.Context, repo string, packOID model.OID, holders []string) ([]byte, error) {
 	byID := s.healthyAddrs(ctx)
-	for _, id := range holders {
+	for _, id := range rotate(holders, s.reads.Add(1)) {
 		addr, ok := byID[id]
 		if !ok {
 			continue
@@ -207,6 +212,30 @@ func (s *ScatteredStore) healthyAddrs(ctx context.Context) map[string]string {
 		byID[n.ID] = n.Addr
 	}
 	return byID
+}
+
+// rotate answers a block's holders in the order to try them for one read,
+// starting at the k-th and wrapping around. Reads that all start at the
+// first holder put the whole of a hot block's load on one node while the
+// replicas beside it sat idle (docs/storage/distribution.md §2). Every
+// holder is still tried before a read fails.
+func rotate(holders []string, k uint64) []string {
+	if len(holders) < 2 {
+		return holders
+	}
+	start := int(k % uint64(len(holders)))
+	return append(append(make([]string, 0, len(holders)), holders[start:]...), holders[:start]...)
+}
+
+// whereToStart rotates a single-object read by the object's own name: the
+// same object keeps coming from the same holder, which then has it in its
+// page cache, and the objects of one pack spread over the holders.
+func whereToStart(oid model.OID) uint64 {
+	v, err := strconv.ParseUint(string(oid[:min(16, len(oid))]), 16, 64)
+	if err != nil {
+		return 0
+	}
+	return v
 }
 
 // place draws R healthy nodes and puts the pack on them in parallel through
@@ -269,11 +298,8 @@ func (s *ScatteredStore) OpenPack(ctx context.Context, repo string, packOID mode
 			return f, size, nil
 		}
 	}
-	byID := map[string]string{}
-	for _, n := range s.healthyNodes(ctx) {
-		byID[n.ID] = n.Addr
-	}
-	for _, id := range holders {
+	byID := s.healthyAddrs(ctx)
+	for _, id := range rotate(holders, s.reads.Add(1)) {
 		addr, ok := byID[id]
 		if !ok {
 			continue
@@ -366,11 +392,8 @@ func (s *ScatteredStore) PackSize(ctx context.Context, repo string, packOID mode
 			return size, nil
 		}
 	}
-	byID := map[string]string{}
-	for _, n := range s.healthyNodes(ctx) {
-		byID[n.ID] = n.Addr
-	}
-	for _, id := range holders {
+	byID := s.healthyAddrs(ctx)
+	for _, id := range rotate(holders, s.reads.Add(1)) {
 		addr, ok := byID[id]
 		if !ok {
 			continue
@@ -392,12 +415,9 @@ func (s *ScatteredStore) GetPack(ctx context.Context, repo string, packOID model
 	}
 	// Resolve holder IDs to addresses through the health view (dead holders
 	// may still be listed; their GET failing just falls through to the next).
-	byID := map[string]string{}
-	for _, n := range s.healthyNodes(ctx) {
-		byID[n.ID] = n.Addr
-	}
+	byID := s.healthyAddrs(ctx)
 	var lastErr error
-	for _, id := range holders {
+	for _, id := range rotate(holders, s.reads.Add(1)) {
 		addr, ok := byID[id]
 		if !ok {
 			continue
@@ -443,12 +463,9 @@ func (s *ScatteredStore) CheapPack(_ context.Context, repo string, packOID model
 // object instead of the whole pack. Any failure surfaces as an error; the
 // caller falls back to GetPack.
 func (s *ScatteredStore) GetObject(ctx context.Context, repo string, packOID, oid model.OID, holders []string, algo model.HashAlgo) (model.ObjectType, []byte, error) {
-	byID := map[string]string{}
-	for _, n := range s.healthyNodes(ctx) {
-		byID[n.ID] = n.Addr
-	}
+	byID := s.healthyAddrs(ctx)
 	var lastErr error
-	for _, id := range holders {
+	for _, id := range rotate(holders, whereToStart(oid)) {
 		addr, ok := byID[id]
 		if !ok {
 			continue
