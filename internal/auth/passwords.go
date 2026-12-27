@@ -12,7 +12,9 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
+	"strings"
 	"sync"
 	"time"
 
@@ -85,11 +87,11 @@ type credentialCache struct {
 }
 
 func (c *credentialCache) get(key [32]byte) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.entries == nil {
 		return false
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	exp, ok := c.entries[key]
 	if !ok {
 		return false
@@ -121,8 +123,48 @@ func (c *credentialCache) put(key [32]byte) {
 	c.entries[key] = now.Add(verifiedTTL)
 }
 
+// take hands other's entries over to c and leaves other empty. A snapshot
+// refreshed from the refs role keeps the credentials verified against the
+// one before it: the same user carries the same verifier until the password
+// changes, and a refresh every few seconds must not cost a bcrypt per
+// credential.
+func (c *credentialCache) take(other *credentialCache) {
+	other.mu.Lock()
+	defer other.mu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries = other.entries
+	other.entries = nil
+}
+
 func credKey(user, pass string) [32]byte {
 	return sha256.Sum256([]byte(user + "\x00" + pass))
+}
+
+// configPasswordOK checks a config user's password against what the policy
+// holds for the user. A verifier — the bcrypt hash a snapshot carries —
+// goes through the verified-credential cache, so the cost is one bcrypt per
+// credential and not per request; the password in the clear, which a policy
+// built in-process holds, is compared in constant time as it always was.
+func (p *StaticPolicy) configPasswordOK(user, want, pass string) bool {
+	if !isVerifier(want) {
+		return subtle.ConstantTimeCompare([]byte(pass), []byte(want)) == 1
+	}
+	key := credKey(user, pass)
+	if p.verified.get(key) {
+		return true
+	}
+	if !verifyPassword(want, pass) {
+		return false
+	}
+	p.verified.put(key)
+	return true
+}
+
+// isVerifier says whether a stored credential is a bcrypt hash rather than
+// a password in the clear.
+func isVerifier(stored string) bool {
+	return strings.HasPrefix(stored, "$2")
 }
 
 // identifyStored resolves HTTP Basic against the account table. The table

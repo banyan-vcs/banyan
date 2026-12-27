@@ -114,6 +114,12 @@ type Server struct {
 	// included. The automatic loop takes it or skips its tick; a manual
 	// call waits for the pass in front of it.
 	sweepMu sync.Mutex
+	// policyMu guards the snapshot served to gateways: built once per policy
+	// object — a bcrypt per config user — and rebuilt when the Policy field
+	// names another one.
+	policyMu   sync.Mutex
+	policyFor  *auth.StaticPolicy
+	policySnap *auth.StaticPolicy
 }
 
 func NewServer(ms meta.MetaStore, opt Options) *Server {
@@ -153,13 +159,28 @@ func (s *Server) Register(mux *http.ServeMux) {
 // hAuthzPolicy serves the cluster's policy snapshot for gateways
 // (docs/gateway/authorization.md §4): the refs role is the source of truth, RemotePolicy caches
 // this briefly. Cluster-internal surface, like the meta RPC beside it.
+// The snapshot carries each config user's verifier, never the password
+// (auth.StaticPolicy.Snapshot): what a gateway holds of the table must not
+// be enough to log in as anyone.
 func (s *Server) hAuthzPolicy(w http.ResponseWriter, _ *http.Request) {
 	if s.Policy == nil {
 		http.Error(w, "authorization disabled on this cluster", http.StatusNotFound)
 		return
 	}
+	s.policyMu.Lock()
+	snap := s.policySnap
+	if s.policyFor != s.Policy || snap == nil {
+		var err error
+		if snap, err = s.Policy.Snapshot(); err != nil {
+			s.policyMu.Unlock()
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		s.policySnap, s.policyFor = snap, s.Policy
+	}
+	s.policyMu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(s.Policy)
+	_ = json.NewEncoder(w).Encode(snap)
 }
 
 // hRepoOwner answers whether a user owns a repository

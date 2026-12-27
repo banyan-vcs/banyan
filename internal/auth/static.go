@@ -3,8 +3,8 @@ package auth
 import (
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -86,10 +86,37 @@ func (p *StaticPolicy) Identify(h *http.Request) Identity {
 		return id
 	}
 	want, known := p.Users[user]
-	if !known || subtle.ConstantTimeCompare([]byte(pass), []byte(want)) != 1 {
+	if !known || !p.configPasswordOK(user, want, pass) {
 		return Identity{}
 	}
 	return Identity{User: user, Name: user}
+}
+
+// Snapshot answers the policy as the refs role hands it to the gateways
+// (docs/gateway/authorization.md §4): the same policy with every config
+// user's password replaced by its verifier. The password belongs to the
+// configuration it was written in and to nothing downstream — not to the
+// wire between the roles, not to a gateway's memory. A gateway checks a
+// verifier the way it checks the account table; a policy built in-process
+// holds the passwords and compares them as it always did. The account
+// store never rides the snapshot, as before.
+func (p *StaticPolicy) Snapshot() (*StaticPolicy, error) {
+	snap := &StaticPolicy{
+		Admins:        p.Admins,
+		SubtreeAccess: p.SubtreeAccess,
+		Keys:          p.Keys,
+	}
+	if len(p.Users) > 0 {
+		snap.Users = make(map[string]string, len(p.Users))
+		for user, password := range p.Users {
+			verifier, err := HashPassword(password)
+			if err != nil {
+				return nil, fmt.Errorf("config user %s: %w", user, err)
+			}
+			snap.Users[user] = verifier
+		}
+	}
+	return snap, nil
 }
 
 // basicAuth splits a Basic header into its two halves. ok is false
