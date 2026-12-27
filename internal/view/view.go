@@ -171,6 +171,68 @@ func Touching(anchor, scope model.AnchorPath) bool {
 	return isStrictlyBelow(anchor, scope) || isStrictlyBelow(scope, anchor)
 }
 
+// SubtreeNames lists the branches a subtree advertises, in the reading's
+// order: the root's first, then the directory's own
+// (docs/design/subtree-parity.md §2). Auxiliary refs and the woven family
+// are not branches.
+func SubtreeNames(tips *Tips, scope model.AnchorPath) []string {
+	var names []string
+	seen := map[string]bool{}
+	for _, tl := range tips.Timelines() {
+		if seen[tl.Name] || strings.HasPrefix(tl.Name, "refs/") || IsWovenFamily(tl.Anchor) {
+			continue
+		}
+		if tl.Anchor == model.RootAnchor || tl.Anchor == scope {
+			seen[tl.Name] = true
+			names = append(names, tl.Name)
+		}
+	}
+	return names
+}
+
+// SubtreeHeads answers each named branch's view head at the directory. A
+// root branch that no timeline touches there — neither the directory's own
+// nor a directory's above or below it — is its root history's projection,
+// nothing more; those come from the shared derivation in one go, the
+// persisted rows where they stand and else one walk over the union of the
+// branches, so what the branches share they pay for once
+// (docs/design/subtree-parity.md §8). Everything else weaves: the branches
+// with timelines folded in, and the directory's own. A branch the derivation
+// left out weaves too, and fails the listing there if it must. The git
+// advertisement and the JSON listing both read it.
+func (s *Service) SubtreeHeads(ctx context.Context, repo string, scope model.AnchorPath, names []string, tips *Tips) (map[string]model.OID, error) {
+	dir := strings.TrimPrefix(string(scope), "/")
+	folded := map[string]bool{}
+	for _, tl := range tips.Timelines() {
+		if tl.Anchor != model.RootAnchor && !IsWovenFamily(tl.Anchor) &&
+			Touching(tl.Anchor, scope) && !tips.Head(repo, tl.Anchor, tl.Name).IsZero() {
+			folded[tl.Name] = true
+		}
+	}
+	roots := map[string]model.OID{}
+	for _, name := range names {
+		if !folded[name] {
+			if root := tips.Head(repo, model.RootAnchor, name); !root.IsZero() {
+				roots[name] = root
+			}
+		}
+	}
+	shared := s.HeadsForMany(ctx, repo, roots, []string{dir}, tips)
+	heads := make(map[string]model.OID, len(names))
+	for _, name := range names {
+		if m, ok := shared[name]; ok {
+			heads[name] = m[dir]
+			continue
+		}
+		head, _, herr := s.SubtreeHeadFrom(ctx, repo, scope, name, tips)
+		if herr != nil {
+			return nil, fmt.Errorf("branch %s: %w", name, herr)
+		}
+		heads[name] = head
+	}
+	return heads, nil
+}
+
 // subtreeTip computes and caches the combined subtree head: projection chain
 // plus local timeline merged by the descendant rule. A pure function of
 // (rootLocal, localTip) — deterministic, recomputable after restart.

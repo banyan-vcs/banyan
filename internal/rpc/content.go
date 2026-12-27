@@ -420,7 +420,19 @@ func (s *Server) handleRefs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		branch := strings.TrimPrefix(req.Name, "refs/heads/")
-		if !s.requirePush(w, r, req.Repo, "", branch) {
+		// A subtree's write is judged at the directory's anchor — the rule
+		// composed for it, the root's reaching down
+		// (docs/design/branch-protection.md §12).
+		anchor := model.RootAnchor
+		if req.Sub != "" {
+			ap, perr := model.ParseAnchorPath(req.Sub)
+			if perr != nil {
+				writeErr(w, http.StatusBadRequest, "INVALID_ARG", perr.Error())
+				return
+			}
+			anchor = ap
+		}
+		if !s.requirePush(w, r, req.Repo, req.Sub, branch) {
 			return
 		}
 		// The same judgement the git wire makes of a push
@@ -439,9 +451,10 @@ func (s *Server) handleRefs(w http.ResponseWriter, r *http.Request) {
 			}
 			// The ancestry test is work a timeline under a rule alone needs;
 			// the git wire asks it the same way — and refuses the write the
-			// same way when the advertised tip cannot be read.
+			// same way when the advertised tip cannot be read. A subtree's
+			// write creates or deletes; there is no rewind to test.
 			var rewind bool
-			if _, ruled := rules.Effective(model.RootAnchor, branch); ruled {
+			if _, ruled := rules.Effective(anchor, branch); ruled && anchor == model.RootAnchor {
 				rewound, terr := s.Views.Rewinds(r.Context(), req.Repo, branch, req.New)
 				if terr != nil {
 					writeServiceErr(w, terr)
@@ -449,10 +462,10 @@ func (s *Server) handleRefs(w http.ResponseWriter, r *http.Request) {
 				}
 				rewind = rewound
 			}
-			reason, ruled := s.rulesRefusal(r, rules, req.Repo, model.RootAnchor, branch,
+			reason, ruled := s.rulesRefusal(r, rules, req.Repo, anchor, branch,
 				meta.Write{Rewind: rewind, Delete: req.New.IsZero()})
 			if reason != "" {
-				s.refuseRule(w, req.Repo, req.Name, model.RootAnchor, branch, reason)
+				s.refuseRule(w, req.Repo, req.Name, anchor, branch, reason)
 				return
 			}
 			if ruled {

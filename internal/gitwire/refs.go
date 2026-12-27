@@ -2,7 +2,6 @@ package gitwire
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"sync"
 
@@ -257,25 +256,17 @@ func (s *Server) subtreeBranchName(ctx context.Context, repo string) string {
 // there. A branch whose view at the path is empty is left out — the path
 // never existed in its history — and HEAD points at the default branch. The
 // reading is taken once for every branch, and a view that cannot be woven
-// fails the advertisement the way the root's does.
+// fails the advertisement the way the root's does. The names and the heads
+// are the view's (view.SubtreeNames, view.SubtreeHeads): the JSON listing
+// reads the same two.
 func (s *Server) resolveSubtreeRefs(ctx context.Context, vr VirtualRepo, defaultBranch string) ([]Ref, error) {
 	tips, err := s.tips(ctx, vr.Repo)
 	if err != nil {
 		return nil, err
 	}
-	var names []string // root branches first, then the directory's own — the reading's order
-	seen := map[string]bool{}
-	for _, tl := range tips.Timelines() {
-		if seen[tl.Name] || strings.HasPrefix(tl.Name, "refs/") || view.IsWovenFamily(tl.Anchor) {
-			continue
-		}
-		if tl.Anchor == model.RootAnchor || tl.Anchor == vr.Sub {
-			seen[tl.Name] = true
-			names = append(names, tl.Name)
-		}
-	}
+	names := view.SubtreeNames(tips, vr.Sub)
 	refs := make([]Ref, 0, len(names)+1)
-	heads, err := s.subtreeHeads(ctx, vr, names, tips)
+	heads, err := s.Views.SubtreeHeads(ctx, vr.Repo, vr.Sub, names, tips)
 	if err != nil {
 		return nil, err
 	}
@@ -288,47 +279,4 @@ func (s *Server) resolveSubtreeRefs(ctx context.Context, vr VirtualRepo, default
 		}
 	}
 	return refs, nil
-}
-
-// subtreeHeads answers each named branch's view head at the directory. A
-// root branch that no timeline touches there — neither the directory's own
-// nor a directory's above or below it — is its root history's projection,
-// nothing more; those come from the shared derivation in one go, the
-// persisted rows where they stand and else one walk over the union of the
-// branches, so what the branches share they pay for once
-// (docs/design/subtree-parity.md §8). Everything else weaves: the branches
-// with timelines folded in, and the directory's own. A branch the derivation
-// left out weaves too, and fails the advertisement there if it must.
-func (s *Server) subtreeHeads(ctx context.Context, vr VirtualRepo, names []string, tips *view.Tips) (map[string]model.OID, error) {
-	scope := vr.Sub
-	dir := strings.TrimPrefix(string(scope), "/")
-	folded := map[string]bool{}
-	for _, tl := range tips.Timelines() {
-		if tl.Anchor != model.RootAnchor && !view.IsWovenFamily(tl.Anchor) &&
-			view.Touching(tl.Anchor, scope) && !tips.Head(vr.Repo, tl.Anchor, tl.Name).IsZero() {
-			folded[tl.Name] = true
-		}
-	}
-	roots := map[string]model.OID{}
-	for _, name := range names {
-		if !folded[name] {
-			if root := tips.Head(vr.Repo, model.RootAnchor, name); !root.IsZero() {
-				roots[name] = root
-			}
-		}
-	}
-	shared := s.Views.HeadsForMany(ctx, vr.Repo, roots, []string{dir}, tips)
-	heads := make(map[string]model.OID, len(names))
-	for _, name := range names {
-		if m, ok := shared[name]; ok {
-			heads[name] = m[dir]
-			continue
-		}
-		head, _, herr := s.Views.SubtreeHeadFrom(ctx, vr.Repo, scope, name, tips)
-		if herr != nil {
-			return nil, fmt.Errorf("branch %s: %w", name, herr)
-		}
-		heads[name] = head
-	}
-	return heads, nil
 }

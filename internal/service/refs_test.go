@@ -177,3 +177,97 @@ func TestUpdateRefCheckedNeedsForceForDefault(t *testing.T) {
 	require.NoError(t, s.UpdateRef(ctx, RefUpdate{Repo: "r", Name: "refs/heads/dev", Old: h1}))
 	require.Empty(t, refsOf(t, s, "r"))
 }
+
+// A directory's branches are on the ref API as they are on the git wire
+// (docs/design/subtree-parity.md §5). The listing answers every branch's
+// view at the path — it answered HEAD and the default branch alone. The
+// write creates and deletes the branches the root does not have, by the head
+// the listing advertised; a name the root has is the whole repository's.
+func TestASubtreesBranchesAreOnTheRefAPI(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	main, _ := commitRoot(t, s, "r", map[string]string{"README": "one", "lib/a.txt": "a-v1"})
+	// The directory commits on main: its view at the path is more than the
+	// projection of the root's history.
+	putFiles(t, s, "r", map[string]string{"a.txt": "a-v2"})
+	libMain, _, _, err := s.viewHead(ctx, "r", "/lib", "main")
+	require.NoError(t, err)
+	res, err := s.CreateCommit(ctx, CommitRequest{
+		Repo: "r", Sub: "/lib", Base: libMain, Message: "in lib",
+		Changes: changesFor(map[string]string{"a.txt": "a-v2"}),
+	})
+	require.NoError(t, err)
+	libMain, _, _, err = s.viewHead(ctx, "r", "/lib", "main")
+	require.NoError(t, err)
+	require.Equal(t, res.Head, libMain)
+	libRefs := func() map[string]model.OID {
+		refs, err := s.ListRefs(ctx, "r", "/lib")
+		require.NoError(t, err)
+		out := map[string]model.OID{}
+		for _, r := range refs {
+			out[r.Name] = r.Head
+		}
+		return out
+	}
+
+	// A branch of the directory's own is created at the head the listing
+	// showed, forked from the default branch's root-local head.
+	require.NoError(t, s.UpdateRefChecked(ctx, RefUpdate{Repo: "r", Sub: "/lib", Name: "refs/heads/topic", New: libMain}))
+	st, err := s.Meta.Timeline(ctx, model.Timeline{Repo: "r", Anchor: "/lib", Name: "topic"})
+	require.NoError(t, err)
+	require.Equal(t, libMain, st.Head)
+	require.Equal(t, main, st.Base, "the base is the default branch's root-local head")
+	refs := libRefs()
+	require.Equal(t, libMain, refs["HEAD"], "HEAD is the default branch's view")
+	require.Equal(t, libMain, refs["refs/heads/main"])
+	require.Equal(t, libMain, refs["refs/heads/topic"], "the directory's own branch is listed")
+
+	// A root branch is listed by its view at the path, and is not the
+	// directory's to write: created or deleted, the answer is SHARED_BRANCH.
+	require.NoError(t, s.UpdateRefChecked(ctx, RefUpdate{Repo: "r", Name: "refs/heads/feature", New: main}))
+	projMain, _, _, err := s.viewHead(ctx, "r", "/lib", "feature")
+	require.NoError(t, err)
+	require.NotEqual(t, libMain, projMain, "the projection alone, none of the directory's commit")
+	require.Equal(t, projMain, libRefs()["refs/heads/feature"])
+	for _, req := range []RefUpdate{
+		{Repo: "r", Sub: "/lib", Name: "refs/heads/feature", New: main},
+		{Repo: "r", Sub: "/lib", Name: "refs/heads/feature", Old: projMain},
+		{Repo: "r", Sub: "/lib", Name: "refs/heads/main", Old: libMain},
+	} {
+		var shared *ErrSharedBranch
+		require.ErrorAs(t, s.UpdateRefChecked(ctx, req), &shared, "%+v", req)
+		require.Equal(t, req.Name, shared.Ref)
+	}
+	code, data := Translate(&ErrSharedBranch{Repo: "r", Sub: "/lib", Ref: "refs/heads/feature"})
+	require.Equal(t, "SHARED_BRANCH", code)
+	require.Equal(t, map[string]string{"repo": "r", "sub": "/lib", "ref": "refs/heads/feature"}, data)
+
+	// A name that stands is not created over, with or without a tip named;
+	// a move is not this door's; the system write moves it anyway.
+	var moved *ErrRefMoved
+	require.ErrorAs(t, s.UpdateRefChecked(ctx, RefUpdate{Repo: "r", Sub: "/lib", Name: "refs/heads/topic", New: projMain}), &moved)
+	require.Equal(t, libMain, moved.Current)
+	require.ErrorAs(t, s.UpdateRefChecked(ctx, RefUpdate{Repo: "r", Sub: "/lib", Name: "refs/heads/late", Old: main, New: main}), &moved)
+	require.Empty(t, moved.Current, "nothing of that name stands")
+	require.ErrorAs(t, s.UpdateRefChecked(ctx, RefUpdate{Repo: "r", Sub: "/lib", Name: "refs/heads/topic", Old: libMain, New: projMain}), &moved)
+	require.NoError(t, s.UpdateRef(ctx, RefUpdate{Repo: "r", Sub: "/lib", Name: "refs/heads/topic", Old: libMain, New: projMain}))
+	st, err = s.Meta.Timeline(ctx, model.Timeline{Repo: "r", Anchor: "/lib", Name: "topic"})
+	require.NoError(t, err)
+	require.Equal(t, projMain, st.Head)
+
+	// Deletion is by the advertised head too: a stale one is refused and
+	// the branch stands; the right one takes the timeline with it.
+	topic := model.Timeline{Repo: "r", Anchor: "/lib", Name: "topic"}
+	require.ErrorAs(t, s.UpdateRefChecked(ctx, RefUpdate{Repo: "r", Sub: "/lib", Name: "refs/heads/topic", Old: libMain}), &moved)
+	require.Equal(t, projMain, moved.Current)
+	require.NoError(t, s.UpdateRefChecked(ctx, RefUpdate{Repo: "r", Sub: "/lib", Name: "refs/heads/topic", Old: projMain}))
+	_, err = s.Meta.Timeline(ctx, topic)
+	require.ErrorIs(t, err, meta.ErrTimelineUnknown)
+	_, listed := libRefs()["refs/heads/topic"]
+	require.False(t, listed)
+
+	// A subtree has branches only.
+	require.Error(t, s.UpdateRefChecked(ctx, RefUpdate{Repo: "r", Sub: "/lib", Name: "refs/tags/v1", New: main}))
+	_, err = s.Meta.Timeline(ctx, model.Timeline{Repo: "r", Anchor: "/lib", Name: "refs/tags/v1"})
+	require.ErrorIs(t, err, meta.ErrTimelineUnknown)
+}

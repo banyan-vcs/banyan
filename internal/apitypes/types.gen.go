@@ -1518,6 +1518,9 @@ type UpdateRefRequest struct {
 	// Old The head the client read in ListRefs: a branch's woven root view, an auxiliary ref's stored head. Zero means the ref must not exist yet. Zero is the empty string or the all-zero OID of the repository's hash.
 	Old  string `json:"old"`
 	Repo string `json:"repo"`
+
+	// Sub A subtree path such as /a/b: the write is the subtree's own. It creates a branch the root does not have (new is a commit of the subtree view, such as a listing's head; old is zero) or deletes one; the head of a subtree's branch moves by push or commit, not here. Empty is the root repository.
+	Sub *string `json:"sub,omitempty"`
 }
 
 // WebErrorResponse WebErrorResponse is the web tier's error envelope: {"error": "<message>"}.
@@ -1609,7 +1612,7 @@ type ContentServiceGetObjectParams struct {
 type RefServiceListRefsParams struct {
 	Repo string `form:"repo" json:"repo"`
 
-	// Sub A subtree path such as /a/b: lists that subtree view's heads only. Empty is the root repository.
+	// Sub A subtree path such as /a/b: the subtree's branches — each root branch's view at the path, and each branch of the subtree's own that the root does not have. Empty is the root repository.
 	Sub *string `form:"sub,omitempty" json:"sub,omitempty"`
 }
 

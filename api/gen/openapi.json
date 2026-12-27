@@ -2503,7 +2503,7 @@
             }
           },
           {
-            "description": "A subtree path such as /a/b: lists that subtree view's heads only. Empty is the root repository.",
+            "description": "A subtree path such as /a/b: the subtree's branches — each root branch's view at the path, and each branch of the subtree's own that the root does not have. Empty is the root repository.",
             "in": "query",
             "name": "sub",
             "schema": {
@@ -2600,7 +2600,7 @@
                 }
               }
             },
-            "description": "CONFLICT_REF_CAS: the ref is not at old. data.head carries its current head, empty when the ref does not exist."
+            "description": "CONFLICT_REF_CAS: the ref is not at old. data.head carries its current head, empty when the ref does not exist. SHARED_BRANCH: sub names a subtree and the root has a branch of that name; it is the whole repository's, and the subtree's write does not touch it. data carries the repository, the subtree and the ref."
           },
           "default": {
             "content": {
@@ -2618,7 +2618,7 @@
             "basic": []
           }
         ],
-        "summary": "Create, move or delete one ref by compare-and-swap. old must equal the head ListRefs last answered; a moved ref is a conflict, never a silent overwrite. Creating a branch needs no commit of its own: point it at a commit the repository already holds. Deleting the default branch takes force; so does a rewrite or a deletion on a branch under a rule.",
+        "summary": "Create, move or delete one ref by compare-and-swap. old must equal the head ListRefs last answered; a moved ref is a conflict, never a silent overwrite. Creating a branch needs no commit of its own: point it at a commit the repository already holds. Deleting the default branch takes force; so does a rewrite or a deletion on a branch under a rule. With sub the write is a subtree's own: a branch the root does not have is created or deleted, and a name the root has is SHARED_BRANCH.",
         "tags": [
           "Refs"
         ]
@@ -8780,6 +8780,10 @@
             "type": "string"
           },
           "repo": {
+            "type": "string"
+          },
+          "sub": {
+            "description": "A subtree path such as /a/b: the write is the subtree's own. It creates a branch the root does not have (new is a commit of the subtree view, such as a listing's head; old is zero) or deletes one; the head of a subtree's branch moves by push or commit, not here. Empty is the root repository.",
             "type": "string"
           }
         },
