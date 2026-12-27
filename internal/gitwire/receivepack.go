@@ -393,6 +393,12 @@ func (s *Server) applyPushUpdates(ctx context.Context, id auth.Identity, vr Virt
 				writeNG(out, u.Name, err.Error())
 				continue
 			}
+			// The branch's woven family and cached views describe a chain
+			// that is gone; a branch born again under this name is not
+			// answered with them (T248, docs/design/subtree-parity.md §3).
+			if ferr := s.Views.ForgetBranch(ctx, vr.Repo, name); ferr != nil {
+				log.Printf("receive-pack %s: /%s deleted, woven reset failed: %v", vr.Repo, name, ferr)
+			}
 			_ = WritePacket(out, []byte("ok "+u.Name+"\n"))
 			applied = append(applied, u)
 			continue
