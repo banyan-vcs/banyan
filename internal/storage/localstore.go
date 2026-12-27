@@ -32,6 +32,36 @@ type LocalShardStore struct {
 	// deleted by GC leave a harmless memory-only entry until eviction.
 	idxMu  sync.Mutex
 	idxLRU *byteLRU[idxKey, *PackIndex]
+
+	// gates holds one read-write lock per storage key (gate): the writes
+	// under a key against the two operations that take its directory away.
+	gateMu sync.Mutex
+	gates  map[string]*sync.RWMutex
+}
+
+// gate is a storage key's read-write lock. Every write under the key holds
+// it shared for the write's length; DeleteRepo and RenameRepo, which take
+// the key's whole directory, hold it exclusive. A removal that walks a
+// tree a writer is still dropping files into fails — "directory not empty"
+// on Linux — and that writer is no stranger: a push answers before the
+// view warm-up it triggered has landed its materialization, so a
+// repository removed right after a push met exactly that. A writer that
+// starts after the removal recreates the directory under a key the
+// registry no longer resolves; the sweep reclaims it (docs/storage/ha.md
+// §8.7). Readers take nothing: on Linux an open file does not hold its
+// directory, and a read that outlives its repository fails on its own.
+func (l *LocalShardStore) gate(key string) *sync.RWMutex {
+	l.gateMu.Lock()
+	defer l.gateMu.Unlock()
+	if l.gates == nil {
+		l.gates = map[string]*sync.RWMutex{}
+	}
+	g := l.gates[key]
+	if g == nil {
+		g = &sync.RWMutex{}
+		l.gates[key] = g
+	}
+	return g
 }
 
 // idxKey identifies one decoded index: the pack it belongs to (immutable
@@ -132,6 +162,9 @@ func landAtomic(p string, data []byte) error {
 
 // PutPack persists raw pack bytes and idx v2 (pack only when idx is empty).
 func (l *LocalShardStore) PutPack(repo string, packOID model.OID, packBytes, idxBytes []byte) error {
+	g := l.gate(repo)
+	g.RLock()
+	defer g.RUnlock()
 	if err := landAtomic(l.packPath(repo, packOID), packBytes); err != nil {
 		return err
 	}
@@ -139,6 +172,15 @@ func (l *LocalShardStore) PutPack(repo string, packOID model.OID, packBytes, idx
 		return landAtomic(l.idxPath(repo, packOID), idxBytes)
 	}
 	return nil
+}
+
+// PutIdx lands a pack's idx beside the pack (the local backend's
+// PutPackIdx: an idx the caller wrote itself).
+func (l *LocalShardStore) PutIdx(repo string, packOID model.OID, idxBytes []byte) error {
+	g := l.gate(repo)
+	g.RLock()
+	defer g.RUnlock()
+	return landAtomic(l.idxPath(repo, packOID), idxBytes)
 }
 
 // GetPackBytes reads raw pack bytes, trailer-verified: a bad disk surfaces
@@ -162,6 +204,9 @@ func (l *LocalShardStore) GetPackBytes(repo string, packOID model.OID) ([]byte, 
 // crash mid-write can never truncate a registered pack); idx lands after
 // the pack so a crash mid-write leaves at most a pack without its idx.
 func (l *LocalShardStore) PutPackStream(repo string, packOID model.OID, size int64, open func() (io.ReadCloser, error), idxBytes []byte) error {
+	g := l.gate(repo)
+	g.RLock()
+	defer g.RUnlock()
 	p := l.packPath(repo, packOID)
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
@@ -203,6 +248,9 @@ func (l *LocalShardStore) PutPackStream(repo string, packOID model.OID, size int
 // rename — the whole pack never transits memory. size cross-checks the copy
 // when positive (a set Content-Length).
 func (l *LocalShardStore) ReceivePack(repo string, packOID model.OID, size int64, r io.Reader, idxBytes []byte) error {
+	g := l.gate(repo)
+	g.RLock()
+	defer g.RUnlock()
 	p := l.packPath(repo, packOID)
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
@@ -246,6 +294,9 @@ func (l *LocalShardStore) ReceivePack(repo string, packOID model.OID, size int64
 // only ever landed after its pack, so one that arrives alone is a caller's
 // mistake and not a file to keep. size cross-checks the copy when positive.
 func (l *LocalShardStore) ReceiveIdx(repo string, packOID model.OID, size int64, r io.Reader) error {
+	g := l.gate(repo)
+	g.RLock()
+	defer g.RUnlock()
 	if _, err := os.Stat(l.packPath(repo, packOID)); err != nil {
 		return fmt.Errorf("idx %s: pack not landed", packOID)
 	}
@@ -316,6 +367,9 @@ func (l *LocalShardStore) ReadIdx(repo string, packOID model.OID) ([]byte, error
 // a pass. The pass must find the pack's own checksum at its end: a file
 // that is not the pack it is named after gets no idx.
 func (l *LocalShardStore) BuildIdx(repo string, packOID model.OID) ([]byte, error) {
+	g := l.gate(repo)
+	g.RLock()
+	defer g.RUnlock()
 	if idx, err := os.ReadFile(l.idxPath(repo, packOID)); err == nil {
 		return idx, nil
 	}
@@ -365,6 +419,9 @@ func (l *LocalShardStore) PackFileSize(repo string, packOID model.OID) (int64, e
 // DeletePack removes the pack and idx files from disk (repack old-shard
 // cleanup; missing files are tolerated — CAS re-ingest may have skipped writes).
 func (l *LocalShardStore) DeletePack(repo string, packOID model.OID) {
+	g := l.gate(repo)
+	g.RLock()
+	defer g.RUnlock()
 	_ = os.Remove(l.packPath(repo, packOID))
 	_ = os.Remove(l.idxPath(repo, packOID))
 }
@@ -373,6 +430,19 @@ func (l *LocalShardStore) DeletePack(repo string, packOID model.OID) {
 // a missing source is a successful no-op (idempotent re-runs), an existing
 // target is refused — a merge would need byte-level reconciliation.
 func (l *LocalShardStore) RenameRepo(from, to string) error {
+	// Both keys exclusive, in name order: two renames crossing the same
+	// pair never wait on each other.
+	first, second := from, to
+	if first > second {
+		first, second = second, first
+	}
+	ga, gb := l.gate(first), l.gate(second)
+	ga.Lock()
+	defer ga.Unlock()
+	if gb != ga {
+		gb.Lock()
+		defer gb.Unlock()
+	}
 	src := filepath.Join(l.Root, from)
 	if _, err := os.Stat(src); os.IsNotExist(err) {
 		return nil
@@ -395,6 +465,9 @@ func (l *LocalShardStore) DeleteRepo(repo string) error {
 	if !validKeyPath(repo) {
 		return fmt.Errorf("delete %s: repo must be a clean relative path", repo)
 	}
+	g := l.gate(repo)
+	g.Lock()
+	defer g.Unlock()
 	return os.RemoveAll(filepath.Join(l.Root, repo))
 }
 
@@ -507,6 +580,9 @@ func (l *LocalShardStore) CleanTmp(repo string, minAge time.Duration) (int, int6
 	if !validKeyPath(repo) {
 		return 0, 0, fmt.Errorf("clean %s: repo must be a clean relative path", repo)
 	}
+	g := l.gate(repo)
+	g.RLock()
+	defer g.RUnlock()
 	removed, reclaimed := 0, int64(0)
 	cutoff := time.Now().Add(-minAge)
 	root := filepath.Join(l.Root, repo, "packs")

@@ -266,6 +266,13 @@ receive-pack 收到 (ref 命令行, pack 流)
 写路径，内存 ∝ 段大小；段间碎片一等公民（repack 前 ExactPackHit/流式
 编码器照常服务）。断点续传=重跑从远端 tip 起算。
 
+**删仓不与写入并行**（2026-12-27，T247）：一次 push 在引用落地之后就应答，它触发的
+视图预热还在后台落合成对象的 pack。紧接着删仓，`RemoveAll` 走到一半又被写进一个
+文件，Linux 上报 `directory not empty`，这次删除就失败了。本地分片存储现在每个存储
+键一把读写锁（`LocalShardStore`）：写入——落 pack、落 idx、建 idx、删 pack、清 tmp——
+持读锁，删仓与改名持写锁，目录只在两次写入之间被整个拿走。删除之后才开始的写入会把
+目录建回来，这些字节没有登记，由 sweep 回收（docs/storage/ha.md §8.7）。
+
 ## 5. 后台 repack（几何打包，2026-10-25 起）
 
 push pack 通常小而碎（一次 push 一个 pack），长期累积会拖垮读路径。
