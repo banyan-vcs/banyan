@@ -82,3 +82,57 @@ func TestForgetBranchDropsOnlyTheBranch(t *testing.T) {
 	assert.Zero(t, wovenHeads(t, ms, "main"))
 	assert.NotZero(t, wovenHeads(t, ms, "rel"), "ResetWoven leaves the other branches' families")
 }
+
+// A root deletion takes the branch's timeline at every directory with it
+// (docs/design/subtree-parity.md §2): left behind, it would be a branch of
+// the directory's own from then on, under a name the root has just deleted.
+// The woven family and the cached views go as ForgetBranch takes them, and
+// nothing of another name moves.
+func TestARootDeletionTakesTheDirectoriesTimelines(t *testing.T) {
+	s, oids := commitGraph(t, "m1", "m2<m1", "d1", "d2<d1")
+	ms := s.Meta.(*meta.MemoryMetaStore)
+	ctx := context.Background()
+	root := model.Timeline{Repo: "r", Anchor: model.RootAnchor, Name: "dev"}
+	require.NoError(t, ms.EnsureTimeline(ctx, root, oids["d2"], ""))
+	dirs := []model.AnchorPath{"/lib", "/lib/sub", "/app"}
+	for _, dir := range dirs {
+		require.NoError(t, ms.EnsureTimeline(ctx, model.Timeline{Repo: "r", Anchor: dir, Name: "dev"}, oids["d2"], ""))
+	}
+	// Another name, at a directory and at the root, is not the deletion's.
+	others := []model.Timeline{{Repo: "r", Anchor: "/lib", Name: "main"}, {Repo: "r", Anchor: model.RootAnchor, Name: "main"}}
+	for _, tl := range others {
+		require.NoError(t, ms.EnsureTimeline(ctx, tl, oids["m2"], ""))
+	}
+	require.NoError(t, ms.EnsureTimeline(ctx, model.Timeline{Repo: "r", Anchor: wovenAnchorFor("/lib"), Name: "dev"}, oids["d2"], ""))
+	s.HeadsFor("r", "dev", oids["d2"])
+	require.Equal(t, 1, wovenHeads(t, ms, "dev"), "precondition: the branch has a woven family")
+
+	require.NoError(t, ms.CASHead(ctx, root, oids["d2"], model.OID("")))
+	require.NoError(t, s.ForgetRootBranch(ctx, "r", "dev"))
+
+	for _, dir := range dirs {
+		_, err := ms.Timeline(ctx, model.Timeline{Repo: "r", Anchor: dir, Name: "dev"})
+		assert.ErrorIs(t, err, meta.ErrTimelineUnknown, "%s: the directory's timeline went with the root's", dir)
+	}
+	assert.Zero(t, wovenHeads(t, ms, "dev"), "the woven family went with it")
+	s.mu.Lock()
+	cached := 0
+	for k := range s.headsCache {
+		if k.repo == "r" && k.branch == "dev" {
+			cached++
+		}
+	}
+	s.mu.Unlock()
+	assert.Zero(t, cached, "the projection heads cached under the name went with it")
+	for _, tl := range others {
+		st, err := ms.Timeline(ctx, tl)
+		require.NoError(t, err)
+		assert.Equal(t, oids["m2"], st.Head, "%s %s stays", tl.Anchor, tl.Name)
+	}
+	// A branch born again at the root is read from its own head: nothing of
+	// a directory's is left to weave into it.
+	require.NoError(t, ms.EnsureTimeline(ctx, root, oids["d1"], ""))
+	got, err := s.RootTip(ctx, "r", "dev")
+	require.NoError(t, err)
+	assert.Equal(t, oids["d1"], got)
+}

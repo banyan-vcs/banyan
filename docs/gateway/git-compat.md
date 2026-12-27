@@ -152,6 +152,8 @@ banyan 内部命名空间（仅 rpc 暴露，不上 wire）：
 
 根上没有的分支名，在子仓 clone 里的首推是新建子仓本地分支（2026-12-28，[subtree-parity.md](../design/subtree-parity.md) §2）：原先答 `subtree view … unavailable`。现在建目录的时间线，头是推上来的链，不查快进，基是当时默认分支的根本地头；两次首推撞在一个名字上，后到的答 non-fast-forward。
 
+子仓 clone 里能删的是目录自己的分支（2026-12-28，[subtree-parity.md](../design/subtree-parity.md) §2）：根上有同名分支的答 ng `shared branch: delete it in the root repository`，原先一律答 `deletion in subtree view not supported`。在根上删除一个分支时，各级目录上的同名时间线一并删掉，这个名字的织入家族重置。
+
 ## 6a. force push 语义（子树回滚守卫，2026-10-25）
 
 协议事实：**wire 上不存在"force"信号**——`--force` 只解除客户端的祖先

@@ -813,6 +813,33 @@ func (s *Service) ForgetBranch(ctx context.Context, repo, branch string) error {
 	return nil
 }
 
+// ForgetRootBranch is a root deletion's reset (docs/design/subtree-parity.md
+// §2): the branch's timeline goes at every directory too, then ForgetBranch
+// drops what is left under the name — the /.woven family and the cached
+// views. A directory timeline left behind would be a branch of the
+// directory's own from then on, under a name the root has just deleted. The
+// directory rows go one CAS each, best-effort: one that lost to a subtree
+// push landing in between is logged, and that directory keeps the name.
+func (s *Service) ForgetRootBranch(ctx context.Context, repo, branch string) error {
+	all, err := s.Meta.ListAllTimelines(ctx, repo)
+	if err != nil {
+		return err
+	}
+	for _, tl := range all {
+		if tl.Name != branch || tl.Anchor == model.RootAnchor || IsWovenFamily(tl.Anchor) {
+			continue
+		}
+		st, terr := s.Meta.Timeline(ctx, tl)
+		if terr != nil {
+			continue
+		}
+		if err := s.Meta.CASHead(ctx, tl, st.Head, model.OID("")); err != nil {
+			log.Printf("view %s: /%s deleted at the root, the timeline at %s stays: %v", repo, branch, tl.Anchor, err)
+		}
+	}
+	return s.ForgetBranch(ctx, repo, branch)
+}
+
 // dropWoven zeroes every live member of a branch's /.woven family — the
 // anchors and the per-source markers. Best-effort per timeline: a CAS
 // racing a concurrent materialization is skipped — that scope degrades to

@@ -379,12 +379,25 @@ func (s *Server) applyPushUpdates(ctx context.Context, id auth.Identity, vr Virt
 			continue
 		}
 		if u.New.IsZero() {
-			// ref deletion: root repo only (subtree views are derived, no separate timeline).
-			if !vr.Sub.IsRoot() {
-				writeNG(out, u.Name, "deletion in subtree view not supported")
-				continue
-			}
+			// ref deletion. A subtree deletes the branches that are its own —
+			// the ones the root does not have; one the root has is the whole
+			// repository's, and its deletion takes every directory's timeline
+			// of that name along (docs/design/subtree-parity.md §2).
 			tl := model.Timeline{Repo: vr.Repo, Anchor: vr.Sub, Name: name}
+			forget := s.Views.ForgetBranch
+			if !vr.Sub.IsRoot() {
+				_, rerr := s.Meta.Timeline(ctx, model.Timeline{Repo: vr.Repo, Anchor: model.RootAnchor, Name: name})
+				if rerr == nil {
+					writeNG(out, u.Name, "shared branch: delete it in the root repository")
+					continue
+				}
+				if !errors.Is(rerr, meta.ErrTimelineUnknown) {
+					writeNG(out, u.Name, rerr.Error())
+					continue
+				}
+			} else {
+				forget = s.Views.ForgetRootBranch
+			}
 			expected := u.Old
 			if st, serr := s.Meta.Timeline(ctx, tl); serr == nil {
 				expected = st.Head // the advertised (derived) tip maps to stored state
@@ -396,7 +409,7 @@ func (s *Server) applyPushUpdates(ctx context.Context, id auth.Identity, vr Virt
 			// The branch's woven family and cached views describe a chain
 			// that is gone; a branch born again under this name is not
 			// answered with them (T248, docs/design/subtree-parity.md §3).
-			if ferr := s.Views.ForgetBranch(ctx, vr.Repo, name); ferr != nil {
+			if ferr := forget(ctx, vr.Repo, name); ferr != nil {
 				log.Printf("receive-pack %s: /%s deleted, woven reset failed: %v", vr.Repo, name, ferr)
 			}
 			_ = WritePacket(out, []byte("ok "+u.Name+"\n"))
