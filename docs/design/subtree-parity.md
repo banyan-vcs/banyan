@@ -1,6 +1,6 @@
 # 子仓与主仓对齐
 
-> 2026-12-05 设计稿，未实现。它补的是 [branch-protection.md](branch-protection.md) §12
+> 2026-12-05 设计稿。第 0 片（§3 的先行修复）已于 2026-12-27 落地，其余未实现。它补的是 [branch-protection.md](branch-protection.md) §12
 > 记下的缺口：那份设计让主仓的规则向下生效到子仓之后，开发者推不了子仓的 main，而
 > 子仓没有 merge request。实现切片在 §9，与分支保护的先后也在那里。
 
@@ -90,6 +90,11 @@ hooks 只在 git push 路径触发。JSON 写面（commit、sync、refs）与 me
 修法：删除分支的三个入口（git 面、`POST /api/v1/refs`、gitaly 的删除路径）都调用
 `ResetWoven(repo, branch)`。它同时清掉内存里的视图缓存。gitaly 的 `casRef` 在
 非快进移动时已经这么做了，删除路径实现时一并核对。
+
+已落地（2026-12-27，T248）：git 面在删除的 CAS 之后重置；JSON 面与 gitaly 的删除
+路径都经 `service.UpdateRef`，重置放在它里面，两个入口一起覆盖。删除用的是
+`view.ForgetBranch`：家族照删，只清这一棵分支的视图缓存——别的分支的视图不依赖被删
+的那棵，清掉它们只会让它们重织一遍，答案还可能变；回滚用的 `ResetWoven` 仍清整个仓。
 
 子仓删掉 `(repo, X, N)` 之后也重置 N 的织入家族，否则该目录视图的锚还指着一条
 已经不存在的链，下次出现同名分支时接错。
@@ -214,7 +219,7 @@ S2 的理由：按目录分配的话 `!3` 在根与各个子仓之间有歧义�
 
 | 片 | 内容 | 改动面 | 验收 |
 |---|---|---|---|
-| 0 | 先行修复：删分支重置织入家族（§3） | gitwire、service、gitaly | T153：删后同名重建，git 面与 JSON 面是同一个新头 |
+| 0 | 先行修复：删分支重置织入家族（§3） | gitwire、service、gitaly | T248（原拟 T153）：删后同名重建，git 面与 JSON 面是同一个新头。已落地，2026-12-27 |
 | 1 | 子仓的分支面：`SubtreeHead` 不再要求根分支，广告全部分支，本地分支首推，删除语义，根上删除连带（§2） | view、gitwire | T154 分支面；T155 删除与同名重建；§8 的耗时数字 |
 | 2 | refs API 与 CLI 带 `sub`（§5） | api、internal/apitypes、service、rpc、cli | T156，CI 的 api job |
 | 3 | 子树 merge request：`anchor` 列与回填、服务四处、契约与 CLI（§4） | meta、service、rpc、api、cli | T157：真 git 推源分支，API 开、批、合，子仓 clone 与主仓 clone 各自核对 |

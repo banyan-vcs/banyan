@@ -745,28 +745,9 @@ func (s *Service) weave(ctx context.Context, repo, branch string, scope model.An
 // source's fold progress from the spine instead of re-grafting it. Markers
 // themselves are still erased: keeping them would silently drop un-rewound
 // sources whose folded prefix lived in the erased output chain (T44).
-//
-// Best-effort per timeline: a CAS racing a concurrent materialization is
-// logged and skipped — that scope degrades to an incremental fold over a
-// stale anchor (correct content, mixed history) until the next reset.
 func (s *Service) ResetWoven(ctx context.Context, repo, branch string) error {
-	all, err := s.Meta.ListAllTimelines(ctx, repo)
-	if err != nil {
+	if err := s.dropWoven(ctx, repo, branch); err != nil {
 		return err
-	}
-	for _, tl := range all {
-		if tl.Name != branch || !IsWovenFamily(tl.Anchor) {
-			continue
-		}
-		st, terr := s.Meta.Timeline(ctx, tl)
-		if terr != nil || st.Head.IsZero() {
-			continue
-		}
-		if err := s.Meta.CASHead(ctx, tl, st.Head, model.OID("")); err != nil {
-			// A lost CAS means a concurrent weave advanced this anchor after
-			// we listed it; see the doc note above.
-			continue
-		}
 	}
 	// Cached views keyed on tips miss naturally (the rewound timeline's head
 	// changed every ancestor scope's key), but sibling scopes keep stale
@@ -783,14 +764,77 @@ func (s *Service) ResetWoven(ctx context.Context, repo, branch string) error {
 			delete(s.subCache, k)
 		}
 	}
+	s.dropHeads(func(k headsKey) bool { return k.repo == repo })
+	s.mu.Unlock()
+	return nil
+}
+
+// ForgetBranch is a deletion's reset (T248): the branch's /.woven family
+// goes, and the views cached under its name with it — a branch born again
+// under that name must not be answered from either. The other branches keep
+// their cached views: nothing of theirs ever depended on the deleted one,
+// and a rewind's whole-repository drop would only reweave them for nothing.
+func (s *Service) ForgetBranch(ctx context.Context, repo, branch string) error {
+	if err := s.dropWoven(ctx, repo, branch); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	for k := range s.rootCache {
+		if k.repo == repo && k.branch == branch {
+			delete(s.rootCache, k)
+		}
+	}
+	for k := range s.subCache {
+		if k.repo == repo && k.branch == branch {
+			delete(s.subCache, k)
+		}
+	}
+	s.dropHeads(func(k headsKey) bool { return k.repo == repo && k.branch == branch })
+	s.mu.Unlock()
+	return nil
+}
+
+// dropWoven zeroes every live member of a branch's /.woven family — the
+// anchors and the per-source markers. Best-effort per timeline: a CAS
+// racing a concurrent materialization is skipped — that scope degrades to
+// an incremental fold over a stale anchor until the next reset.
+func (s *Service) dropWoven(ctx context.Context, repo, branch string) error {
+	all, err := s.Meta.ListAllTimelines(ctx, repo)
+	if err != nil {
+		return err
+	}
+	for _, tl := range all {
+		if tl.Name != branch || !IsWovenFamily(tl.Anchor) {
+			continue
+		}
+		st, terr := s.Meta.Timeline(ctx, tl)
+		if terr != nil || st.Head.IsZero() {
+			continue
+		}
+		if err := s.Meta.CASHead(ctx, tl, st.Head, model.OID("")); err != nil {
+			// A lost CAS means a concurrent weave advanced this anchor after
+			// we listed it.
+			continue
+		}
+	}
+	return nil
+}
+
+// dropHeads evicts the projection-head entries gone names and keeps the
+// FIFO in step with the map. The caller holds s.mu.
+func (s *Service) dropHeads(gone func(headsKey) bool) {
 	for k := range s.headsCache {
-		if k.repo == repo {
+		if gone(k) {
 			delete(s.headsCache, k)
 		}
 	}
-	s.headsFIFO = s.headsFIFO[:0]
-	s.mu.Unlock()
-	return nil
+	kept := s.headsFIFO[:0]
+	for _, k := range s.headsFIFO {
+		if _, ok := s.headsCache[k]; ok {
+			kept = append(kept, k)
+		}
+	}
+	s.headsFIFO = kept
 }
 
 // markerStop returns the woven-marker head for one contributing source and
