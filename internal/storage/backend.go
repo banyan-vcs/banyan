@@ -133,7 +133,7 @@ func (b *LocalBackend) PutPackIndexed(_ context.Context, repo string, packOID mo
 }
 
 func (b *LocalBackend) PutPackIdx(_ context.Context, repo string, packOID model.OID, _ []string, idx []byte) error {
-	return landAtomic(b.Local.idxPath(repo, packOID), idx)
+	return b.Local.PutIdx(repo, packOID, idx)
 }
 
 func (b *LocalBackend) PackIdx(_ context.Context, repo string, packOID model.OID, _ []string) ([]byte, error) {
