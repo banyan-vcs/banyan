@@ -120,7 +120,7 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 | file-history | `POST /api/v1/file-history` | History.FileHistory | M2 |
 | blame | `GET /api/v1/blame?repo&rev&path` | History.Blame | **已落地**（2026-11-06；`--line-porcelain` 字节对 `git blame`，T81。2026-12-04 起 `rev` 里的注释标签剥到它指向的提交，不是提交的 id 答 404——原先是 panic 断连；gitaly 引擎的状态码自此映成 HTTP 码，NotFound 是 404 而非 500） |
 | cat（非 HEAD rev / 缓存脱靶） | `POST /api/v1/resolve` | Resolve | **已落地**（计划外增补：rev:path → 对象指针。2026-12-04 起 `rev` 收分支名、标签名或提交 id——raw、tree 与 resolve 读得到发布标签或历史提交时的文件，此前只认分支、答“仓库是空的”，T142；子树视图仍只认分支） |
-| branch / tag | `GET /api/v1/refs` / `POST /api/v1/refs` | Ref.List / Ref.CAS | **已落地**（POST 限根仓库；2026-12-04 起 old 严格对广告头——对已存在的引用再创建、拿陈旧 old 移动/删除答 409 `CONFLICT_REF_CAS` 且 `data.head` 带当前头，T133；进程内写者仍走无条件 `UpdateRef`；删默认分支要显式 `force`，否则 400 `FORCE_REQUIRED`——此前只有 CLI 自己的预检在拦，T150；带规则分支上的改写（非快进）与删除同样要 `force`，管理员也在内，T165） |
+| branch / tag | `GET /api/v1/refs` / `POST /api/v1/refs` | Ref.List / Ref.CAS | **已落地**（POST 原限根仓库，2026-12-28 起带 `sub` 写子仓自己的分支——建、删根上没有的名字，根上有同名分支的答 409 `SHARED_BRANCH`；`GET` 带 `sub` 列出该目录的全部分支，此前只有默认分支，T254；2026-12-04 起 old 严格对广告头——对已存在的引用再创建、拿陈旧 old 移动/删除答 409 `CONFLICT_REF_CAS` 且 `data.head` 带当前头，T133；进程内写者仍走无条件 `UpdateRef`；删默认分支要显式 `force`，否则 400 `FORCE_REQUIRED`——此前只有 CLI 自己的预检在拦，T150；带规则分支上的改写（非快进）与删除同样要 `force`，管理员也在内，T165） |
 | merge requests | `GET|POST /api/v1/repos/{repo}/merge-requests`、`…/{iid}[/approve|merge|close|reopen]` | — | **已落地**（2026-11-20，T99-T104；docs/design/merge-requests.md：服务端三方合并+审批门+保护档） |
 | merge request 讨论/评审 | `GET|POST …/{iid}/comments`、`POST …/{iid}/comments/{id}/resolve`、`POST …/{iid}/review` | — | **已落地**（2026-11-27，T131；§4a：GET=ledger+带时间戳审批事件，POST 锚定评论**服务端盖章** anchor；review verdict approve 同记审批、request-changes 阻塞合并至同人复审） |
 | 头像 | `PUT /api/v1/me/avatar`、`GET /api/v1/users/{name}/avatar` | — | **已落地**（2026-11-27，T131；data:image/ 或 https:、4000 字符上限、空串清除=名字首字符默认） |
@@ -164,6 +164,7 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 | CONFLICT_BASE_MOVED / CONFLICT_REF_CAS | 409 | 1 |
 | CONFLICT_REPO_NAME | 409 | 1 |
 | CONFLICT_REPO_RENAMING | 409 | 1 |
+| SHARED_BRANCH | 409 | 2 |
 | FORCE_REQUIRED | 400 | 2 |
 | INVALID_ARG / NOT_FOUND | 400 / 404 | 2 |
 | BRANCH_PROTECTED | 403 | 2 |
@@ -202,6 +203,12 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 ← 409 { "error": { "code": "CONFLICT_REF_CAS", "data": { "head": "当前头；引用不存在时为空串" } } }
 → { "repo": "demo", "name": "refs/heads/main", "old": "sha…", "new": "", "force": true }
 ← 400 { "error": { "code": "FORCE_REQUIRED", "data": { "repo": "demo", "ref": "refs/heads/main" } } }
+// 带 "sub": "/src/lib" 写的是子仓自己的分支（docs/design/subtree-parity.md §5）：建、删根上没有的名字，
+// old 同样对子仓视图的广告尖（GET /api/v1/refs?sub= 的头）。根上有同名分支的，建与删都答
+// 409 SHARED_BRANCH——它是整个仓库的分支；子仓分支的头只能靠 push 或 commit 移动，这里只建与删。
+// 子仓里没有 tag 与自定义 ref，带了答 400 INVALID_ARG。建的分支基在默认分支的根本地头上。
+→ { "repo": "demo", "sub": "/src/lib", "name": "refs/heads/topic", "old": "", "new": "sha…" }
+← 409 { "error": { "code": "SHARED_BRANCH", "data": { "repo": "demo", "sub": "/src/lib", "ref": "refs/heads/feature" } } }
 
 // PUT/PATCH /api/v1/repos/{repo}/branch-rules/{branch}[?sub=/dir] —— 规则是四个设置
 // （docs/design/branch-protection.md §8）。PUT 是整条规则：没给的字段取缺省（owner 直推、

@@ -2,12 +2,14 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
 
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
+	"github.com/banyan-vcs/banyan/internal/view"
 )
 
 // isAuxRefName: any refs/<ns>/<name> outside refs/heads is an auxiliary ref
@@ -24,8 +26,8 @@ type Ref struct {
 }
 
 // ListRefs mirrors gitwire's advertisement (docs/gateway/git-compat.md §6) over the JSON API:
-// root repo → woven view per branch + verbatim aux refs; subtree repo → the
-// subtree view head (heads-only, views are derived).
+// root repo → woven view per branch + verbatim aux refs; subtree repo → every
+// branch's view at the directory (heads-only, views are derived).
 func (s *Service) ListRefs(ctx context.Context, repo string, sub string) ([]Ref, error) {
 	ap, err := parseSub(sub)
 	if err != nil {
@@ -36,17 +38,7 @@ func (s *Service) ListRefs(ctx context.Context, repo string, sub string) ([]Ref,
 		return nil, err
 	}
 	if !ap.IsRoot() {
-		head, _, _, err := s.viewHead(ctx, repo, ap, def)
-		if err != nil {
-			return nil, err
-		}
-		if head.IsZero() {
-			return []Ref{}, nil
-		}
-		return []Ref{
-			{Name: "HEAD", Head: head},
-			{Name: "refs/heads/" + def, Head: head},
-		}, nil
+		return s.listSubtreeRefs(ctx, repo, ap, def)
 	}
 	// One reading of the timelines answers every branch: the stored heads
 	// and the views woven from them (docs/storage/distribution.md §5).
@@ -84,10 +76,38 @@ func (s *Service) ListRefs(ctx context.Context, repo string, sub string) ([]Ref,
 	return refs, nil
 }
 
-// RefUpdate is one ref write on a root-repo timeline: old zero = create,
-// new zero = delete. Branches map to root timelines; auxiliary refs (tags
-// etc.) to their full-name timelines — the same storage as gitwire's
-// receive-pack path, so both frontends stay interchangeable.
+// listSubtreeRefs is a directory's listing, the advertisement's
+// (docs/design/subtree-parity.md §2): each root branch's view at the path
+// and each branch of the directory's own. A branch whose view at the path is
+// empty is left out — the path never existed in its history — and HEAD
+// points at the default branch.
+func (s *Service) listSubtreeRefs(ctx context.Context, repo string, sub model.AnchorPath, def string) ([]Ref, error) {
+	tips, err := s.Views.ReadTips(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	names := view.SubtreeNames(tips, sub)
+	heads, err := s.Views.SubtreeHeads(ctx, repo, sub, names, tips)
+	if err != nil {
+		return nil, err
+	}
+	refs := make([]Ref, 0, len(names)+1)
+	for _, name := range names {
+		if head := heads[name]; !head.IsZero() {
+			if name == def {
+				refs = append(refs, Ref{Name: "HEAD", Head: head})
+			}
+			refs = append(refs, Ref{Name: "refs/heads/" + name, Head: head})
+		}
+	}
+	return refs, nil
+}
+
+// RefUpdate is one ref write: on a root-repo timeline, or — with Sub — a
+// branch of a subtree's own. old zero = create, new zero = delete. Branches
+// map to root timelines; auxiliary refs (tags etc.) to their full-name
+// timelines — the same storage as gitwire's receive-pack path, so both
+// frontends stay interchangeable.
 type RefUpdate struct {
 	Repo string    `json:"repo"`
 	Name string    `json:"name"`
@@ -97,6 +117,10 @@ type RefUpdate struct {
 	// — where the caller stands above the branch's rule — for a rewrite or
 	// a deletion on a ruled branch.
 	Force bool `json:"force,omitempty"`
+	// Sub is a subtree path such as /lib: the write is the directory's own
+	// (docs/design/subtree-parity.md §5), a branch the root does not have,
+	// created or deleted. Empty is the root repository.
+	Sub string `json:"sub,omitempty"`
 }
 
 // ErrForceRequired is the checked write's refusal to delete the
@@ -130,6 +154,19 @@ func (e *ErrRefMoved) Error() string {
 
 // Is keeps the error a ErrNonFastForward for the callers that branch on it.
 func (e *ErrRefMoved) Is(target error) bool { return target == meta.ErrNonFastForward }
+
+// ErrSharedBranch is a subtree's ref write on a name the root has: the
+// branch is the whole repository's, and the subtree's doors do not write it
+// (docs/design/subtree-parity.md §2).
+type ErrSharedBranch struct {
+	Repo string
+	Sub  model.AnchorPath
+	Ref  string
+}
+
+func (e *ErrSharedBranch) Error() string {
+	return fmt.Sprintf("%s in %s%s is a branch of the whole repository", e.Ref, e.Repo, e.Sub)
+}
 
 // UpdateRef moves a ref unconditionally: an existing timeline is rewritten
 // whatever Old says. It is the system write — the in-process callers (gitaly
@@ -170,6 +207,15 @@ func (s *Service) updateRef(ctx context.Context, req RefUpdate, checked bool) er
 	if !req.New.IsZero() {
 		if _, _, err := s.Objects.Raw(ctx, req.Repo, req.New); err != nil {
 			return invalid("target object %s missing", req.New)
+		}
+	}
+	if req.Sub != "" {
+		sub, err := parseSub(req.Sub)
+		if err != nil {
+			return err
+		}
+		if !sub.IsRoot() {
+			return s.updateSubtreeRef(ctx, req, sub, checked)
 		}
 	}
 	tl := model.Timeline{Repo: req.Repo, Anchor: model.RootAnchor, Name: req.Name}
@@ -230,4 +276,100 @@ func (s *Service) updateRef(ctx context.Context, req RefUpdate, checked bool) er
 		}
 	}
 	return nil
+}
+
+// updateSubtreeRef is a directory's ref write (docs/design/subtree-parity.md
+// §5): a branch the root does not have, created or deleted. A name the root
+// has is the whole repository's and answers ErrSharedBranch. The checked
+// write creates and deletes only — the head of a subtree's branch moves by
+// push or commit, the doors that carry the content guards; the system write
+// moves it as it moves a root branch. old is the head the listing answered,
+// the view's; the CAS is against the stored one.
+func (s *Service) updateSubtreeRef(ctx context.Context, req RefUpdate, sub model.AnchorPath, checked bool) error {
+	branch, isBranch := strings.CutPrefix(req.Name, "refs/heads/")
+	if !isBranch || branch == "" || strings.Contains(branch, "/") {
+		return invalid("ref %q: a subtree has branches only, refs/heads/<branch> in one segment", req.Name)
+	}
+	if _, err := s.Meta.Timeline(ctx, model.Timeline{Repo: req.Repo, Anchor: model.RootAnchor, Name: branch}); err == nil {
+		return &ErrSharedBranch{Repo: req.Repo, Sub: sub, Ref: req.Name}
+	} else if !errors.Is(err, meta.ErrTimelineUnknown) {
+		return err
+	}
+	tl := model.Timeline{Repo: req.Repo, Anchor: sub, Name: branch}
+	stored, known, err := s.storedHead(ctx, tl)
+	if err != nil {
+		return err
+	}
+	advertised := func() (model.OID, error) {
+		if !known {
+			return "", nil
+		}
+		head, _, _, err := s.viewHead(ctx, req.Repo, sub, branch)
+		return head, err
+	}
+	switch {
+	case req.New.IsZero():
+		if checked {
+			head, err := advertised()
+			if err != nil {
+				return err
+			}
+			if req.Old != head {
+				return &ErrRefMoved{Ref: req.Name, Current: head}
+			}
+		}
+		if err := s.Meta.CASHead(ctx, tl, stored, req.New); err != nil {
+			return err
+		}
+		// The same reset a deletion gets everywhere (T248, T253): the
+		// name's woven family and cached views describe a chain that is gone.
+		if ferr := s.Views.ForgetBranch(ctx, req.Repo, branch); ferr != nil {
+			log.Printf("refs %s%s: /%s deleted, woven reset failed: %v", req.Repo, sub, branch, ferr)
+		}
+		return nil
+	case known && checked:
+		// A move is not this door's, and a create onto a name that stands
+		// is one in disguise.
+		head, err := advertised()
+		if err != nil {
+			return err
+		}
+		return &ErrRefMoved{Ref: req.Name, Current: head}
+	case checked && !req.Old.IsZero():
+		// A client naming a tip for a branch that is not there.
+		return &ErrRefMoved{Ref: req.Name, Current: ""}
+	case known:
+		// The system write moves the branch whatever Old says.
+		return s.Meta.CASHead(ctx, tl, stored, req.New)
+	}
+	// The branch is born: nothing was there to roll back, and the timeline's
+	// base is the default branch's root-local head at that moment — the
+	// boundary of the local segment when a view weaves it
+	// (docs/design/subtree-parity.md §2). EnsureTimeline leaves a timeline
+	// that exists as it is, so one that stands by now is another writer's.
+	if err := s.Meta.EnsureTimeline(ctx, tl, req.New, s.rootLocalHead(ctx, req.Repo)); err != nil {
+		return err
+	}
+	st, err := s.Meta.Timeline(ctx, tl)
+	if err != nil {
+		return err
+	}
+	if st.Head != req.New {
+		return &ErrRefMoved{Ref: req.Name, Current: st.Head}
+	}
+	return nil
+}
+
+// rootLocalHead is the root-local head of the repository's default branch,
+// what a directory timeline forks from. Unknown reads as none.
+func (s *Service) rootLocalHead(ctx context.Context, repo string) model.OID {
+	def, err := s.defaultBranchOf(ctx, repo)
+	if err != nil {
+		return ""
+	}
+	st, err := s.Meta.Timeline(ctx, model.Timeline{Repo: repo, Anchor: model.RootAnchor, Name: def})
+	if err != nil {
+		return ""
+	}
+	return st.Head
 }
