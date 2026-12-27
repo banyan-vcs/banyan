@@ -637,7 +637,7 @@ shallow 0.61x 耗时、广告 0.99x 字节、服务端峰值内存 2.4GB。
 |---|---|---|
 | pack idx（v2、64 位偏移，P1-1） | IngestPack / repack / 合笼写包 | 每读全包解码（流式 IngestPackFile 不建索引——§3b 登记②的缺口） |
 | 织入物化包（合成批，P0-2/P2-3） | push 头 CAS 前 flush；warmView 推送期预热 | 每次根视图读取的在线织入 |
-| 投影头快照 `/.woven/proj/<dir>`（§3b ①） | HeadsFor 推导后；gitaly 档 push 内 | 每次广告的全史共享走（O(目录×全史)） |
+| 投影头快照 `/.woven/proj/<dir>`（§3b ①） | HeadsFor 推导后；gitaly 档 push 内；子仓广告缺行时，缺行的分支并作一次走查（`HeadsForMany`，[subtree-parity.md](../design/subtree-parity.md) §8） | 每次广告的全史共享走（O(目录×全史)）；子仓广告按分支各走一次（O(分支×全史)） |
 | 合笼包（主导规则 + 静默窗口 + 空闲内联收敛，§3b 发现⑤修复） | flush 后异步 / 开服前内联 | 多包态下单包梯失效 → 全量流式重编码 |
 | 入库切块（T240，docs/storage/distribution.md §4.2） | 推送、导入、合并产出的包超过阈值时 | 单台节点装下整个包；网关扫整个包。块组里的块不进合笼（T241） |
 
