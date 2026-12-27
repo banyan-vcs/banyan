@@ -1,7 +1,7 @@
 # 子仓与主仓对齐
 
-> 2026-12-05 设计稿。第 0 片（§3 的先行修复）与第 1 片的分支面、新建本地分支（§2）
-> 已于 2026-12-27、2026-12-28 落地，其余未实现。它补的是 [branch-protection.md](branch-protection.md) §12
+> 2026-12-05 设计稿。第 0 片（§3 的先行修复）与第 1 片（§2）已于 2026-12-27、2026-12-28
+> 落地，其余未实现。它补的是 [branch-protection.md](branch-protection.md) §12
 > 记下的缺口：那份设计让主仓的规则向下生效到子仓之后，开发者推不了子仓的 main，而
 > 子仓没有 merge request。实现切片在 §9，与分支保护的先后也在那里。
 
@@ -91,6 +91,12 @@ hooks 只在 git push 路径触发。JSON 写面（commit、sync、refs）与 me
 `(repo, X, N)` 时间线，头是推上来的链，不查快进；收敛模式下是同一个入口。两次
 首推撞在一个名字上，后到的答 non-fast-forward：`EnsureTimeline` 不动已有的时间线，
 建完回读，头不是自己推的那个，这个名字就是别人的了。
+
+删除（2026-12-28，T253）：子仓 clone 里的删除原先一律答 `deletion in subtree view
+not supported`。现在根上有同名分支的答 ng `shared branch: delete it in the root
+repository`，其余的删目录的时间线，并重置这个名字的织入家族（§3）；在根上删除时，
+各级目录上的同名时间线一并删掉（`view.ForgetRootBranch`），git 面与 JSON 面是同一个
+入口。API 对子仓删除答 409 `SHARED_BRANCH`，要等第 2 片给 refs API 带上 `sub`。
 
 ## 3. 删分支要重置织入家族
 
@@ -249,7 +255,7 @@ master 不同位置分出的分支）：`/tree/t` 首次推导 122 秒，一次�
 | 片 | 内容 | 改动面 | 验收 |
 |---|---|---|---|
 | 0 | 先行修复：删分支重置织入家族（§3） | gitwire、service、gitaly | T248（原拟 T153）：删后同名重建，git 面与 JSON 面是同一个新头。已落地，2026-12-27 |
-| 1 | 子仓的分支面：`SubtreeHead` 不再要求根分支，广告全部分支，本地分支首推，删除语义，根上删除连带（§2） | view、gitwire | T154 分支面；T155 删除与同名重建；§8 的耗时数字。分支面与新建本地分支已落地，2026-12-28（T251、T252） |
+| 1 | 子仓的分支面：`SubtreeHead` 不再要求根分支，广告全部分支，本地分支首推，删除语义，根上删除连带（§2） | view、gitwire | T154 分支面；T155 删除与同名重建；§8 的耗时数字。已落地，2026-12-28（T251–T253） |
 | 2 | refs API 与 CLI 带 `sub`（§5） | api、internal/apitypes、service、rpc、cli | T156，CI 的 api job |
 | 3 | 子树 merge request：`anchor` 列与回填、服务四处、契约与 CLI（§4） | meta、service、rpc、api、cli | T157：真 git 推源分支，API 开、批、合，子仓 clone 与主仓 clone 各自核对 |
 | 4 | 读面：`log`、`blame` 带 `sub` | service、rpc、api | T158 |

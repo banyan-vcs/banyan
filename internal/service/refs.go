@@ -219,12 +219,13 @@ func (s *Service) updateRef(ctx context.Context, req RefUpdate, checked bool) er
 	// A deleted branch takes its woven family with it (T248,
 	// docs/design/subtree-parity.md §3): its anchors describe a chain that
 	// is gone, and a branch born again under the same name would be
-	// advertised at it. Every door that deletes through here — the JSON ref
-	// write, gitaly's ref and housekeeping paths — gets the reset the git
-	// face gives a deletion. Only this branch's cached views go; the other
-	// branches keep theirs.
+	// advertised at it. A root deletion takes the branch's timeline at every
+	// directory too (docs/design/subtree-parity.md §2). Every door that
+	// deletes through here — the JSON ref write, gitaly's ref and
+	// housekeeping paths — gets the reset the git face gives a deletion. Only
+	// this branch's cached views go; the other branches keep theirs.
 	if branch != "" && req.New.IsZero() {
-		if ferr := s.Views.ForgetBranch(ctx, req.Repo, branch); ferr != nil {
+		if ferr := s.Views.ForgetRootBranch(ctx, req.Repo, branch); ferr != nil {
 			log.Printf("refs %s: /%s deleted, woven reset failed: %v", req.Repo, branch, ferr)
 		}
 	}
