@@ -977,19 +977,24 @@ func (s *Service) reach(repo string, tips []model.OID, target model.OID, known m
 // (docs/design/branch-protection.md §4); a directory timeline keeps its
 // content guard. An unborn branch, a new head that is not a stored commit
 // and the tip itself answer false — the caller has its own refusal for a
-// missing object, and no update is a rewind of nothing.
-func (s *Service) Rewinds(ctx context.Context, repo, branch string, newHead model.OID) bool {
+// missing object, and no update is a rewind of nothing. A tip that cannot
+// be read is an error: the test could not be made, and the caller refuses
+// the update rather than let a rewind through untested.
+func (s *Service) Rewinds(ctx context.Context, repo, branch string, newHead model.OID) (bool, error) {
 	if newHead.IsZero() {
-		return false
+		return false, nil
 	}
 	tip, err := s.RootTip(ctx, repo, branch)
-	if err != nil || tip.IsZero() || newHead == tip {
-		return false
+	if err != nil {
+		return false, err
+	}
+	if tip.IsZero() || newHead == tip {
+		return false, nil
 	}
 	if _, err := s.Objects.CommitInfo(repo, newHead); err != nil {
-		return false
+		return false, nil
 	}
-	return !s.Descends(repo, newHead, tip)
+	return !s.Descends(repo, newHead, tip), nil
 }
 
 // ProjectionTip materializes the projection of the root-local chain into sub

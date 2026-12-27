@@ -140,7 +140,9 @@ main 上推一笔，根仓 main 在 clone 里看到的内容就变了；主仓�
 - 快进的判据在根仓是纯祖先：新头等于旧头，或者旧头是新头的祖先
   （`view.Service.Descends`，按 generation 剪枝）。撤销内容走 revert。子仓沿用现有的
   内容前向闸，不改成纯祖先：`POST /api/v1/sync` 与 rebase 恢复都靠它放行"内容保持的
-  重写"。
+  重写"。判不了的时候不判：广告的头读不出来，这次写直接拒，git 面答
+  `ng branch tip unavailable`，JSON 面答错误（T245）。读不出头还照样写过去，回滚就没人
+  拦，织入视图也不知道该跟着重置。
 - 开发者的删除多问一句（§2，T220）：`direct_push` 也放他进来、而 `force_push` 为假时拒，
   理由是 `delete-rewrites`。owner 与服务管理员照 `delete` 那一档删；直推不进这条分支的开发者
   也照档删——名字回不到他手里。owner 删过的分支，名字重新敞开，谁按 `direct_push` 推得进来
