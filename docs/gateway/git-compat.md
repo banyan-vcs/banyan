@@ -150,6 +150,8 @@ banyan 内部命名空间（仅 rpc 暴露，不上 wire）：
 
 子树仓库列的是全部分支（2026-12-28，[subtree-parity.md](../design/subtree-parity.md) §2）：每个根分支在这个目录上的视图各一条，根上没有、目录自己有时间线的分支名也在，视图为空的分支不列，`HEAD` 仍指默认分支。没有时间线折叠进来的分支，视图就是它的投影，头取自共享推导的快照行（`/.woven/proj`），缺行时各分支的历史并作一次走查。
 
+根上没有的分支名，在子仓 clone 里的首推是新建子仓本地分支（2026-12-28，[subtree-parity.md](../design/subtree-parity.md) §2）：原先答 `subtree view … unavailable`。现在建目录的时间线，头是推上来的链，不查快进，基是当时默认分支的根本地头；两次首推撞在一个名字上，后到的答 non-fast-forward。
+
 ## 6a. force push 语义（子树回滚守卫，2026-10-25）
 
 协议事实：**wire 上不存在"force"信号**——`--force` 只解除客户端的祖先

@@ -690,8 +690,13 @@ func (s *Server) adoptSubtreePush(ctx context.Context, vr VirtualRepo, branch st
 	if err != nil {
 		return err
 	}
+	if rootLocal.IsZero() && curTip.IsZero() {
+		// A branch the root does not have, and the directory keeps none yet:
+		// it is born with this push (docs/design/subtree-parity.md §2).
+		return s.birthSubtreeBranch(ctx, vr, branch, old, newHead)
+	}
 	if curTip.IsZero() {
-		// Zero tip covers both an unborn root branch and a path with no
+		// Zero tip covers a root branch not yet born and a path with no
 		// history in it — worded so neither case claims the other.
 		return fmt.Errorf("subtree view %s unavailable (no commits visible at this path)", vr.Sub)
 	}
@@ -791,6 +796,37 @@ func (s *Server) rootLocalHead(ctx context.Context, repo, branch string) model.O
 		return ""
 	}
 	return state.Head
+}
+
+// birthSubtreeBranch lands the first push of a branch the root does not
+// have: the directory's own timeline, headed by the pushed chain
+// (docs/design/subtree-parity.md §2). No fast-forward test is made — nothing
+// was there to roll back. The timeline's base is the root-local head of the
+// repository's default branch at that moment; it only bounds the local
+// segment when a view weaves. Two first pushes of one name race on the
+// create: the first lands, the other is told to fetch.
+func (s *Server) birthSubtreeBranch(ctx context.Context, vr VirtualRepo, branch string, old, newHead model.OID) error {
+	if !old.IsZero() {
+		// The client names a tip, and the branch is not there: it was deleted
+		// under the client, or never was. Git's answer to that is the same.
+		return meta.ErrNonFastForward
+	}
+	def := s.defaultBranch(ctx, vr.Repo)
+	tl := model.Timeline{Repo: vr.Repo, Anchor: vr.Sub, Name: branch}
+	if err := s.Meta.EnsureTimeline(ctx, tl, newHead, s.rootLocalHead(ctx, vr.Repo, def)); err != nil {
+		return err
+	}
+	// EnsureTimeline leaves a timeline that exists as it is: one that is
+	// there by now is another first push, and this chain is not it.
+	st, err := s.Meta.Timeline(ctx, tl)
+	if err != nil {
+		return err
+	}
+	if st.Head != newHead {
+		return meta.ErrNonFastForward
+	}
+	log.Printf("subtree %s%s: /%s born at %s (the root has no such branch)", vr.Repo, vr.Sub, branch, newHead)
+	return nil
 }
 
 // ErrForceRewind rejects a subtree update whose chain drops the current
