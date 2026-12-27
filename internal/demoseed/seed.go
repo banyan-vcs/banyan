@@ -254,7 +254,7 @@ func (c *seeder) content(ctx context.Context) error {
 	if _, err := c.commit(ctx, repo, "", "hello", main1, "add the TypeScript greeter", "alice", map[string]string{"src/greet.ts": greetTs}); err != nil {
 		return fmt.Errorf("branch hello commit: %w", err)
 	}
-	mergeRequest1, err := c.svc.OpenMergeRequest(ctx, repo, "hello", "main", "use the TypeScript greeter", "", "alice")
+	mergeRequest1, err := c.svc.OpenMergeRequest(ctx, repo, "", "hello", "main", "use the TypeScript greeter", "", "alice")
 	if err != nil {
 		return fmt.Errorf("open !1: %w", err)
 	}
@@ -284,7 +284,7 @@ func (c *seeder) content(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("main retitle: %w", err)
 	}
-	if _, err := c.svc.OpenMergeRequest(ctx, repo, "conflict", "main", "retitle the working notes", "", "bob"); err != nil {
+	if _, err := c.svc.OpenMergeRequest(ctx, repo, "", "conflict", "main", "retitle the working notes", "", "bob"); err != nil {
 		return fmt.Errorf("open !2: %w", err)
 	}
 
@@ -295,7 +295,7 @@ func (c *seeder) content(ctx context.Context) error {
 	if _, err := c.commit(ctx, repo, "", "changelog", main2, "start the changelog", "alice", map[string]string{"docs/CHANGELOG.md": changelogMd}); err != nil {
 		return fmt.Errorf("branch changelog commit: %w", err)
 	}
-	mergeRequest3, err := c.svc.OpenMergeRequest(ctx, repo, "changelog", "main", "start the changelog", "", "alice")
+	mergeRequest3, err := c.svc.OpenMergeRequest(ctx, repo, "", "changelog", "main", "start the changelog", "", "alice")
 	if err != nil {
 		return fmt.Errorf("open !3: %w", err)
 	}

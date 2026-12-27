@@ -3849,6 +3849,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "A subtree path such as /lib: only that directory's merge requests; \"/\" the root repository's alone. Empty lists every anchor's, each record saying its own.",
+            "in": "query",
+            "name": "sub",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3881,7 +3889,7 @@
             "basic": []
           }
         ],
-        "summary": "List a repository's merge requests.",
+        "summary": "List a repository's merge requests; with sub, one directory's alone.",
         "tags": [
           "Merge requests"
         ]
@@ -3948,7 +3956,7 @@
             "basic": []
           }
         ],
-        "summary": "Open a merge request from one branch into another.",
+        "summary": "Open a merge request from one branch into another. With sub both are read at that directory, and the request belongs to it.",
         "tags": [
           "Merge requests"
         ]
@@ -7475,6 +7483,10 @@
       "MergeRequestInfo": {
         "description": "MergeRequestInfo is one merge request. The iid is allocated per repository, counts up and is never reused, so merged and closed requests keep their address forever.",
         "properties": {
+          "anchor": {
+            "description": "The directory both branches are read at: \"/\" for the root repository, a path such as /lib for a subtree's merge request.",
+            "type": "string"
+          },
           "author": {
             "description": "Who opened it.",
             "type": "string"
@@ -7538,7 +7550,8 @@
           "merge_commit",
           "merged_by",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "anchor"
         ],
         "type": "object"
       },
@@ -7554,6 +7567,10 @@
       "MergeRequestView": {
         "description": "MergeRequestView is the detail: the record plus what the UI decides on, computed live.",
         "properties": {
+          "anchor": {
+            "description": "The directory both branches are read at, as on the record.",
+            "type": "string"
+          },
           "approvals": {
             "description": "The users whose approval stands.",
             "items": {
@@ -7660,6 +7677,7 @@
           "merged_by",
           "created_at",
           "updated_at",
+          "anchor",
           "source_tip",
           "mergeable",
           "merge_base",
@@ -7771,6 +7789,10 @@
             "type": "string"
           },
           "source": {
+            "type": "string"
+          },
+          "sub": {
+            "description": "A subtree path such as /lib: both branches are read at the directory — a root branch's view there, or a branch of the directory's own — and the merge lands on the directory's timeline. Empty is the root repository.",
             "type": "string"
           },
           "target": {

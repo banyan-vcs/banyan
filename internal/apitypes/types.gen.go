@@ -921,6 +921,9 @@ type MergeRequestDiscussionResponse struct {
 
 // MergeRequestInfo MergeRequestInfo is one merge request. The iid is allocated per repository, counts up and is never reused, so merged and closed requests keep their address forever.
 type MergeRequestInfo struct {
+	// Anchor The directory both branches are read at: "/" for the root repository, a path such as /lib for a subtree's merge request.
+	Anchor string `json:"anchor"`
+
 	// Author Who opened it.
 	Author string `json:"author"`
 
@@ -958,6 +961,9 @@ type MergeRequestState string
 
 // MergeRequestView MergeRequestView is the detail: the record plus what the UI decides on, computed live.
 type MergeRequestView struct {
+	// Anchor The directory both branches are read at, as on the record.
+	Anchor string `json:"anchor"`
+
 	// Approvals The users whose approval stands.
 	Approvals []string `json:"approvals"`
 	Author    string   `json:"author"`
@@ -1048,8 +1054,11 @@ type OkResponse struct {
 type OpenMergeRequestRequest struct {
 	Description *string `json:"description,omitempty"`
 	Source      string  `json:"source"`
-	Target      string  `json:"target"`
-	Title       string  `json:"title"`
+
+	// Sub A subtree path such as /lib: both branches are read at the directory — a root branch's view there, or a branch of the directory's own — and the merge lands on the directory's timeline. Empty is the root repository.
+	Sub    *string `json:"sub,omitempty"`
+	Target string  `json:"target"`
+	Title  string  `json:"title"`
 }
 
 // PlacementResponse defines model for PlacementResponse.
@@ -1656,6 +1665,9 @@ type AdminServiceDeleteHookParams struct {
 type MergeRequestServiceListMergeRequestsParams struct {
 	// State open, merged or closed; empty lists all.
 	State *string `form:"state,omitempty" json:"state,omitempty"`
+
+	// Sub A subtree path such as /lib: only that directory's merge requests; "/" the root repository's alone. Empty lists every anchor's, each record saying its own.
+	Sub *string `form:"sub,omitempty" json:"sub,omitempty"`
 }
 
 // ContentServiceGetRawFileParams defines parameters for ContentServiceGetRawFile.

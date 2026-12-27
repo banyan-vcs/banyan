@@ -563,9 +563,9 @@ Parameters: `state` (query). Answers: `200` → `ListAllMergeRequestsResponse`, 
 
 ### `GET /api/v1/repos/{repo}/merge-requests` — ListMergeRequests
 
-List a repository's merge requests.
+List a repository's merge requests; with sub, one directory's alone.
 
-Parameters: `repo`* (path), `state` (query). Answers: `200` → `ListMergeRequestsResponse`, `401`, `default` → `ErrorResponse`.
+Parameters: `repo`* (path), `state` (query), `sub` (query). Answers: `200` → `ListMergeRequestsResponse`, `401`, `default` → `ErrorResponse`.
 
 ### `GET /api/v1/repos/{repo}/merge-requests/{iid}` — GetMergeRequest
 
@@ -581,7 +581,7 @@ Parameters: `repo`* (path), `iid`* (path). Answers: `200` → `MergeRequestDiscu
 
 ### `POST /api/v1/repos/{repo}/merge-requests` — OpenMergeRequest
 
-Open a merge request from one branch into another.
+Open a merge request from one branch into another. With sub both are read at that directory, and the request belongs to it.
 
 Parameters: `repo`* (path). Body: `OpenMergeRequestRequest`. Answers: `201` → `MergeRequestInfo`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
 

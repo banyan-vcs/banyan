@@ -20,6 +20,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 // merge request states: open → merged (terminal, the merge commit is recorded) or
@@ -50,8 +52,13 @@ type MergeRequestInfo struct {
 	IID         int64  `json:"iid" gorm:"column:iid"` // IID would snake-case to "i_id" (the registered trap)
 	Title       string `json:"title"`
 	Description string `json:"description,omitempty"`
-	Source      string `json:"source"`       // source branch name
-	Target      string `json:"target"`       // target branch name
+	Source      string `json:"source"` // source branch name
+	Target      string `json:"target"` // target branch name
+	// Anchor is the directory both branches are read at: "/" for the root
+	// repository, a path such as /lib for a subtree's merge request
+	// (docs/design/subtree-parity.md §4). Rows predating the column read
+	// as "/".
+	Anchor      string `json:"anchor"`
 	State       string `json:"state"`        // open | merged | closed
 	Author      string `json:"author"`       // opening identity (id.User)
 	SourceHead  string `json:"source_head"`  // source tip at open time
@@ -64,6 +71,11 @@ type MergeRequestInfo struct {
 func (m MergeRequestInfo) Valid() error {
 	if m.Repo == "" || m.Author == "" {
 		return fmt.Errorf("%w: repo and author required", ErrMergeRequestInvalid)
+	}
+	if m.Anchor != "" && m.Anchor != "/" {
+		if _, err := model.ParseAnchorPath(m.Anchor); err != nil {
+			return fmt.Errorf("%w: anchor: %v", ErrMergeRequestInvalid, err)
+		}
 	}
 	if m.Source == "" || m.Target == "" || m.Source == m.Target {
 		return fmt.Errorf("%w: distinct source and target branches required", ErrMergeRequestInvalid)
@@ -116,6 +128,9 @@ type MergeRequestApproval struct {
 // --- memory implementation ---
 
 func (m *MemoryMetaStore) CreateMergeRequest(_ context.Context, in MergeRequestInfo) (MergeRequestInfo, error) {
+	if in.Anchor == "" {
+		in.Anchor = "/" // the root repository, as the column's default says
+	}
 	if err := in.Valid(); err != nil {
 		return MergeRequestInfo{}, err
 	}
@@ -312,6 +327,9 @@ func mergeRequestAllocate(ctx context.Context, what string, tries int, try func(
 }
 
 func (s *SQLMetaStore) CreateMergeRequest(ctx context.Context, in MergeRequestInfo) (MergeRequestInfo, error) {
+	if in.Anchor == "" {
+		in.Anchor = "/" // the root repository, as the column's default says
+	}
 	if err := in.Valid(); err != nil {
 		return MergeRequestInfo{}, err
 	}

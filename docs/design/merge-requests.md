@@ -38,6 +38,14 @@ advertised OID 为 merge_commit**（可分享链接必须在 fresh clone 里可�
 收养（AdoptSubtreePush）走同一织入机制；`--merges` 结构对 clone 不可见是已知边界，
 织入引擎若将来支持多亲直通，此处只改记录值。
 
+**子树的 merge request**（2026-12-28，T157，[subtree-parity.md](subtree-parity.md) §4）：
+`merge_requests` 多一列 `anchor`，缺省 `/`，存量行回填为根；IID 仍按仓分配。带 `sub`
+开的请求，源与目标都读在这个目录上：目录时间线不在时取视图尖（纯投影），合并就是这条
+时间线的首笔，照首推先落锚、再 CAS。合并提交的编码不变——合并后的树作为根树（这里
+是目录的树），不带锚点头，两个亲是两条时间线的原始头。记录的 `merge_commit` 是该目录
+视图的广告尖，与根仓记 `RootTip` 同一个理由；主仓的视图把它折成单亲。目标分支的规则
+按 `(repo, anchor, target)` 查，根上按分支名查到的规则不漏到目录来。
+
 ## 3. 分支保护三档
 
 `branch_rules(repo, anchor, branch, direct_push, delete_rank, force_push, approvals)`：读要在这座仓里有份（authorization.md §2c），写归库 owner 或服务管理员（`GET/PUT/PATCH/DELETE /api/v1/repos/{repo}/branch-rules[/{branch}][?sub=/dir]`——branch 段可含 `/`，路径尾段整体即分支名，如 `release/v2`；匹配按分支全名精确。2026-12-08 起契约齐全，T167：PUT 写整条规则，没给的字段取缺省——库 owner 直推、禁删、禁改写、一个审批；PATCH 只改点名的字段；查询串 `sub` 选时间线）。两档在这张表之上是简写：`merge-request-only` 即 `direct_push: none`，`protected` 即四个缺省值。

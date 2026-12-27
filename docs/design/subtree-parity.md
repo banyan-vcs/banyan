@@ -1,7 +1,8 @@
 # 子仓与主仓对齐
 
-> 2026-12-05 设计稿。第 0 片（§3 的先行修复）、第 1 片（§2）、第 2 片（§5 的 refs）与
-> 第 4 片（§5 的读面）已于 2026-12-27、2026-12-28 落地，其余未实现。它补的是 [branch-protection.md](branch-protection.md) §12
+> 2026-12-05 设计稿。第 0 片（§3 的先行修复）、第 1 片（§2）、第 2 片（§5 的 refs）、
+> 第 3 片的 API 半边（§4）与第 4 片（§5 的读面）已于 2026-12-27、2026-12-28 落地，其余
+> 未实现。它补的是 [branch-protection.md](branch-protection.md) §12
 > 记下的缺口：那份设计让主仓的规则向下生效到子仓之后，开发者推不了子仓的 main，而
 > 子仓没有 merge request。实现切片在 §9，与分支保护的先后也在那里。
 
@@ -141,6 +142,16 @@ repository`，其余的删目录的时间线，并重置这个名字的织入家
 三方合并、merge base、冲突判定都不用改，两条时间线上的提交树就是目录树。
 审批与 request-changes 的门槛也照旧。
 
+已落地（2026-12-28，T157）：列与步进迁移 `0021-merge-request-anchor`（`ADD COLUMN … NOT
+NULL DEFAULT '/'`，缺省值就是存量行的回填）；服务层四处按请求的锚点走——取头
+（`branchHead` 带锚点，目录时间线不在时取视图尖）、落地（`mergeAt` 在
+`(repo, anchor, target)` 上 CAS，时间线不在时先 `EnsureTimeline` 落锚，基是目标分支的
+根本地头）、记账（目录记 `SubtreeHead`）、规则（`BranchRuleOf(repo, anchor, target)`，
+审批门与详情都按它查）。`POST …/merge-requests?sub=/dir` 在该目录开；`GET …?sub=/dir`
+只列该目录的，不带 `sub` 列全仓的、每条带 `anchor`，`sub=/` 只列根上的。评论、审批、
+评审与合并这些写入口的推送权限按请求的锚点判。目录规则仍不能写 `direct_push: none`
+——那道门的措辞在分支保护文档里，等它改口径再放开（§10）。
+
 织入结果。子仓 clone 里合并提交在稳定前缀里，按原样出现，带两个亲。主仓的视图
 把它折成单亲，与其他多亲提交同一待遇
 （[merge-requests.md](merge-requests.md) §2）。
@@ -271,7 +282,7 @@ master 不同位置分出的分支）：`/tree/t` 首次推导 122 秒，一次�
 | 0 | 先行修复：删分支重置织入家族（§3） | gitwire、service、gitaly | T248（原拟 T153）：删后同名重建，git 面与 JSON 面是同一个新头。已落地，2026-12-27 |
 | 1 | 子仓的分支面：`SubtreeHead` 不再要求根分支，广告全部分支，本地分支首推，删除语义，根上删除连带（§2） | view、gitwire | T154 分支面；T155 删除与同名重建；§8 的耗时数字。已落地，2026-12-28（T251–T253） |
 | 2 | refs API 与 CLI 带 `sub`（§5） | api、internal/apitypes、service、rpc、cli | T156，CI 的 api job。已落地，2026-12-28（T254、T255） |
-| 3 | 子树 merge request：`anchor` 列与回填、服务四处、契约与 CLI（§4） | meta、service、rpc、api、cli | T157：真 git 推源分支，API 开、批、合，子仓 clone 与主仓 clone 各自核对 |
+| 3 | 子树 merge request：`anchor` 列与回填、服务四处、契约与 CLI（§4） | meta、service、rpc、api、cli | T157：真 git 推源分支，API 开、批、合，子仓 clone 与主仓 clone 各自核对。API 半边已落地，2026-12-28（T157） |
 | 4 | 读面：`log`、`blame` 带 `sub` | service、rpc、api | T158。已落地，2026-12-28（T256） |
 | 5 | Web 子仓页面（§6） | web | T159 |
 
@@ -297,3 +308,6 @@ git-compat.md 与 skill 的 SKILL.md；第 1 片改
 - `POST /api/v1/refs` 给子仓建分支时不校验头的编码：传一个根上的提交进来，目录
   内容就是错的。调用方用子仓自己的提交。
 - `sync` 对子仓本地分支无事可做，它要根上有同名分支。
+- 目录规则仍不能写 `direct_push: none`：[branch-protection.md](branch-protection.md) 的
+  理由是"目录时间线没有 merge request 当第二条路"，这条理由自第 3 片起不成立了，放开要
+  那份文档改口径（元数据校验、CLI 的 `branch rule set` 与文档三处）。

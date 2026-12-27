@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/banyan-vcs/banyan/internal/meta"
+	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 // mergeRequestCommentOn is AddMergeRequestComment with the happy-path defaults spelled out.
@@ -28,7 +29,7 @@ func TestMergeRequestReviewLifecycle(t *testing.T) {
 	ctx := context.Background()
 	base := mergeRequestBranch(t, s, "r", "main", "", map[string]string{"readme": "hi\n"}, "seed")
 	mergeRequestBranch(t, s, "r", "feat", base, map[string]string{"feat.go": "package feat\n"}, "feat work")
-	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "feat", "main", "title", "desc", "alice")
+	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "", "feat", "main", "title", "desc", "alice")
 	require.NoError(t, err)
 
 	// --- anchored comment: the server stamps the live source tip ---
@@ -37,7 +38,7 @@ func TestMergeRequestReviewLifecycle(t *testing.T) {
 	require.NotZero(t, c1.ID)
 	assert.Equal(t, "feat.go", c1.Path)
 	require.NotEmpty(t, c1.AnchorOID, "anchor must be stamped server-side")
-	tip, err := s.branchHead(ctx, "r", "feat")
+	tip, err := s.branchHead(ctx, "r", model.RootAnchor, "feat")
 	require.NoError(t, err)
 	assert.Equal(t, string(tip), c1.AnchorOID, "anchor = the live source tip")
 
@@ -116,7 +117,7 @@ func TestMergeRequestDiscussionShape(t *testing.T) {
 	ctx := context.Background()
 	base := mergeRequestBranch(t, s, "r", "main", "", map[string]string{"a": "1\n"}, "seed")
 	mergeRequestBranch(t, s, "r", "feat", base, map[string]string{"b": "2\n"}, "work")
-	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "feat", "main", "title", "", "alice")
+	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "", "feat", "main", "title", "", "alice")
 	require.NoError(t, err)
 	require.NoError(t, s.ApproveMergeRequest(ctx, "r", mergeRequest.IID, "bob", 77))
 	mergeRequestCommentOn(t, s, "r", mergeRequest.IID, "carol", "remark", 0)
