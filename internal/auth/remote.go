@@ -59,6 +59,10 @@ func (p *RemotePolicy) snapshot() *StaticPolicy {
 	if err := json.NewDecoder(resp.Body).Decode(&snap); err != nil {
 		return p.snap
 	}
+	if p.snap != nil {
+		// Credentials verified against the previous snapshot stay verified.
+		snap.verified.take(&p.snap.verified)
+	}
 	p.snap, p.at = &snap, time.Now()
 	return p.snap
 }
