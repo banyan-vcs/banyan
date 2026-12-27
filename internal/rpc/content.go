@@ -438,10 +438,16 @@ func (s *Server) handleRefs(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			// The ancestry test is work a timeline under a rule alone needs;
-			// the git wire asks it the same way.
+			// the git wire asks it the same way — and refuses the write the
+			// same way when the advertised tip cannot be read.
 			var rewind bool
 			if _, ruled := rules.Effective(model.RootAnchor, branch); ruled {
-				rewind = s.Views.Rewinds(r.Context(), req.Repo, branch, req.New)
+				rewound, terr := s.Views.Rewinds(r.Context(), req.Repo, branch, req.New)
+				if terr != nil {
+					writeServiceErr(w, terr)
+					return
+				}
+				rewind = rewound
 			}
 			reason, ruled := s.rulesRefusal(r, rules, req.Repo, model.RootAnchor, branch,
 				meta.Write{Rewind: rewind, Delete: req.New.IsZero()})

@@ -354,7 +354,17 @@ func (s *Server) applyPushUpdates(ctx context.Context, id auth.Identity, vr Virt
 		// the policy's and the test has no say.
 		var rewind bool
 		if vr.Sub.IsRoot() && gate.protects(vr.Sub, name) {
-			rewind = s.Views.Rewinds(ctx, vr.Repo, name, u.New)
+			rewound, terr := s.Views.Rewinds(ctx, vr.Repo, name, u.New)
+			if terr != nil {
+				// The advertised tip could not be read, so the ancestry test
+				// could not be made. A rewind let through untested is the one
+				// outcome the rule exists to prevent, and the woven view would
+				// not know to follow it. The update is refused, to be retried.
+				log.Printf("receive-pack %s%s: /%s: tip: %v", vr.Repo, vr.Sub, name, terr)
+				writeNG(out, u.Name, "branch tip unavailable")
+				continue
+			}
+			rewind = rewound
 		}
 		if why := gate.refusal(vr.Sub, name, meta.Write{Rewind: rewind, Delete: u.New.IsZero()}); why != "" {
 			writeNG(out, u.Name, why)
