@@ -86,9 +86,11 @@ func Seed(ctx context.Context, svc *service.Service, guideDir string) error {
 	// The rules come last, on the finished repository (§7): the default rule
 	// on main — an owner pushes, nobody deletes, one approval to merge in —
 	// and release for merge requests only.
+	release := meta.DefaultBranchRule("demo", model.RootAnchor, "release")
+	release.DirectPush, release.Delete = meta.RuleNone, meta.RuleNone
 	for _, rule := range []meta.BranchRule{
-		{Repo: "demo", Branch: "main", Approvals: 1},
-		{Repo: "demo", Branch: "release", DirectPush: meta.RuleNone, Delete: meta.RuleNone, Approvals: 1},
+		meta.DefaultBranchRule("demo", model.RootAnchor, "main"),
+		release,
 	} {
 		if err := brs.PutBranchRule(ctx, rule); err != nil {
 			return err

@@ -11,6 +11,8 @@ import (
 	"maps"
 	"slices"
 	"testing"
+
+	"github.com/banyan-vcs/banyan/internal/model"
 )
 
 func TestBranchRuleStoreConformance(t *testing.T) {
@@ -158,6 +160,52 @@ func runBranchRuleConformance(t *testing.T, rs BranchRuleStore) {
 	}
 	if rules, err = rs.BranchRules(ctx, "r"); err != nil || len(rules) != 3 {
 		t.Fatalf("rules after the deletes = %+v err=%v", rules, err)
+	}
+
+	// --- a rule from the one home of the defaults lands whole ---
+	if err := rs.PutBranchRule(ctx, DefaultBranchRule("r", model.RootAnchor, "wip")); err != nil {
+		t.Fatalf("put the default rule: %v", err)
+	}
+	want := BranchRule{Repo: "r", Anchor: "/", Branch: "wip", Level: RuleProtected,
+		Approvals: 1, DirectPush: RuleOwner, Delete: RuleNone}
+	if wip, ok, err := rs.BranchRuleOf(ctx, "r", "/", "wip"); err != nil || !ok || wip != want {
+		t.Fatalf("the default rule read back = %+v ok=%v err=%v, want %+v", wip, ok, err, want)
+	}
+}
+
+// TestDefaultBranchRuleIsTheDocumentsDefault pins the one home of a rule's
+// defaults (docs/design/branch-protection.md §2, §9): a rule with nothing
+// said is the design's four settings. The store does not second-guess a
+// count — zero approvals is a setting, so a rule that leaves it out reads
+// zero — which is why DefaultBranchRule carries the count and every writer
+// starts from it.
+func TestDefaultBranchRuleIsTheDocumentsDefault(t *testing.T) {
+	rule := DefaultBranchRule("r", model.RootAnchor, "main")
+	if rule.Approvals != DefaultRuleApprovals {
+		t.Fatalf("default rule = %+v, want the count %d", rule, DefaultRuleApprovals)
+	}
+	filled := rule
+	if err := filled.normalize(); err != nil {
+		t.Fatalf("the default rule does not normalize: %v", err)
+	}
+	if want := (BranchRule{Repo: "r", Anchor: "/", Branch: "main", Level: RuleProtected,
+		Approvals: 1, DirectPush: RuleOwner, Delete: RuleNone}); filled != want {
+		t.Fatalf("default rule = %+v, want %+v", filled, want)
+	}
+	// Under a directory the same settings stand: §2's exception is about
+	// direct_push none, which the default does not use.
+	if err := DefaultBranchRule("r", "/lib", "main").Valid(); err != nil {
+		t.Fatalf("the default rule under a directory: %v", err)
+	}
+
+	// The store fills what has no zero setting of its own and leaves the
+	// count as written.
+	bare := BranchRule{Repo: "r", Branch: "main"}
+	if err := bare.normalize(); err != nil {
+		t.Fatalf("the bare rule: %v", err)
+	}
+	if bare.Approvals != 0 || bare.DirectPush != RuleOwner || bare.Delete != RuleNone {
+		t.Fatalf("the bare rule after the fill = %+v", bare)
 	}
 }
 

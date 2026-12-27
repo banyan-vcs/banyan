@@ -521,11 +521,13 @@ func (s *Server) branchRulePut(w http.ResponseWriter, r *http.Request, rs meta.B
 		return
 	}
 	// The whole rule: what the call leaves out takes the rule's default
-	// — the owner pushes, nobody deletes, no rewind, one approval
-	// (docs/design/branch-protection.md §2). The two-level label still
-	// stands in for direct_push; a direct_push beside it has to agree
+	// (docs/design/branch-protection.md §2). The store fills direct_push and
+	// delete; the count comes from DefaultBranchRule, because zero approvals
+	// is a setting the store cannot tell from an unset one — so the default
+	// has one home, and every door writes the same rule. The two-level label
+	// still stands in for direct_push; a direct_push beside it has to agree
 	// with it, which the store checks.
-	rule := meta.BranchRule{Repo: repo, Branch: branch, Anchor: anchor, Approvals: defaultRuleApprovals}
+	rule := meta.DefaultBranchRule(repo, anchor, branch)
 	if req.Level != nil && *req.Level != "" {
 		rule.Level = *req.Level
 	}
@@ -609,11 +611,6 @@ type ruleBody struct {
 	Delete     *string `json:"delete"`
 	ForcePush  *bool   `json:"force_push"`
 }
-
-// defaultRuleApprovals is what a rule takes when nothing says otherwise
-// (docs/design/branch-protection.md §2): one approval, so a change needs a
-// second person.
-const defaultRuleApprovals = 1
 
 // writeRule stores a rule and answers it as the store kept it — filled in
 // with its defaults, so the caller reads back what it left out.

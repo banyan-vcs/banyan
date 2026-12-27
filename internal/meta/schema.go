@@ -5,6 +5,8 @@ package meta
 // steps add after it (migrations.go calls the *DDL functions), and the
 // sized string columns the three backends disagree on.
 
+import "strconv"
+
 const sqlChunk = 500 // rows per batched statement (safe under every driver's param limit)
 
 type sqlDialect struct {
@@ -391,7 +393,7 @@ func branchRulesDDL(dialect string) []string {
 	direct_push ` + shortCol(dialect) + ` NOT NULL DEFAULT 'owner',
 	delete_rank ` + shortCol(dialect) + ` NOT NULL DEFAULT 'none',
 	force_push  INTEGER NOT NULL DEFAULT 0,
-	approvals   INTEGER NOT NULL DEFAULT 1,
+	approvals   INTEGER NOT NULL DEFAULT ` + strconv.Itoa(DefaultRuleApprovals) + `,
 	PRIMARY KEY(repo, anchor, branch)
 )`,
 	}

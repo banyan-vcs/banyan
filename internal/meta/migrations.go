@@ -280,7 +280,7 @@ func branchRuleSettingsUp(q ddl.Q) error {
 SELECT s.repo, '/', s.branch,
        CASE WHEN s.level = 'merge-request-only' THEN 'none' ELSE 'owner' END,
        'none', 0,
-       CASE WHEN s.level = 'merge-request-only' THEN s.approvals ELSE 1 END
+       CASE WHEN s.level = 'merge-request-only' THEN s.approvals ELSE ` + strconv.Itoa(DefaultRuleApprovals) + ` END
 FROM ` + branchRuleStage + ` s
 WHERE NOT EXISTS (SELECT 1 FROM branch_rules n WHERE n.repo = s.repo AND n.anchor = '/' AND n.branch = s.branch)`); err != nil {
 		return err
