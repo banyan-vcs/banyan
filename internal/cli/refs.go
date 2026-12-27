@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -61,6 +62,11 @@ create and delete go through the ref CAS: the head a listing showed is
 the one the server compares against, so a head that moved in between is
 a 409 (exit 1), never a silent overwrite. Names are one segment: the
 timeline model has no slashes under refs/heads or refs/tags.
+
+With --subtree /dir — or inside a subtree workspace — ls, create, delete
+and rename act on that directory's branches: each root branch's view at
+the path, and the directory's own. A root branch is listed there too,
+and is the root's to create over, rename or delete; the server says so.
 
 The repository is -R's, or the enclosing workspace's.`, f.noun, f.noun),
 		Args: cobra.NoArgs,
@@ -168,6 +174,9 @@ func createRefFamily(r *remote, out output, f refFamily, name, from, message str
 	if err := checkRefName(f, name); err != nil {
 		return err
 	}
+	if f.noun == "tag" && r.sub != "" {
+		return &usageError{"tags live in the root repository: drop --subtree"}
+	}
 	full := f.prefix + name
 	refs, err := r.listRefs()
 	if err != nil {
@@ -203,7 +212,7 @@ func createRefFamily(r *remote, out output, f refFamily, name, from, message str
 		target, kind = oid, "annotated, "
 	}
 	return r.callJSON(out, http.MethodPost, "/api/v1/refs", apitypes.UpdateRefRequest{
-		Repo: r.repo, Name: full, Old: "", New: target,
+		Repo: r.repo, Name: full, Old: "", New: target, Sub: r.subtree(),
 	}, nil, func() {
 		fmt.Fprintf(out.stdout, "created %s at %s (%sfrom %s)\n", full, short(target), kind, origin)
 	})
@@ -242,13 +251,19 @@ func deleteRefFamily(r *remote, out output, f refFamily, name string, force bool
 	if head == "" {
 		return &usageError{fmt.Sprintf("%s does not exist in %s", full, r.repo)}
 	}
-	req := apitypes.UpdateRefRequest{Repo: r.repo, Name: full, Old: head, New: ""}
+	req := apitypes.UpdateRefRequest{Repo: r.repo, Name: full, Old: head, New: "", Sub: r.subtree()}
 	if force {
 		req.Force = &force
 	}
 	if _, done, err := r.call(out, http.MethodPost, "/api/v1/refs", req, nil); err != nil || done {
-		if api, ok := err.(*apiError); ok && api.Code == "FORCE_REQUIRED" {
-			return &usageError{api.Message + ": pass --force to delete it"}
+		if api, ok := err.(*apiError); ok {
+			switch api.Code {
+			case "FORCE_REQUIRED":
+				return &usageError{api.Message + ": pass --force to delete it"}
+			case "SHARED_BRANCH":
+				// A directory lists the root's branches; it does not own them.
+				return &usageError{api.Message + ": delete it in the root repository"}
+			}
 		}
 		return err
 	}
@@ -294,8 +309,20 @@ func renameBranch(r *remote, out output, oldName, newName string) error {
 	if summary.DefaultBranch == oldName {
 		return &usageError{fmt.Sprintf("%s%s is the default branch of %s and cannot be renamed", headsPrefix, oldName, r.repo)}
 	}
+	if r.sub != "" {
+		// A name the root has is the whole repository's: the second write
+		// could not delete it, so the first is not made either
+		// (docs/design/subtree-parity.md §5).
+		roots, err := r.rootRefs()
+		if err != nil {
+			return err
+		}
+		if headOf(roots, headsPrefix+oldName) != "" {
+			return &usageError{fmt.Sprintf("rename: %s%s in %s%s is a branch of the whole repository — the root renames it", headsPrefix, oldName, r.repo, r.sub)}
+		}
+	}
 
-	rules, err := auditRenameRules(r, oldName, newName)
+	rules, err := auditRenameRules(r, oldName, newName, r.sub)
 	if err != nil {
 		return err
 	}
@@ -303,7 +330,7 @@ func renameBranch(r *remote, out output, oldName, newName string) error {
 		return err
 	}
 	if _, err := r.client.call(http.MethodPost, "/api/v1/refs", apitypes.UpdateRefRequest{
-		Repo: r.repo, Name: headsPrefix + newName, Old: "", New: head,
+		Repo: r.repo, Name: headsPrefix + newName, Old: "", New: head, Sub: r.subtree(),
 	}, nil); err != nil {
 		uncarryBranchRules(r, newName, rules)
 		return err
@@ -315,7 +342,7 @@ func renameBranch(r *remote, out output, oldName, newName string) error {
 		}
 	}
 	if _, err := r.client.call(http.MethodPost, "/api/v1/refs", apitypes.UpdateRefRequest{
-		Repo: r.repo, Name: headsPrefix + oldName, Old: head, New: "",
+		Repo: r.repo, Name: headsPrefix + oldName, Old: head, New: "", Sub: r.subtree(),
 	}, nil); err != nil {
 		return fmt.Errorf("%s%s was created, but deleting %s%s failed: %w", headsPrefix, newName, headsPrefix, oldName, err)
 	}
@@ -331,15 +358,20 @@ func renameBranch(r *remote, out output, oldName, newName string) error {
 	return nil
 }
 
-// auditRenameRules collects the rules on oldName, refuses if newName already
-// has a rule, and verifies that the caller is allowed to carry rules.
-func auditRenameRules(r *remote, oldName, newName string) ([]apitypes.BranchRule, error) {
+// auditRenameRules collects the rules on oldName — on the root's timelines,
+// or, on a subtree, on that directory's alone: the root's rules stay with
+// the root's branch of the name — refuses if newName already has a rule,
+// and verifies that the caller is allowed to carry rules.
+func auditRenameRules(r *remote, oldName, newName, sub string) ([]apitypes.BranchRule, error) {
 	all, err := r.branchRules()
 	if err != nil {
 		return nil, err
 	}
 	var rules, taken []apitypes.BranchRule
 	for _, rule := range all {
+		if sub != "" && rule.Anchor != sub {
+			continue
+		}
 		switch rule.Branch {
 		case oldName:
 			rules = append(rules, rule)
@@ -397,6 +429,17 @@ func uncarryBranchRules(r *remote, newName string, rules []apitypes.BranchRule) 
 
 // stringPtr is a string the contract's optional fields ask for by address.
 func stringPtr(s string) *string { return &s }
+
+// rootRefs is the root repository's listing whatever subtree the remote is
+// on: the root's branches are the ones a subtree does not own.
+func (r *remote) rootRefs() ([]apitypes.Ref, error) {
+	var refs apitypes.ListRefsResponse
+	q := url.Values{"repo": {r.repo}}
+	if _, err := r.client.call(http.MethodGet, "/api/v1/refs"+withQuery("", q), nil, &refs); err != nil {
+		return nil, err
+	}
+	return refs.Refs, nil
+}
 
 // tagObject is git's annotated tag: the commit it names, its own name,
 // the tagger and the message. The tagger is who the caller acts as.

@@ -68,6 +68,11 @@ the one the server compares against, so a head that moved in between is
 a 409 (exit 1), never a silent overwrite. Names are one segment: the
 timeline model has no slashes under refs/heads or refs/tags.
 
+With --subtree /dir — or inside a subtree workspace — ls, create, delete
+and rename act on that directory's branches: each root branch's view at
+the path, and the directory's own. A root branch is listed there too,
+and is the root's to create over, rename or delete; the server says so.
+
 The repository is -R's, or the enclosing workspace's.
 
 Subcommands: create, delete, ls, rename, rule.
@@ -933,6 +938,11 @@ create and delete go through the ref CAS: the head a listing showed is
 the one the server compares against, so a head that moved in between is
 a 409 (exit 1), never a silent overwrite. Names are one segment: the
 timeline model has no slashes under refs/heads or refs/tags.
+
+With --subtree /dir — or inside a subtree workspace — ls, create, delete
+and rename act on that directory's branches: each root branch's view at
+the path, and the directory's own. A root branch is listed there too,
+and is the root's to create over, rename or delete; the server says so.
 
 The repository is -R's, or the enclosing workspace's.
 

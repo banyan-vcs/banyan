@@ -334,6 +334,11 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   都一样，服务管理员也不例外。默认分支也不能 `rename`：它的名字就是仓库的
   HEAD，CLI 在建新分支之前就拒绝。新名字已经带着自己的规则时也拒绝——带过去的
   那条会把它盖掉，而名字可以先于分支有规则；先删掉那条，或者换一个名字。
+  带 `--subtree /dir`——或在子仓工作区里，取工作区的 `sub`——这四个动词落在该目录的
+  分支上：每个根分支在目录上的视图，加目录自己的分支（docs/design/subtree-parity.md
+  §5）。根上有的名字目录里也列，但归根上去建、改名、删：服务端答 `SHARED_BRANCH`
+  （退出码 2），`rename` 与 `delete` 的消息说去根仓；tag 只在根上。`file commit -b
+  <新分支>` 在子仓里建的也是目录自己的分支，基在默认分支的视图上。
   `rule ls [--sub /dir]` | `rule set <branch> [--sub /dir] [--direct-push owner|developer|none]
   [--delete none|owner|developer] [--force-push] [--approvals N] [--level protected|merge-request-only]` |
   `rule edit <branch> [--sub /dir] [同上四个旗标]` | `rule delete <branch> [--sub /dir]` 是分支保护

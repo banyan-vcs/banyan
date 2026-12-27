@@ -288,9 +288,11 @@ func commitFiles(r *remote, out output, stderr io.Writer, opt fileCommitOptions,
 		// head first: the commit operation writes onto an existing branch. A
 		// repository without commits has nothing to branch from — its first
 		// commit is the default branch's, and the commit takes a zero base.
+		// On a subtree the branch is the directory's own, at the default
+		// branch's view there.
 		created = headOf(refs.Refs, "HEAD")
 		if _, err := r.client.call(http.MethodPost, "/api/v1/refs", apitypes.UpdateRefRequest{
-			Repo: r.repo, Name: "refs/heads/" + branch, Old: "", New: created,
+			Repo: r.repo, Name: "refs/heads/" + branch, Old: "", New: created, Sub: r.subtree(),
 		}, nil); err != nil {
 			return err
 		}

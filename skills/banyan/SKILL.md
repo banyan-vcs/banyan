@@ -69,6 +69,7 @@ Branches, tags and their rules:
 | To | Run |
 |---|---|
 | Branches | `banyan -R demo branch` (bare lists), `branch create <name> [--from <rev>]`, `branch delete <name>`, `branch rename <old> <new>` |
+| A directory's branches | the same with `--subtree /dir` — or inside a subtree clone, where the workspace's subtree is meant. They act on that directory's branches: each root branch's view there, and the directory's own. A root branch is listed there too but is the root's to create over, rename or delete: `SHARED_BRANCH`, exit 2 |
 | Tags | `banyan -R demo tag`, `tag create <name> [-m "<message>"] [--at <rev>]`, `tag delete <name>` |
 | Protection | `banyan -R demo branch rule ls`, `rule set <branch> [--direct-push none\|owner\|developer] [--delete …] [--force-push] [--approvals N] [--sub /dir]`, `rule edit <branch>`, `rule delete <branch>` |
 
