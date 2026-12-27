@@ -44,6 +44,9 @@ message MergeRequestInfo {
   int64 created_at = 12 [json_name = "created_at", (google.api.field_behavior) = REQUIRED];
   // Unix seconds.
   int64 updated_at = 13 [json_name = "updated_at", (google.api.field_behavior) = REQUIRED];
+  // The directory both branches are read at: "/" for the root repository,
+  // a path such as /lib for a subtree's merge request.
+  string anchor = 14 [(google.api.field_behavior) = REQUIRED];
 }
 
 // MergeRequestView is the detail: the record plus what the UI decides on,
@@ -62,6 +65,8 @@ message MergeRequestView {
   string merged_by = 11 [json_name = "merged_by", (google.api.field_behavior) = REQUIRED];
   int64 created_at = 12 [json_name = "created_at", (google.api.field_behavior) = REQUIRED];
   int64 updated_at = 13 [json_name = "updated_at", (google.api.field_behavior) = REQUIRED];
+  // The directory both branches are read at, as on the record.
+  string anchor = 25 [(google.api.field_behavior) = REQUIRED];
   // The source branch's current tip.
   string source_tip = 14 [json_name = "source_tip", (google.api.field_behavior) = REQUIRED];
   // Whether the merge would go through: the approval count is met, no
@@ -128,6 +133,10 @@ message ListMergeRequestsRequest {
   string repo = 1 [(google.api.field_behavior) = REQUIRED];
   // open, merged or closed; empty lists all.
   string state = 2;
+  // A subtree path such as /lib: only that directory's merge requests; "/"
+  // the root repository's alone. Empty lists every anchor's, each record
+  // saying its own.
+  string sub = 3;
 }
 
 message ListMergeRequestsResponse {
@@ -141,6 +150,11 @@ message OpenMergeRequestRequest {
   string target = 3 [(google.api.field_behavior) = REQUIRED];
   string title = 4 [(google.api.field_behavior) = REQUIRED];
   string description = 5;
+  // A subtree path such as /lib: both branches are read at the directory —
+  // a root branch's view there, or a branch of the directory's own — and
+  // the merge lands on the directory's timeline. Empty is the root
+  // repository.
+  string sub = 6;
 }
 
 message GetMergeRequestRequest {
@@ -349,11 +363,12 @@ service MergeRequestService {
     name: "Merge requests"
     description: "Open, discuss, review and merge."
   };
-  // List a repository's merge requests.
+  // List a repository's merge requests; with sub, one directory's alone.
   rpc ListMergeRequests(ListMergeRequestsRequest) returns (ListMergeRequestsResponse) {
     option (google.api.http) = {get: "/api/v1/repos/{repo}/merge-requests"};
   }
-  // Open a merge request from one branch into another.
+  // Open a merge request from one branch into another. With sub both are
+  // read at that directory, and the request belongs to it.
   rpc OpenMergeRequest(OpenMergeRequestRequest) returns (MergeRequestInfo) {
     option (google.api.http) = {
       post: "/api/v1/repos/{repo}/merge-requests"

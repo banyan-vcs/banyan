@@ -67,7 +67,7 @@ func TestMergeBranchesClean(t *testing.T) {
 
 func (s *Service) branchHeadOrDie(t *testing.T, repo, branch string) model.OID {
 	t.Helper()
-	oid, err := s.branchHead(context.Background(), repo, branch)
+	oid, err := s.branchHead(context.Background(), repo, model.RootAnchor, branch)
 	require.NoError(t, err)
 	return oid
 }
@@ -123,7 +123,7 @@ func TestMergeRequestLifecycleApprovalGate(t *testing.T) {
 	require.True(t, ok)
 	require.NoError(t, rs.PutBranchRule(ctx, meta.BranchRule{Repo: "r", Branch: "main", Level: meta.RuleMergeRequestOnly, Approvals: 2}))
 
-	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "feat", "main", "add g", "", "alice")
+	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "", "feat", "main", "add g", "", "alice")
 	require.NoError(t, err)
 	require.Equal(t, int64(1), mergeRequest.IID)
 
@@ -161,7 +161,7 @@ func TestMergeRequestAuthorSelfApprovalRefused(t *testing.T) {
 	ctx := context.Background()
 	base := mergeRequestBranch(t, s, "r", "main", "", map[string]string{"f": "1\n"}, "seed")
 	mergeRequestBranch(t, s, "r", "feat", base, map[string]string{"g": "2\n"}, "feat")
-	_, err := s.OpenMergeRequest(ctx, "r", "feat", "main", "t", "", "alice")
+	_, err := s.OpenMergeRequest(ctx, "r", "", "feat", "main", "t", "", "alice")
 	require.NoError(t, err)
 	require.Error(t, s.ApproveMergeRequest(ctx, "r", 1, "alice", 1), "self-approval must bounce")
 	st := s.Meta.(meta.MergeRequestStore)
@@ -176,7 +176,7 @@ func TestMergeRequestMergeConflictRollsBackToOpen(t *testing.T) {
 	base := mergeRequestBranch(t, s, "r", "main", "", map[string]string{"f": "base\n"}, "seed")
 	mergeRequestBranch(t, s, "r", "feat", base, map[string]string{"f": "theirs\n"}, "feat")
 	mergeRequestBranch(t, s, "r", "main", base, map[string]string{"f": "ours\n"}, "main")
-	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "feat", "main", "t", "", "alice")
+	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "", "feat", "main", "t", "", "alice")
 	require.NoError(t, err)
 
 	var nm *ErrMergeRequestNotMergeable
@@ -205,7 +205,7 @@ func TestMergeRequestConcurrentMergeSingleWinner(t *testing.T) {
 	ctx := context.Background()
 	base := mergeRequestBranch(t, s, "r", "main", "", map[string]string{"f": "1\n"}, "seed")
 	mergeRequestBranch(t, s, "r", "feat", base, map[string]string{"g": "2\n"}, "feat")
-	_, err := s.OpenMergeRequest(ctx, "r", "feat", "main", "t", "", "alice")
+	_, err := s.OpenMergeRequest(ctx, "r", "", "feat", "main", "t", "", "alice")
 	require.NoError(t, err)
 	require.NoError(t, s.ApproveMergeRequest(ctx, "r", 1, "carol", 1))
 
@@ -228,12 +228,12 @@ func TestMergeRequestMissingBranches(t *testing.T) {
 	ctx := context.Background()
 	mergeRequestBranch(t, s, "r", "main", "", map[string]string{"f": "1\n"}, "seed")
 
-	_, err := s.OpenMergeRequest(ctx, "r", "nope", "main", "t", "", "alice")
+	_, err := s.OpenMergeRequest(ctx, "r", "", "nope", "main", "t", "", "alice")
 	require.ErrorIs(t, err, ErrBranchMissing)
-	_, err = s.OpenMergeRequest(ctx, "r", "main", "gone", "t", "", "alice")
+	_, err = s.OpenMergeRequest(ctx, "r", "", "main", "gone", "t", "", "alice")
 	require.ErrorIs(t, err, ErrBranchMissing)
 	// source == target is invalid before any branch lookup.
-	_, err = s.OpenMergeRequest(ctx, "r", "main", "main", "t", "", "alice")
+	_, err = s.OpenMergeRequest(ctx, "r", "", "main", "main", "t", "", "alice")
 	require.Error(t, err)
 
 	// The raw merge surface answers the same sentinel the lifecycle rides.
@@ -252,7 +252,7 @@ func TestMergeRequestCloseReopenLifecycle(t *testing.T) {
 	base := mergeRequestBranch(t, s, "r", "main", "", map[string]string{"f": "1\n"}, "seed")
 	mergeRequestBranch(t, s, "r", "feat", base, map[string]string{"g": "2\n"}, "feat")
 
-	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "feat", "main", "t", "", "alice")
+	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "", "feat", "main", "t", "", "alice")
 	require.NoError(t, err)
 
 	// Close: state only — the refs do not move.
@@ -294,7 +294,7 @@ func TestMergeRequestApprovalWithdrawal(t *testing.T) {
 	require.True(t, ok)
 	require.NoError(t, rs.PutBranchRule(ctx, meta.BranchRule{Repo: "r", Branch: "main", Level: meta.RuleMergeRequestOnly, Approvals: 1}))
 
-	_, err := s.OpenMergeRequest(ctx, "r", "feat", "main", "t", "", "alice")
+	_, err := s.OpenMergeRequest(ctx, "r", "", "feat", "main", "t", "", "alice")
 	require.NoError(t, err)
 	require.NoError(t, s.ApproveMergeRequest(ctx, "r", 1, "bob", 1))
 
@@ -321,7 +321,7 @@ func TestMergeRequestMergeTakesCurrentTip(t *testing.T) {
 	base := mergeRequestBranch(t, s, "r", "main", "", map[string]string{"f": "1\n"}, "seed")
 	feat1 := mergeRequestBranch(t, s, "r", "feat", base, map[string]string{"g": "2\n"}, "feat step 1")
 
-	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "feat", "main", "t", "", "alice")
+	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "", "feat", "main", "t", "", "alice")
 	require.NoError(t, err)
 	require.Equal(t, feat1, model.OID(mergeRequest.SourceHead), "the record keeps the head at open time")
 
@@ -354,7 +354,7 @@ func TestMergeRequestDetailRuleEcho(t *testing.T) {
 	ctx := context.Background()
 	base := mergeRequestBranch(t, s, "r", "main", "", map[string]string{"f": "1\n"}, "seed")
 	mergeRequestBranch(t, s, "r", "feat", base, map[string]string{"g": "2\n"}, "feat")
-	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "feat", "main", "t", "", "alice")
+	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "", "feat", "main", "t", "", "alice")
 	require.NoError(t, err)
 
 	view, err := s.MergeRequestDetail(ctx, "r", mergeRequest.IID)
@@ -389,9 +389,9 @@ func TestMergeRequestApprovalsUnderEveryRule(t *testing.T) {
 	base := mergeRequestBranch(t, s, "r", "main", "", map[string]string{"f": "1\n"}, "seed")
 	mergeRequestBranch(t, s, "r", "feat", base, map[string]string{"g": "2\n"}, "feat")
 	mergeRequestBranch(t, s, "r", "fix", base, map[string]string{"h": "3\n"}, "fix")
-	counted, err := s.OpenMergeRequest(ctx, "r", "feat", "main", "counted", "", "alice")
+	counted, err := s.OpenMergeRequest(ctx, "r", "", "feat", "main", "counted", "", "alice")
 	require.NoError(t, err)
-	uncounted, err := s.OpenMergeRequest(ctx, "r", "fix", "main", "uncounted", "", "alice")
+	uncounted, err := s.OpenMergeRequest(ctx, "r", "", "fix", "main", "uncounted", "", "alice")
 	require.NoError(t, err)
 	rs := s.Meta.(meta.BranchRuleStore)
 
@@ -438,7 +438,7 @@ func TestMergeRequestRuleStoreUnreadableRefusesTheMerge(t *testing.T) {
 	ctx := context.Background()
 	base := mergeRequestBranch(t, s, "r", "main", "", map[string]string{"f": "1\n"}, "seed")
 	mergeRequestBranch(t, s, "r", "feat", base, map[string]string{"g": "2\n"}, "feat")
-	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "feat", "main", "under a rule", "", "alice")
+	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "", "feat", "main", "under a rule", "", "alice")
 	require.NoError(t, err)
 	require.NoError(t, s.Meta.(meta.BranchRuleStore).PutBranchRule(ctx, meta.BranchRule{Repo: "r", Branch: "main", Approvals: 1}))
 
@@ -516,7 +516,7 @@ func TestMergeRequestMergeTargetMovedRollsBackAndRetries(t *testing.T) {
 	// retry stays clean).
 	racer := mergeRequestBranch(t, s, "r", "racer", base, map[string]string{"h": "3\n"}, "concurrent writer")
 
-	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "feat", "main", "t", "", "alice")
+	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "", "feat", "main", "t", "", "alice")
 	require.NoError(t, err)
 
 	real := s.Meta
@@ -575,7 +575,7 @@ func TestMergeRequestFinalizeFailureWindow(t *testing.T) {
 	ctx := context.Background()
 	base := mergeRequestBranch(t, s, "r", "main", "", map[string]string{"f": "1\n"}, "seed")
 	mergeRequestBranch(t, s, "r", "feat", base, map[string]string{"g": "2\n"}, "feat")
-	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "feat", "main", "t", "", "alice")
+	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "", "feat", "main", "t", "", "alice")
 	require.NoError(t, err)
 
 	real := s.Meta
@@ -607,7 +607,7 @@ func TestMergeRequestDeletedSourceBranch(t *testing.T) {
 	ctx := context.Background()
 	base := mergeRequestBranch(t, s, "r", "main", "", map[string]string{"f": "1\n"}, "seed")
 	featHead := mergeRequestBranch(t, s, "r", "feat", base, map[string]string{"g": "2\n"}, "feat")
-	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "feat", "main", "t", "", "alice")
+	mergeRequest, err := s.OpenMergeRequest(ctx, "r", "", "feat", "main", "t", "", "alice")
 	require.NoError(t, err)
 
 	// Deletion is the zero-head CAS (the receive-pack form).
@@ -637,7 +637,7 @@ func TestMergeRequestConcurrentMergeVsClose(t *testing.T) {
 		repo := fmt.Sprintf("r%d", round)
 		base := mergeRequestBranch(t, s, repo, "main", "", map[string]string{"f": "1\n"}, "seed")
 		mergeRequestBranch(t, s, repo, "feat", base, map[string]string{"g": "2\n"}, "feat")
-		mergeRequest, err := s.OpenMergeRequest(ctx, repo, "feat", "main", "t", "", "alice")
+		mergeRequest, err := s.OpenMergeRequest(ctx, repo, "", "feat", "main", "t", "", "alice")
 		require.NoError(t, err)
 		before := s.branchHeadOrDie(t, repo, "main")
 
@@ -712,4 +712,112 @@ func TestMergeBranchesTargetMovedDuringMerge(t *testing.T) {
 	_, err := s.MergeBranches(ctx, "r", "feat", "main", "alice", "bob", "")
 	require.ErrorIs(t, err, meta.ErrNonFastForward, "push landing mid-merge must fail the CAS instead of being overwritten")
 	require.Equal(t, racer, s.branchHeadOrDie(t, "r", "main"), "concurrent push must remain on target branch")
+}
+
+// A subtree's merge request (docs/design/subtree-parity.md §4): both
+// branches are read at the directory, the merge lands on the directory's
+// timeline, and the record carries the directory. The root's requests and
+// the root's rules are not the directory's.
+func TestASubtreeMergeRequest(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	main, _ := commitRoot(t, s, "r", map[string]string{"README": "one", "lib/a.txt": "a-v1"})
+	// A branch of the directory's own, and the root moving on outside it.
+	putFiles(t, s, "r", map[string]string{"a.txt": "topic\n"})
+	libMain, _, _, err := s.viewHead(ctx, "r", "/lib", "main")
+	require.NoError(t, err)
+	require.NoError(t, s.UpdateRefChecked(ctx, RefUpdate{Repo: "r", Sub: "/lib", Name: "refs/heads/topic", New: libMain}))
+	res, err := s.CreateCommit(ctx, CommitRequest{
+		Repo: "r", Sub: "/lib", Branch: "topic", Base: libMain, Message: "topic work",
+		Changes: changesFor(map[string]string{"a.txt": "topic\n"}),
+	})
+	require.NoError(t, err)
+	topic := res.Head
+	putFiles(t, s, "r", map[string]string{"other": "x\n"})
+	res, err = s.CreateCommit(ctx, CommitRequest{
+		Repo: "r", Branch: "main", Base: main, Message: "main moves on",
+		Changes: changesFor(map[string]string{"other": "x\n"}),
+	})
+	require.NoError(t, err)
+	mainMoved := res.Head
+
+	mr, err := s.OpenMergeRequest(ctx, "r", "/lib", "topic", "main", "in lib", "", "alice")
+	require.NoError(t, err)
+	require.Equal(t, "/lib", mr.Anchor)
+	require.Equal(t, string(topic), mr.SourceHead)
+	// A branch that stands nowhere is still missing; a bad sub is refused.
+	_, err = s.OpenMergeRequest(ctx, "r", "/lib", "never", "main", "t", "", "alice")
+	require.ErrorIs(t, err, ErrBranchMissing)
+	_, err = s.OpenMergeRequest(ctx, "r", "lib", "topic", "main", "t", "", "alice")
+	require.Error(t, err)
+
+	// Listed at the directory, not among the root's; the unfiltered list
+	// has it, each record saying its anchor.
+	atLib, err := s.ListMergeRequestsAt(ctx, "r", "/lib", "")
+	require.NoError(t, err)
+	require.Len(t, atLib, 1)
+	atRoot, err := s.ListMergeRequestsAt(ctx, "r", "/", "")
+	require.NoError(t, err)
+	require.Empty(t, atRoot)
+	all, err := s.ListMergeRequests(ctx, "r", "")
+	require.NoError(t, err)
+	require.Len(t, all, 1)
+
+	// The target's rule is read at the request's anchor: a rule on main at
+	// the root does not reach the directory's request; one at the directory
+	// is the gate, on the detail and on the merge.
+	rs := s.Meta.(meta.BranchRuleStore)
+	// (A directory's rule cannot say direct_push none yet: that door waits
+	// for the branch protection design to change its wording.)
+	rule := meta.BranchRule{Repo: "r", Anchor: model.RootAnchor, Branch: "main", Level: meta.RuleProtected, Approvals: 1, DirectPush: meta.RuleOwner, Delete: meta.RuleNone}
+	require.NoError(t, rs.PutBranchRule(ctx, rule))
+	view, err := s.MergeRequestDetail(ctx, "r", mr.IID)
+	require.NoError(t, err)
+	require.True(t, view.Mergeable)
+	require.Equal(t, topic, view.SourceTip)
+	require.Zero(t, view.RequiredApprovals, "the root's rule is not the directory's")
+	rule.Anchor = "/lib"
+	rule.Approvals = 2
+	require.NoError(t, rs.PutBranchRule(ctx, rule))
+	view, err = s.MergeRequestDetail(ctx, "r", mr.IID)
+	require.NoError(t, err)
+	require.Equal(t, 2, view.RequiredApprovals)
+	var notMergeable *ErrMergeRequestNotMergeable
+	_, err = s.MergeMergeRequest(ctx, "r", mr.IID, "bob", "", 5)
+	require.ErrorAs(t, err, &notMergeable)
+	require.NoError(t, s.ApproveMergeRequest(ctx, "r", mr.IID, "carol", 6))
+	// One approval would do for the root's rule; the directory's asks for two.
+	_, err = s.MergeMergeRequest(ctx, "r", mr.IID, "bob", "", 7)
+	require.ErrorAs(t, err, &notMergeable, "the directory's rule is the gate, not the root's")
+	require.NoError(t, s.ApproveMergeRequest(ctx, "r", mr.IID, "dave", 8))
+	merged, err := s.MergeMergeRequest(ctx, "r", mr.IID, "bob", "", 9)
+	require.NoError(t, err)
+	require.Equal(t, meta.MergeRequestStateMerged, merged.State)
+	require.Equal(t, "/lib", merged.Anchor)
+
+	// The merge landed on the directory's timeline of main, which did not
+	// stand before: anchored on the view the merge was built from, as a
+	// first push lands, with the two raw heads as parents.
+	st, err := s.Meta.Timeline(ctx, model.Timeline{Repo: "r", Anchor: "/lib", Name: "main"})
+	require.NoError(t, err)
+	ci, err := s.Objects.CommitInfo("r", st.Head)
+	require.NoError(t, err)
+	require.Len(t, ci.Parents, 2)
+	require.Equal(t, topic, ci.Parents[1])
+	require.Equal(t, mainMoved, st.Base, "forked from main's root-local head")
+	files := treeFiles(t, s, "r", ci.Tree)
+	require.Equal(t, "topic\n", files["a.txt"])
+	// The record names the directory's advertised head, and the root's view
+	// of main carries the merge: lib/ has the topic's file, the root's own
+	// commit is there too.
+	adv, _, err := s.Views.SubtreeHead(ctx, "r", "/lib", "main")
+	require.NoError(t, err)
+	require.Equal(t, string(adv), merged.MergeCommit)
+	rootTip, err := s.Views.RootTip(ctx, "r", "main")
+	require.NoError(t, err)
+	rootInfo, err := s.Objects.CommitInfo("r", rootTip)
+	require.NoError(t, err)
+	rootFiles := treeFiles(t, s, "r", rootInfo.Tree)
+	require.Equal(t, "topic\n", rootFiles["lib/a.txt"])
+	require.Equal(t, "x\n", rootFiles["other"])
 }

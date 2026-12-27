@@ -206,6 +206,16 @@ var metaSteps = []ddl.Step{
 	// (docs/storage/distribution.md §4.2 step 3): a clone that splices the
 	// group back together skips the copies by it.
 	{Name: "0020-pack-copies", Up: packCopiesUp},
+	// A merge request's directory (docs/design/subtree-parity.md §4): the
+	// anchor both its branches are read at. Fresh databases carry the column
+	// from 0001's living DDL; rows predating it take the default, the root.
+	{Name: "0021-merge-request-anchor", Up: mergeRequestAnchorUp},
+}
+
+// mergeRequestAnchorUp is step 0021: merge_requests.anchor, defaulting to the
+// root repository — the default is what backfills the rows already there.
+func mergeRequestAnchorUp(q ddl.Q) error {
+	return addColumn(q, "merge_requests", "anchor", anchorCol(q.Dialect())+" NOT NULL DEFAULT '/'")
 }
 
 // packCopiesUp is step 0020: the copy record of a chunk, on the packs row.

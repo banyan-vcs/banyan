@@ -189,11 +189,15 @@ func (s *Server) handleMergeRequests(w http.ResponseWriter, r *http.Request, par
 }
 
 func (s *Server) mrList(w http.ResponseWriter, r *http.Request, repo string) {
-	mergeRequests, err := s.Svc.ListMergeRequests(r.Context(), repo, r.URL.Query().Get("state"))
+	// sub picks one anchor's requests: a path that directory's, "/" the root
+	// repository's, absent every anchor's — the record's anchor says which
+	// (docs/design/subtree-parity.md §4).
+	mergeRequests, err := s.Svc.ListMergeRequestsAt(r.Context(), repo, r.URL.Query().Get("sub"), r.URL.Query().Get("state"))
 	if err != nil {
 		writeServiceErr(w, err)
 		return
 	}
+	mergeRequests = nonNil(mergeRequests)
 	writeJSON(w, http.StatusOK, map[string]any{"repo": repo, "merge_requests": mergeRequests})
 }
 
@@ -202,7 +206,9 @@ func (s *Server) mrOpen(w http.ResponseWriter, r *http.Request, repo string) {
 	if !ok {
 		return
 	}
-	if !s.requirePush(w, r, repo, "", "") {
+	// The request is opened at sub's anchor: a subtree's merge request.
+	sub := r.URL.Query().Get("sub")
+	if !s.requirePush(w, r, repo, sub, "") {
 		return
 	}
 	var req struct {
@@ -214,7 +220,7 @@ func (s *Server) mrOpen(w http.ResponseWriter, r *http.Request, repo string) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	mergeRequest, err := s.Svc.OpenMergeRequest(r.Context(), repo, req.Source, req.Target, req.Title, req.Description, user)
+	mergeRequest, err := s.Svc.OpenMergeRequest(r.Context(), repo, sub, req.Source, req.Target, req.Title, req.Description, user)
 	if err != nil {
 		writeServiceErr(w, err)
 		return
@@ -235,16 +241,27 @@ func (s *Server) mrDetail(w http.ResponseWriter, r *http.Request, repo, rawIid s
 	writeJSON(w, http.StatusOK, view)
 }
 
+// mrAnchor is the subtree a merge request belongs to, "" at the root: the
+// write doors below judge their push permission at it, as the opener does. A
+// request that cannot be read answers "", and the door's own read refuses.
+func (s *Server) mrAnchor(r *http.Request, repo string, iid int64) string {
+	_, anchor, err := s.Svc.MergeRequestTarget(r.Context(), repo, iid)
+	if err != nil || anchor.IsRoot() {
+		return ""
+	}
+	return string(anchor)
+}
+
 func (s *Server) mrApprove(w http.ResponseWriter, r *http.Request, repo, rawIid string) {
 	user, ok := s.actingUser(w, r)
 	if !ok {
 		return
 	}
-	if !s.requirePush(w, r, repo, "", "") {
-		return
-	}
 	iid, ok := parseIid(w, rawIid)
 	if !ok {
+		return
+	}
+	if !s.requirePush(w, r, repo, s.mrAnchor(r, repo, iid), "") {
 		return
 	}
 	if r.Method == http.MethodPost {
@@ -283,7 +300,7 @@ func (s *Server) mrComments(w http.ResponseWriter, r *http.Request, repo, rawIid
 	if !ok {
 		return
 	}
-	if !s.requirePush(w, r, repo, "", "") {
+	if !s.requirePush(w, r, repo, s.mrAnchor(r, repo, iid), "") {
 		return
 	}
 	var req struct {
@@ -306,15 +323,15 @@ func (s *Server) mrComments(w http.ResponseWriter, r *http.Request, repo, rawIid
 
 func (s *Server) mrCommentResolve(w http.ResponseWriter, r *http.Request, repo, rawIid, rawID string) {
 	// Resolve/unresolve a thread head (replies refuse in the service).
+	iid, ok := parseIid(w, rawIid)
+	if !ok {
+		return
+	}
 	user, ok := s.actingUser(w, r)
 	if !ok {
 		return
 	}
-	if !s.requirePush(w, r, repo, "", "") {
-		return
-	}
-	iid, ok := parseIid(w, rawIid)
-	if !ok {
+	if !s.requirePush(w, r, repo, s.mrAnchor(r, repo, iid), "") {
 		return
 	}
 	id, err := strconv.ParseInt(rawID, 10, 64)
@@ -339,15 +356,15 @@ func (s *Server) mrReview(w http.ResponseWriter, r *http.Request, repo, rawIid s
 	// The conclusion bar's submission: verdict approve|request-changes|
 	// comment plus an optional body. Push rank here too — a verdict is
 	// a stronger statement than a remark.
+	iid, ok := parseIid(w, rawIid)
+	if !ok {
+		return
+	}
 	user, ok := s.actingUser(w, r)
 	if !ok {
 		return
 	}
-	if !s.requirePush(w, r, repo, "", "") {
-		return
-	}
-	iid, ok := parseIid(w, rawIid)
-	if !ok {
+	if !s.requirePush(w, r, repo, s.mrAnchor(r, repo, iid), "") {
 		return
 	}
 	var req struct {
@@ -380,14 +397,14 @@ func (s *Server) mrMerge(w http.ResponseWriter, r *http.Request, repo, rawIid st
 	// policy's own answer for that branch name (the target-aware
 	// CanPush: a plain name is any developer's, a personal branch its
 	// owner's).
-	target, err := s.Svc.MergeRequestTarget(r.Context(), repo, iid)
+	target, anchor, err := s.Svc.MergeRequestTarget(r.Context(), repo, iid)
 	if err != nil {
 		writeServiceErr(w, err)
 		return
 	}
 	gate := target
 	if rs, ok := s.Meta.(meta.BranchRuleStore); ok {
-		_, has, rerr := rs.BranchRuleOf(r.Context(), repo, model.RootAnchor, target)
+		_, has, rerr := rs.BranchRuleOf(r.Context(), repo, anchor, target)
 		if rerr != nil {
 			// A rule store that cannot be read is an error, never a
 			// pass (ruleRefusal's rule): read as "no rule" here, the
@@ -399,7 +416,11 @@ func (s *Server) mrMerge(w http.ResponseWriter, r *http.Request, repo, rawIid st
 			gate = "" // any developer; the approval count is the gate
 		}
 	}
-	if !s.requirePush(w, r, repo, "", gate) {
+	sub := ""
+	if !anchor.IsRoot() {
+		sub = string(anchor)
+	}
+	if !s.requirePush(w, r, repo, sub, gate) {
 		return
 	}
 	var req struct {
@@ -418,11 +439,11 @@ func (s *Server) mrMerge(w http.ResponseWriter, r *http.Request, repo, rawIid st
 }
 
 func (s *Server) mrCloseOrReopen(w http.ResponseWriter, r *http.Request, repo, rawIid, action string) {
-	if !s.requirePush(w, r, repo, "", "") {
-		return
-	}
 	iid, ok := parseIid(w, rawIid)
 	if !ok {
+		return
+	}
+	if !s.requirePush(w, r, repo, s.mrAnchor(r, repo, iid), "") {
 		return
 	}
 	var mergeRequest meta.MergeRequestInfo

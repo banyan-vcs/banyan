@@ -187,6 +187,7 @@ func (m MergeRequestInfo) updates() map[string]any {
 		"description":  m.Description,
 		"source":       m.Source,
 		"target":       m.Target,
+		"anchor":       m.Anchor,
 		"state":        m.State,
 		"author":       m.Author,
 		"source_head":  m.SourceHead,

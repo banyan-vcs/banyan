@@ -49,7 +49,9 @@ func (s *Service) AddMergeRequestComment(ctx context.Context, repo string, iid i
 		if mergeRequest.State != meta.MergeRequestStateOpen {
 			return meta.MergeRequestComment{}, invalid("line anchors belong to open requests — the stored diff is the record")
 		}
-		tip, err := s.branchHead(ctx, repo, mergeRequest.Source)
+		// The line anchor's paths are relative to the request's anchor: a
+		// directory's for a subtree's request.
+		tip, err := s.branchHead(ctx, repo, anchorOf(mergeRequest), mergeRequest.Source)
 		if err != nil {
 			return meta.MergeRequestComment{}, err
 		}
