@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,17 +26,35 @@ func TestHAClusterToken(t *testing.T) {
 	c := startHAClusterWith(t, 4, "", "cluster-secret")
 
 	// The heartbeat registered every node: nothing is placed on a node the
-	// health table does not know.
-	resp, err := http.Get(c.gwURL() + "/api/v1/cluster/nodes")
-	require.NoError(t, err)
-	defer resp.Body.Close()
+	// health table does not know. Each node beats the moment it starts, but
+	// the table can still be filling when the cluster is built (a loaded
+	// runner), so the read waits for all four.
 	var cs struct {
 		Nodes []struct {
 			ID    string `json:"id"`
 			State string `json:"state"`
 		} `json:"nodes"`
 	}
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&cs))
+	healthy := func() int {
+		resp, err := http.Get(c.gwURL() + "/api/v1/cluster/nodes")
+		require.NoError(t, err)
+		cs.Nodes = nil
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&cs))
+		resp.Body.Close()
+		n := 0
+		for _, node := range cs.Nodes {
+			if node.State == "healthy" {
+				n++
+			}
+		}
+		return n
+	}
+	for deadline := time.Now().Add(10 * time.Second); healthy() < 4; {
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	require.Len(t, cs.Nodes, 4, "every node heartbeated its way into the health table")
 	for _, n := range cs.Nodes {
 		assert.Equal(t, "healthy", n.State)
