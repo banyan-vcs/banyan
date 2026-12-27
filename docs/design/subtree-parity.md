@@ -1,7 +1,7 @@
 # 子仓与主仓对齐
 
-> 2026-12-05 设计稿。第 0 片（§3 的先行修复）、第 1 片（§2）与第 2 片（§5 的 refs）已于
-> 2026-12-27、2026-12-28 落地，其余未实现。它补的是 [branch-protection.md](branch-protection.md) §12
+> 2026-12-05 设计稿。第 0 片（§3 的先行修复）、第 1 片（§2）、第 2 片（§5 的 refs）与
+> 第 4 片（§5 的读面）已于 2026-12-27、2026-12-28 落地，其余未实现。它补的是 [branch-protection.md](branch-protection.md) §12
 > 记下的缺口：那份设计让主仓的规则向下生效到子仓之后，开发者推不了子仓的 main，而
 > 子仓没有 merge request。实现切片在 §9，与分支保护的先后也在那里。
 
@@ -173,6 +173,11 @@ repository`，其余的删目录的时间线，并重置这个名字的织入家
 入口不移动它。`GET /api/v1/refs?sub=` 列出该目录的全部分支，与 git 面的广告读同一段推导
 （`view.SubtreeNames`、`view.SubtreeHeads`）。
 
+读面（2026-12-28，T256）：`log` 与 `blame` 带 `sub` 读目录视图。修订名先解析成目录上的
+视图头（`service.SubtreeRev`；没有同名分支的视图时退到标签与提交 id），`log` 从那里走，
+`path` 相对目录；`blame` 把这个头当普通提交交给引擎。CLI 的 `log` 在子仓里不再把目录
+前缀拼进 `path`。
+
 授权不变：`CanPush` 本来就带目录参数，子树的访问规则（`subtree-access`）照常
 套在子仓的写入口上。
 
@@ -267,7 +272,7 @@ master 不同位置分出的分支）：`/tree/t` 首次推导 122 秒，一次�
 | 1 | 子仓的分支面：`SubtreeHead` 不再要求根分支，广告全部分支，本地分支首推，删除语义，根上删除连带（§2） | view、gitwire | T154 分支面；T155 删除与同名重建；§8 的耗时数字。已落地，2026-12-28（T251–T253） |
 | 2 | refs API 与 CLI 带 `sub`（§5） | api、internal/apitypes、service、rpc、cli | T156，CI 的 api job。已落地，2026-12-28（T254、T255） |
 | 3 | 子树 merge request：`anchor` 列与回填、服务四处、契约与 CLI（§4） | meta、service、rpc、api、cli | T157：真 git 推源分支，API 开、批、合，子仓 clone 与主仓 clone 各自核对 |
-| 4 | 读面：`log`、`blame` 带 `sub` | service、rpc、api | T158 |
+| 4 | 读面：`log`、`blame` 带 `sub` | service、rpc、api | T158。已落地，2026-12-28（T256） |
 | 5 | Web 子仓页面（§6） | web | T159 |
 
 每片都改 `docs/operations/testing.md`；第 2、3、4 片另改 service-api.md、cli.md、

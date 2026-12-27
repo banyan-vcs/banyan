@@ -21,16 +21,17 @@ import (
 	"github.com/banyan-vcs/banyan/internal/model"
 )
 
-// logPath is the path filter the log operation takes: a repository-absolute
-// anchor path. A subtree workspace defaults to its own directory's history.
+// logPath is the path filter the log operation takes. Without a subtree it
+// is a repository-absolute anchor path. In a subtree workspace the server
+// walks the directory's view (docs/design/subtree-parity.md §5), so a file
+// is spelled at the workspace's root and nothing means the directory's
+// whole history.
 func logPath(sub, file string) string {
 	switch {
 	case file != "" && sub != "":
-		return strings.TrimSuffix(sub, "/") + "/" + file
+		return file
 	case file != "":
 		return "/" + file
-	case sub != "":
-		return sub
 	}
 	return ""
 }

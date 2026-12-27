@@ -521,7 +521,7 @@ The log, a diff and a blame.
 
 The blame of one file at a revision, as the bytes `git blame --line-porcelain` prints.
 
-Parameters: `repo`* (query), `rev`* (query), `path`* (query). Answers: `200` → `text/plain`, `401`, `default` → `ErrorResponse`.
+Parameters: `repo`* (query), `rev`* (query), `path`* (query), `sub` (query). Answers: `200` → `text/plain`, `401`, `default` → `ErrorResponse`.
 
 ### `GET /api/v1/diff` — GetDiff
 
@@ -531,9 +531,9 @@ Parameters: `repo`* (query), `from`* (query), `to`* (query), `path` (query). Ans
 
 ### `GET /api/v1/log` — GetLog
 
-The commit log of a revision, newest first. Page with from.
+The commit log of a revision, newest first. Page with from. With sub it is the directory's view of the revision.
 
-Parameters: `repo`* (query), `rev` (query), `path` (query), `limit` (query), `from` (query). Answers: `200` → `GetLogResponse`, `401`, `default` → `ErrorResponse`.
+Parameters: `repo`* (query), `rev` (query), `path` (query), `limit` (query), `from` (query), `sub` (query). Answers: `200` → `GetLogResponse`, `401`, `default` → `ErrorResponse`.
 
 ## Imports (1)
 

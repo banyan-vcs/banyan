@@ -1265,6 +1265,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "A subtree path such as /a/b: the blame is taken at the directory's view of the revision, and path is relative to the directory. Empty is the root repository.",
+            "in": "query",
+            "name": "sub",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1933,7 +1941,7 @@
             }
           },
           {
-            "description": "Only the commits that touched this path: a file (/lib/a.txt) or a directory's timeline (/lib). Absolute, no trailing slash.",
+            "description": "Only the commits that touched this path: a file (/lib/a.txt) or a directory's timeline (/lib). Absolute, no trailing slash. With sub it is relative to the directory: a.txt is the file at the directory's root.",
             "in": "query",
             "name": "path",
             "schema": {
@@ -1953,6 +1961,14 @@
             "description": "Start at this commit: the page after the last entry of the previous answer.",
             "in": "query",
             "name": "from",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A subtree path such as /a/b: the log walks that directory's view of the revision, the commits a clone of the directory shows. Empty is the root repository.",
+            "in": "query",
+            "name": "sub",
             "schema": {
               "type": "string"
             }
@@ -1988,7 +2004,7 @@
             "basic": []
           }
         ],
-        "summary": "The commit log of a revision, newest first. Page with from.",
+        "summary": "The commit log of a revision, newest first. Page with from. With sub it is the directory's view of the revision.",
         "tags": [
           "History"
         ]

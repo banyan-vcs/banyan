@@ -7,9 +7,10 @@ import (
 	"github.com/banyan-vcs/banyan/internal/model"
 )
 
-// handleLog: GET /api/v1/log?repo=<r>&rev=<branch>&path=/a/b&limit=20[&from=<oid>]
+// handleLog: GET /api/v1/log?repo=<r>&rev=<branch>&path=/a/b&limit=20[&from=<oid>][&sub=/dir>]
 // — thin adapter over service.Log (docs/gateway/service-api.md §6: one implementation, every
-// frontend). rev only applies when from is absent (start at a branch tip).
+// frontend). rev only applies when from is absent (start at a branch tip). With sub the
+// walk is the directory's view of the revision.
 func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 	repo := r.URL.Query().Get("repo")
 	if repo == "" {
@@ -25,8 +26,9 @@ func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 	rev := r.URL.Query().Get("rev")
 	from := model.OID(r.URL.Query().Get("from"))
 	path := r.URL.Query().Get("path")
+	sub := r.URL.Query().Get("sub")
 
-	if !s.requireFetch(w, r, repo, "") || !s.requireVisibleRev(w, r, repo, rev) {
+	if !s.requireFetch(w, r, repo, sub) || !s.requireVisibleRev(w, r, repo, rev) {
 		return
 	}
 	if looksLikeOID(rev) && !s.requireVisibleCommit(w, r, repo, model.OID(rev)) {
@@ -35,7 +37,7 @@ func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 	if !s.requireVisibleCommit(w, r, repo, from) {
 		return
 	}
-	entries, usedFrom, err := s.Svc.Log(r.Context(), repo, rev, from, path, limit)
+	entries, usedFrom, err := s.Svc.Log(r.Context(), repo, sub, rev, from, path, limit)
 	if err != nil {
 		writeServiceErr(w, err)
 		return

@@ -76,13 +76,13 @@ func TestListTreeEntriesRevAndLogRev(t *testing.T) {
 	assert.Equal(t, "f.txt", featTree[0].Name)
 
 	// Log without from starts at rev's woven tip; "" keeps the default.
-	defLog, usedFrom, err := s.Log(ctx, "demo", "", "", "", 20)
+	defLog, usedFrom, err := s.Log(ctx, "demo", "", "", "", "", 20)
 	require.NoError(t, err)
 	require.NotEmpty(t, defLog)
 	assert.Equal(t, seedHead, usedFrom, "default-branch tip")
 	assert.Equal(t, string(seedHead), defLog[0].OID)
 
-	featLog, featFrom, err := s.Log(ctx, "demo", "feature", "", "", 20)
+	featLog, featFrom, err := s.Log(ctx, "demo", "", "feature", "", "", 20)
 	require.NoError(t, err)
 	require.NotEmpty(t, featLog)
 	assert.Equal(t, fres.Head, featFrom, "feature tip")
@@ -90,7 +90,7 @@ func TestListTreeEntriesRevAndLogRev(t *testing.T) {
 	assert.Equal(t, "feature work", featLog[0].Subject)
 
 	// from still wins over rev (cursor paging from any tip).
-	paged, _, err := s.Log(ctx, "demo", "feature", seedHead, "", 20)
+	paged, _, err := s.Log(ctx, "demo", "", "feature", seedHead, "", 20)
 	require.NoError(t, err)
 	require.NotEmpty(t, paged)
 	assert.Equal(t, string(seedHead), paged[0].OID, "from overrides rev")

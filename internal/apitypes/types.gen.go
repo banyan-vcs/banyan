@@ -1567,6 +1567,9 @@ type HistoryServiceGetBlameParams struct {
 	// Rev A branch's name, a tag's name or a commit's id.
 	Rev  string `form:"rev" json:"rev"`
 	Path string `form:"path" json:"path"`
+
+	// Sub A subtree path such as /a/b: the blame is taken at the directory's view of the revision, and path is relative to the directory. Empty is the root repository.
+	Sub *string `form:"sub,omitempty" json:"sub,omitempty"`
 }
 
 // HistoryServiceGetDiffParams defines parameters for HistoryServiceGetDiff.
@@ -1586,7 +1589,7 @@ type HistoryServiceGetLogParams struct {
 	// Rev A branch's name, a tag's name or a commit's id to start from. Used only when from is empty.
 	Rev *string `form:"rev,omitempty" json:"rev,omitempty"`
 
-	// Path Only the commits that touched this path: a file (/lib/a.txt) or a directory's timeline (/lib). Absolute, no trailing slash.
+	// Path Only the commits that touched this path: a file (/lib/a.txt) or a directory's timeline (/lib). Absolute, no trailing slash. With sub it is relative to the directory: a.txt is the file at the directory's root.
 	Path *string `form:"path,omitempty" json:"path,omitempty"`
 
 	// Limit How many commits to return. 20 by default, 1000 at most.
@@ -1594,6 +1597,9 @@ type HistoryServiceGetLogParams struct {
 
 	// From Start at this commit: the page after the last entry of the previous answer.
 	From *string `form:"from,omitempty" json:"from,omitempty"`
+
+	// Sub A subtree path such as /a/b: the log walks that directory's view of the revision, the commits a clone of the directory shows. Empty is the root repository.
+	Sub *string `form:"sub,omitempty" json:"sub,omitempty"`
 }
 
 // MergeRequestServiceListAllMergeRequestsParams defines parameters for MergeRequestServiceListAllMergeRequests.

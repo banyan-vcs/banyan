@@ -26,22 +26,32 @@ type LogEntry struct {
 // tip of rev ("" = the repo's default branch) — from wins when both are
 // given, so cursor paging from any starting tip keeps working. path
 // ("/a/b" anchor form, "" = full history) keeps only commits whose X-view
-// subtree changed.
-func (s *Service) Log(ctx context.Context, repo, rev string, from model.OID, path string, limit int) (entries []LogEntry, usedFrom model.OID, err error) {
+// subtree changed. With a sub the walk is the directory's view of the
+// revision (SubtreeRev) and path is relative to the directory
+// (docs/design/subtree-parity.md §5).
+func (s *Service) Log(ctx context.Context, repo, sub, rev string, from model.OID, path string, limit int) (entries []LogEntry, usedFrom model.OID, err error) {
 	if limit <= 0 {
 		limit = 20
+	}
+	ap, err := parseSub(sub)
+	if err != nil {
+		return nil, "", err
 	}
 	branch := rev
 	if from.IsZero() {
 		if branch == "" {
-			var err error
 			if branch, err = s.defaultBranchOf(ctx, repo); err != nil {
 				return nil, "", err
 			}
 		}
-		tip, terr := s.Views.RootTip(ctx, repo, branch)
-		if terr != nil {
-			return nil, "", terr
+		var tip model.OID
+		if ap.IsRoot() {
+			tip, err = s.Views.RootTip(ctx, repo, branch)
+		} else {
+			tip, _, err = s.Views.SubtreeHead(ctx, repo, ap, branch)
+		}
+		if err != nil {
+			return nil, "", err
 		}
 		if tip.IsZero() && rev != "" {
 			// No branch of that name holds commits: a tag or a commit's id,
@@ -60,6 +70,9 @@ func (s *Service) Log(ctx context.Context, repo, rev string, from model.OID, pat
 
 	filtered := false
 	if path != "" {
+		if !ap.IsRoot() && !strings.HasPrefix(path, "/") {
+			path = "/" + path // the directory's view is the root of its paths
+		}
 		anchor, err := model.ParseAnchorPath(path)
 		if err != nil {
 			return nil, "", invalid("path: %v", err)
