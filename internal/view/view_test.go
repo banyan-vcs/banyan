@@ -1,6 +1,7 @@
 package view
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -83,8 +84,24 @@ func TestProjectionSnapshotRoundTrip(t *testing.T) {
 	require.NoError(t, ms.CreateRepo(t.Context(), "r", model.SHA1))
 	svc := storage.NewObjectService(ms, storage.NewLocalShardStore(t.TempDir()), []storage.Node{{ID: "n1", Local: true}}, model.SHA1)
 	s := New(ms, svc, model.SHA1)
+	c1, c2 := twoCommits(t, svc)
 
-	// Two commits where lib/ changes: the /lib projection has a chain.
+	heads := s.HeadsFor("r", "main", c2)
+	require.NotEmpty(t, heads, "the lib projection derives a head")
+	snap := s.SnapshotHeads(t.Context(), "r", "main", c2, []string{"lib"})
+	assert.Equal(t, heads["lib"], snap["lib"], "the cold-process read answers the same head")
+
+	assert.Nil(t, s.SnapshotHeads(t.Context(), "r", "main", c2, []string{"lib", "docs"}), "a dir without a row means derive")
+	assert.Nil(t, s.SnapshotHeads(t.Context(), "r", "main", c1, []string{"lib"}), "a stale base means derive")
+
+	require.NoError(t, s.ResetWoven(t.Context(), "r", "main"))
+	assert.Nil(t, s.SnapshotHeads(t.Context(), "r", "main", c2, []string{"lib"}), "ResetWoven sweeps the snapshot with the family")
+}
+
+// twoCommits stores a two-commit history over lib/ and README — lib changes
+// between the commits, README does not — and answers the commits.
+func twoCommits(t *testing.T, svc *storage.ObjectService) (c1, c2 model.OID) {
+	t.Helper()
 	blob1 := model.ObjectOID(model.BlobType, []byte("lib v1"), model.SHA1)
 	blob2 := model.ObjectOID(model.BlobType, []byte("lib v2"), model.SHA1)
 	lib1 := &model.Tree{Entries: []model.TreeEntry{{Name: "a.txt", Mode: "100644", Target: blob1}}}
@@ -104,8 +121,7 @@ func TestProjectionSnapshotRoundTrip(t *testing.T) {
 		Author: model.Identity{Name: "v", Email: "v@x", When: when}, Committer: model.Identity{Name: "v", Email: "v@x", When: when}, Message: "one\n"}
 	pc2 := &model.AnchoredCommit{TreeOID: rootOID2, Parents: []model.OID{pc1.OID(model.SHA1)},
 		Author: model.Identity{Name: "v", Email: "v@x", When: when}, Committer: model.Identity{Name: "v", Email: "v@x", When: when}, Message: "two\n"}
-	c1 := pc1.OID(model.SHA1)
-	c2 := pc2.OID(model.SHA1)
+	c1, c2 = pc1.OID(model.SHA1), pc2.OID(model.SHA1)
 	svc.BeginSynthBatch("r")
 	svc.PutSynthetic("r", blob1, model.BlobType, []byte("lib v1"))
 	svc.PutSynthetic("r", blob2, model.BlobType, []byte("lib v2"))
@@ -116,17 +132,92 @@ func TestProjectionSnapshotRoundTrip(t *testing.T) {
 	svc.PutSynthetic("r", c1, model.CommitType, pc1.Encode())
 	svc.PutSynthetic("r", c2, model.CommitType, pc2.Encode())
 	svc.EndSynthBatch("r")
+	return c1, c2
+}
 
-	heads := s.HeadsFor("r", "main", c2)
-	require.NotEmpty(t, heads, "the lib projection derives a head")
-	snap := s.SnapshotHeads(t.Context(), "r", "main", c2, []string{"lib"})
-	assert.Equal(t, heads["lib"], snap["lib"], "the cold-process read answers the same head")
+// HeadsForMany answers several branches from one walk, and from the rows
+// afterwards: a cold process reads what the first one derived — an empty
+// object store proves no walk ran. A directory no history of a derived
+// branch ever had is a final nothing there, and a branch whose tip cannot be
+// read is left out for the caller to weave.
+func TestHeadsForManyAnswersFromTheRowsAfterOneWalk(t *testing.T) {
+	ms := meta.NewMemoryMetaStore()
+	require.NoError(t, ms.CreateRepo(t.Context(), "r", model.SHA1))
+	svc := storage.NewObjectService(ms, storage.NewLocalShardStore(t.TempDir()), []storage.Node{{ID: "n1", Local: true}}, model.SHA1)
+	s := New(ms, svc, model.SHA1)
+	c1, c2 := twoCommits(t, svc)
+	ctx := context.Background()
+	roots := map[string]model.OID{"main": c2, "dev": c2, "rel": c1}
+	tips, err := s.ReadTips(ctx, "r")
+	require.NoError(t, err)
 
-	assert.Nil(t, s.SnapshotHeads(t.Context(), "r", "main", c2, []string{"lib", "docs"}), "a dir without a row means derive")
-	assert.Nil(t, s.SnapshotHeads(t.Context(), "r", "main", c1, []string{"lib"}), "a stale base means derive")
+	got := s.HeadsForMany(ctx, "r", roots, []string{"lib"}, tips)
+	assert.Equal(t, got["main"], got["dev"], "one tip is one answer")
+	assert.Equal(t, map[string]model.OID{"lib": s.HeadsFor("r", "later", c2)["lib"]}, got["main"])
+	assert.Equal(t, map[string]model.OID{"lib": s.HeadsFor("r", "earlier", c1)["lib"]}, got["rel"])
+	for branch, root := range roots {
+		assert.Equal(t, got[branch]["lib"], s.SnapshotHeads(ctx, "r", branch, root, []string{"lib"})["lib"],
+			"%s: the row holds the derived head", branch)
+	}
 
-	require.NoError(t, s.ResetWoven(t.Context(), "r", "main"))
-	assert.Nil(t, s.SnapshotHeads(t.Context(), "r", "main", c2, []string{"lib"}), "ResetWoven sweeps the snapshot with the family")
+	// A cold process: nothing in its memo, and nothing to walk with.
+	empty := storage.NewObjectService(ms, storage.NewLocalShardStore(t.TempDir()), []storage.Node{{ID: "n1", Local: true}}, model.SHA1)
+	cold := New(ms, empty, model.SHA1)
+	tips, err = cold.ReadTips(ctx, "r")
+	require.NoError(t, err)
+	assert.Equal(t, got, cold.HeadsForMany(ctx, "r", roots, []string{"lib"}, tips), "answered from the rows")
+
+	// A directory no history ever had is derived as nothing. The entry says
+	// so, and a row says so too: a cold process reads it and walks for
+	// nothing.
+	both := s.HeadsForMany(ctx, "r", roots, []string{"lib", "docs"}, tips)
+	entry, named := both["main"]["docs"]
+	assert.True(t, named, "the directory is named")
+	assert.Zero(t, entry, "no history of main had docs")
+	tips, err = cold.ReadTips(ctx, "r")
+	require.NoError(t, err)
+	assert.Equal(t, both, cold.HeadsForMany(ctx, "r", roots, []string{"lib", "docs"}, tips), "answered from the rows, the nothing included")
+	// A memo entry that does not name the directory is no coverage either.
+	s.HeadsFor("r", "solo", c2)
+	more := s.HeadsForMany(ctx, "r", map[string]model.OID{"solo": c2}, []string{"lib/sub"}, tips)
+	_, named = more["solo"]["lib/sub"]
+	assert.True(t, named, "the directory is asked for and answered, not skipped over a memo that never held it")
+
+	// A branch that moves to a history without the directory: the row of its
+	// earlier tip — a head — gives way to nothing, and so does a nothing
+	// recorded for another tip.
+	emptyRaw, err := (&model.Tree{}).Encode()
+	require.NoError(t, err)
+	emptyTree := model.ObjectOID(model.TreeType, emptyRaw, model.SHA1)
+	svc.PutSynthetic("r", emptyTree, model.TreeType, emptyRaw)
+	lonely := func(message string) model.OID {
+		pc := &model.AnchoredCommit{TreeOID: emptyTree, Author: model.Identity{Name: "v", Email: "v@x"}, Committer: model.Identity{Name: "v", Email: "v@x"}, Message: message}
+		oid := pc.OID(model.SHA1)
+		svc.PutSynthetic("r", oid, model.CommitType, pc.Encode())
+		return oid
+	}
+	x1, x2 := lonely("no lib here\n"), lonely("nor here\n")
+	reading := func() *Tips {
+		tr, err := s.ReadTips(ctx, "r")
+		require.NoError(t, err)
+		return tr
+	}
+	first := s.HeadsForMany(ctx, "r", map[string]model.OID{"x": c2}, []string{"lib"}, reading())
+	require.NotZero(t, first["x"]["lib"], "x had lib at its first tip")
+	for _, tip := range []model.OID{x1, x2} {
+		moved := s.HeadsForMany(ctx, "r", map[string]model.OID{"x": tip}, []string{"lib"}, reading())
+		entry, named = moved["x"]["lib"]
+		assert.True(t, named)
+		assert.Zero(t, entry)
+		rows := s.SnapshotHeadsFrom(reading(), "r", "x", tip, []string{"lib"})
+		require.NotNil(t, rows, "nothing there is on record for this tip")
+		assert.Zero(t, rows["lib"])
+	}
+
+	// A tip that is no stored commit is left out.
+	ghost := model.ObjectOID(model.CommitType, []byte("nowhere"), model.SHA1)
+	_, answered := s.HeadsForMany(ctx, "r", map[string]model.OID{"ghost": ghost}, []string{"lib"}, reading())["ghost"]
+	assert.False(t, answered, "a tip that cannot be read derives nothing")
 }
 
 // commitGraph stores a commit graph over one empty tree and answers the

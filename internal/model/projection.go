@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"strings"
 )
 
 // git projection (download read path) — docs/design/data-model.md §5.
@@ -221,6 +222,26 @@ func SplitHistory(lookup ObjectLookup, algo HashAlgo, head OID, path AnchorPath)
 	return res, nil
 }
 
+// TopLevelDirs lists the directories at the root of a commit's tree, gitlinks
+// left out — the shared walk's directory set.
+func TopLevelDirs(lookup ObjectLookup, commit OID) ([]string, error) {
+	c, err := lookup.Commit(commit)
+	if err != nil {
+		return nil, err
+	}
+	tree, err := lookup.Tree(c.TreeOID)
+	if err != nil {
+		return nil, err
+	}
+	var dirs []string
+	for _, e := range tree.Entries {
+		if e.IsDir && e.Mode != "160000" {
+			dirs = append(dirs, e.Name)
+		}
+	}
+	return dirs, nil
+}
+
 // ProjectionHeads derives every top-level directory's projected head in
 // ONE shared history walk — the advertisement path (docs/operations/
 // performance.md §3b finding ④: a SplitHistory per directory made the
@@ -235,9 +256,42 @@ func SplitHistory(lookup ObjectLookup, algo HashAlgo, head OID, path AnchorPath)
 // shared head: SubtreeHead's append-weave folds locals in (a strictly
 // longer chain); fall back per directory there.
 func ProjectionHeads(lookup ObjectLookup, algo HashAlgo, head OID) (map[string]*SplitResult, error) {
+	set, err := ProjectionHeadsMany(lookup, algo, []OID{head}, nil)
+	if err != nil {
+		return nil, err
+	}
+	results := make(map[string]*SplitResult, len(set.Heads[head]))
+	for dir, h := range set.Heads[head] {
+		results[dir] = &SplitResult{Head: h, Commits: set.Chains[dir].Commits}
+	}
+	return results, nil
+}
+
+// ProjectionSet is one shared walk's answer for several heads.
+type ProjectionSet struct {
+	// Heads is each head's projected head per directory; a directory that
+	// head's history never had has no entry there.
+	Heads map[OID]map[string]OID
+	// Chains is every directory's projection chain over the union of the
+	// heads' histories — the objects behind Heads. Its Head is not set:
+	// each head has its own, in Heads.
+	Chains map[string]*SplitResult
+}
+
+// ProjectionHeadsMany is ProjectionHeads for several heads of one repository
+// — branches as like as not forking from shared history — answered by ONE
+// walk over the union of their histories: a commit's projection is a
+// property of the commit and the directory alone, so every head's chain is
+// read off the same walk, and what the branches share they pay for once
+// (docs/design/subtree-parity.md §8: a subtree advertises every branch).
+// The directory set is the top-level directories of the heads' trees plus
+// extra — top-level names or paths deeper in the tree — so a caller asking
+// after one directory gets every head's answer there, whether or not its tip
+// carries the directory.
+func ProjectionHeadsMany(lookup ObjectLookup, algo HashAlgo, heads []OID, extra []string) (*ProjectionSet, error) {
 	const maxCommits = 1000000 // the same runaway guard as SplitHistory
 
-	// 1. Identical DFS/topo collection (old→new).
+	// 1. Identical DFS/topo collection (old→new) over the union.
 	commits := map[OID]*AnchoredCommit{}
 	visited := map[OID]bool{}
 	var topo []OID
@@ -265,33 +319,53 @@ func ProjectionHeads(lookup ObjectLookup, algo HashAlgo, head OID) (map[string]*
 		topo = append(topo, oid)
 		return nil
 	}
-	if err := visit(head); err != nil {
-		return nil, err
-	}
-
-	// Directory set: the head root tree's top-level directories — the same
-	// enumeration the advertisement iterates (gitlinks excluded).
-	rootTree, terr := lookup.Tree(commits[head].TreeOID)
-	if terr != nil {
-		return nil, terr
-	}
-	var dirs []string
-	for _, e := range rootTree.Entries {
-		if e.IsDir && e.Mode != "160000" {
-			dirs = append(dirs, e.Name)
+	for _, head := range heads {
+		if visited[head] {
+			continue
+		}
+		if err := visit(head); err != nil {
+			return nil, err
 		}
 	}
-	out := make(map[string]*SplitResult, len(dirs))
+
+	// Directory set: the top-level directories of every head's tree, then
+	// the caller's — a top-level name or a path deeper in the tree, each
+	// answered for every head whether or not its tip carries it (gitlinks
+	// excluded from the heads' own).
+	var dirs []string
+	dirIdx := map[string]int{}
+	addDir := func(d string) int {
+		if j, ok := dirIdx[d]; ok {
+			return j
+		}
+		j := len(dirs)
+		dirIdx[d] = j
+		dirs = append(dirs, d)
+		return j
+	}
+	for _, head := range heads {
+		own, terr := TopLevelDirs(lookup, head)
+		if terr != nil {
+			return nil, terr
+		}
+		for _, d := range own {
+			addDir(d)
+		}
+	}
+	var deeper []int // the caller's paths below the top level
+	for _, d := range extra {
+		if j := addDir(d); strings.Contains(d, "/") {
+			deeper = append(deeper, j)
+		}
+	}
+	out := &ProjectionSet{Heads: make(map[OID]map[string]OID, len(heads)), Chains: make(map[string]*SplitResult, len(dirs))}
 	if len(dirs) == 0 {
 		return out, nil
 	}
-	dirIdx := make(map[string]int, len(dirs))
-	for i, d := range dirs {
-		dirIdx[d] = i
-	}
 
 	// 2. Per-commit subtree row — ONE root-tree read per distinct tree,
-	// shared by every directory (the sharing is the whole point).
+	// shared by every directory (the sharing is the whole point). A deeper
+	// path is read from that same tree.
 	treeMemo := map[OID][]OID{}
 	subOf := make([][]OID, len(topo))
 	for i, oid := range topo {
@@ -308,6 +382,9 @@ func ProjectionHeads(lookup ObjectLookup, algo HashAlgo, head OID) (map[string]*
 						row[j] = e.Target
 					}
 				}
+			}
+			for _, j := range deeper {
+				row[j] = SubtreeAt(lookup, t, AnchorPath("/"+dirs[j]))
 			}
 		}
 		treeMemo[t] = row
@@ -403,17 +480,31 @@ func ProjectionHeads(lookup ObjectLookup, algo HashAlgo, head OID) (map[string]*
 			st.chain = append(st.chain, pc)
 		}
 	}
+	// 4. Every directory's chain over the union (new→old), and each head's
+	// place in it. A directory no head's history ever changed is left out,
+	// as it was for one head.
 	for di, d := range dirs {
-		h := resolveDir(&states[di], head)
-		if h.IsZero() {
+		used := false
+		for _, head := range heads {
+			h := resolveDir(&states[di], head)
+			if h.IsZero() {
+				continue
+			}
+			if out.Heads[head] == nil {
+				out.Heads[head] = map[string]OID{}
+			}
+			out.Heads[head][d] = h
+			used = true
+		}
+		if !used {
 			continue
 		}
-		res := &SplitResult{Head: h, Commits: make([]*AnchoredCommit, len(states[di].chain))}
+		res := &SplitResult{Commits: make([]*AnchoredCommit, len(states[di].chain))}
 		copy(res.Commits, states[di].chain)
 		for i, j := 0, len(res.Commits)-1; i < j; i, j = i+1, j-1 { // → new→old
 			res.Commits[i], res.Commits[j] = res.Commits[j], res.Commits[i]
 		}
-		out[d] = res
+		out.Chains[d] = res
 	}
 	return out, nil
 }

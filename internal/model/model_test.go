@@ -327,3 +327,106 @@ func TestProjectionHeadsMatchesSplitHistory(t *testing.T) {
 		}
 	}
 }
+
+// ProjectionHeadsMany is many heads in one walk: each head's answer is the
+// one its own walk gives, directory for directory — and a directory the
+// head's tip does not carry is answered too wherever its history had it.
+// The chains are the union's: what the heads share is projected once.
+func TestProjectionHeadsManyMatchesEachHead(t *testing.T) {
+	lookup := NewMemoryLookup(SHA1)
+	libV1 := mkTree(t, lookup, file(t, lookup, "a.go", "v1"))
+	subV1 := mkTree(t, lookup, file(t, lookup, "s.go", "v1"))
+	libV2 := mkTree(t, lookup, file(t, lookup, "a.go", "v2"), TreeEntry{Name: "sub", Mode: "40000", Target: subV1, IsDir: true})
+	libV3 := mkTree(t, lookup, file(t, lookup, "a.go", "v3"))
+	docsV1 := mkTree(t, lookup, file(t, lookup, "readme.md", "one"))
+	docsV2 := mkTree(t, lookup, file(t, lookup, "readme.md", "two"))
+	oldV1 := mkTree(t, lookup, file(t, lookup, "gone.txt", "once"))
+	mkRoot := func(entries ...TreeEntry) OID {
+		return mkTree(t, lookup, entries...)
+	}
+	dir := func(name string, target OID) TreeEntry {
+		return TreeEntry{Name: name, Mode: "40000", Target: target, IsDir: true}
+	}
+	put := func(tree OID, parents ...OID) OID {
+		return lookup.PutCommit(&AnchoredCommit{Anchor: RootAnchor, TreeOID: tree, Parents: parents, Author: ident("a"), Committer: ident("a"), Message: "m\n"})
+	}
+	//   c0 (lib v1, old) ── c1 (old removed) ── c2 (lib v2 + sub, docs born) ── a (docs v2)
+	//                            └──────── b (lib v3, no sub; forked before docs) └── d (every directory removed)
+	c0 := put(mkRoot(dir("lib", libV1), dir("old", oldV1)))
+	c1 := put(mkRoot(dir("lib", libV1)), c0)
+	c2 := put(mkRoot(dir("lib", libV2), dir("docs", docsV1)), c1)
+	a := put(mkRoot(dir("lib", libV2), dir("docs", docsV2)), c2)
+	b := put(mkRoot(dir("lib", libV3)), c1)
+	d := put(mkRoot(), c2)
+	heads := []OID{a, b, d}
+
+	// No tip carries old/ any more, and lib/sub/ is below the top level;
+	// the caller asks after both all the same.
+	many, err := ProjectionHeadsMany(lookup, SHA1, heads, []string{"old", "lib/sub"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, head := range heads {
+		single, err := ProjectionHeads(lookup, SHA1, head)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, res := range single {
+			if got := many.Heads[head][name]; got != res.Head {
+				t.Fatalf("%s: many %s ≠ own walk %s", name, got, res.Head)
+			}
+		}
+		for _, name := range []string{"lib", "docs", "old", "lib/sub"} {
+			per, err := SplitHistory(lookup, SHA1, head, AnchorPath("/"+name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, ok := many.Heads[head][name]
+			if per.Head.IsZero() {
+				if ok {
+					t.Fatalf("%s: many answers %s where the history never had it", name, got)
+				}
+				continue
+			}
+			if !ok || got != per.Head {
+				t.Fatalf("%s: many %v ≠ per-directory %s", name, got, per.Head)
+			}
+		}
+		if got, ok := many.Heads[head]["app"]; ok {
+			t.Fatalf("app: no history had it, many answers %s", got)
+		}
+	}
+
+	same := func(a, b map[OID]bool) bool {
+		if len(a) != len(b) {
+			return false
+		}
+		for k := range a {
+			if !b[k] {
+				return false
+			}
+		}
+		return true
+	}
+	projected := func(name string) map[OID]bool {
+		out := map[OID]bool{}
+		for _, pc := range many.Chains[name].Commits {
+			out[pc.ProjectedFrom] = true
+		}
+		return out
+	}
+	// The chains are the union's: every head's change, projected once.
+	for name, want := range map[string]map[OID]bool{
+		"lib":     {c0: true, c2: true, b: true},
+		"docs":    {c2: true, a: true},
+		"old":     {c0: true},
+		"lib/sub": {c2: true},
+	} {
+		if !same(projected(name), want) {
+			t.Fatalf("%s: the union's chain, got %v", name, projected(name))
+		}
+	}
+	if _, ok := many.Chains["app"]; ok {
+		t.Fatal("app: no history had it, yet a chain was built")
+	}
+}

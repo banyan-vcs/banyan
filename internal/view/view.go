@@ -20,6 +20,7 @@ package view
 import (
 	"container/heap"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -104,6 +105,10 @@ type rootKey struct {
 // changes in (docs/design/data-model.md §13) — the same linear weave as the root view, scoped
 // to X: root-local projections and X's own locals fold as full X-scoped
 // trees, descendant locals graft at their relative paths.
+//
+// The root-local head is zero for a branch the root does not have: that is a
+// directory's own branch, and its view is the local segment's alone
+// (docs/design/subtree-parity.md §2).
 func (s *Service) SubtreeHead(ctx context.Context, repo string, sub model.AnchorPath, branch string) (head, rootLocal model.OID, err error) {
 	t, err := s.ReadTips(ctx, repo)
 	if err != nil {
@@ -121,11 +126,13 @@ func (s *Service) SubtreeHeadFrom(ctx context.Context, repo string, sub model.An
 	// the pre-CAS flush keeps "registration is the fact" intact.
 	s.Objects.BeginSynthBatch(repo)
 	defer s.Objects.EndSynthBatch(repo)
-	state, ok := t.state(repo, model.RootAnchor, branch)
-	if !ok {
-		return "", "", nil
+	// A branch the root does not have is a directory's own
+	// (docs/design/subtree-parity.md §2): nothing projects into the scope and
+	// no projection-side delta follows the prefix, so the view is whatever the
+	// local segment holds — empty when the directory keeps no such timeline.
+	if state, ok := t.state(repo, model.RootAnchor, branch); ok {
+		rootLocal = state.Head
 	}
-	rootLocal = state.Head
 
 	// The append-weave subsumes the plain path: its prefix IS the plain
 	// combined chain (identity OIDs) and appended entries (projection-side
@@ -150,6 +157,18 @@ func isStrictlyBelow(a model.AnchorPath, scope model.AnchorPath) bool {
 		return a != model.RootAnchor
 	}
 	return strings.HasPrefix(string(a), string(scope)+"/")
+}
+
+// Touching reports whether a timeline at anchor contributes to the view of
+// scope: the scope's own, one strictly below it (its locals are grafted), or
+// one the scope sits below (its locals are projected in). Exported for the
+// subtree advertisement, which reads untouched scopes off the shared
+// projection derivation and weaves the rest.
+func Touching(anchor, scope model.AnchorPath) bool {
+	if anchor == scope {
+		return true
+	}
+	return isStrictlyBelow(anchor, scope) || isStrictlyBelow(scope, anchor)
 }
 
 // subtreeTip computes and caches the combined subtree head: projection chain
@@ -1075,7 +1094,9 @@ type headsKey struct {
 // derivation answers, making (Base, Head) a pure on-disk cache of HeadsFor's
 // output — a cold process re-reads it instead of re-walking the whole
 // history (docs/operations/performance.md §3b 发现⑤ ①: the shared walk is
-// ~110s at git.git scale, every cold advertisement).
+// ~110s at git.git scale, every cold advertisement). A row of this family
+// with no head says the history, as of that tip, never had the directory
+// (noteAbsent).
 func projAnchor(dir string) model.AnchorPath {
 	return model.AnchorPath(string(wovenAnchor) + "/proj/" + dir)
 }
@@ -1086,6 +1107,9 @@ func projAnchor(dir string) model.AnchorPath {
 // re-derives — never a stale head under a fresh base.
 func (s *Service) snapshotHeads(ctx context.Context, repo, branch string, rootLocal model.OID, heads map[string]model.OID) {
 	for dir, head := range heads {
+		if head.IsZero() {
+			continue // nothing there is noteAbsent's row, not a head's
+		}
 		tl := model.Timeline{Repo: repo, Anchor: projAnchor(dir), Name: branch}
 		cur, err := s.Meta.Timeline(ctx, tl)
 		if err != nil {
@@ -1113,6 +1137,9 @@ func (s *Service) SnapshotHeads(ctx context.Context, repo, branch string, rootLo
 }
 
 // SnapshotHeadsFrom is SnapshotHeads read from a reading the caller holds.
+// A row with the tip as its base covers its directory whether it names a
+// head or not: no head says the branch's history, as of that tip, never had
+// the directory (noteAbsent), and that is an answer too.
 func (s *Service) SnapshotHeadsFrom(t *Tips, repo, branch string, rootLocal model.OID, dirs []string) map[string]model.OID {
 	if rootLocal.IsZero() || len(dirs) == 0 {
 		return nil
@@ -1120,7 +1147,7 @@ func (s *Service) SnapshotHeadsFrom(t *Tips, repo, branch string, rootLocal mode
 	out := make(map[string]model.OID, len(dirs))
 	for _, d := range dirs {
 		st, ok := t.state(repo, projAnchor(d), branch)
-		if !ok || st.Head.IsZero() || st.Base != rootLocal {
+		if !ok || st.Base != rootLocal {
 			return nil
 		}
 		out[d] = st.Head
@@ -1144,14 +1171,9 @@ func (s *Service) HeadsFor(repo, branch string, rootLocal model.OID) map[string]
 		return nil
 	}
 	key := headsKey{repo: repo, branch: branch, root: rootLocal}
-	s.mu.Lock()
-	if m, ok := s.headsCache[key]; ok {
-		s.mu.Unlock()
+	if m, ok := s.cachedHeads(key); ok {
 		return m
 	}
-	s.mu.Unlock()
-	s.Objects.BeginSynthBatch(repo)
-	defer s.Objects.EndSynthBatch(repo)
 	results, err := model.ProjectionHeads(s.Objects.Lookup(repo), s.Algo, rootLocal)
 	if err != nil {
 		log.Printf("projection heads %s/%s: %v", repo, branch, err)
@@ -1159,9 +1181,6 @@ func (s *Service) HeadsFor(repo, branch string, rootLocal model.OID) map[string]
 	}
 	heads := make(map[string]model.OID, len(results))
 	for dir, res := range results {
-		for _, pc := range res.Commits {
-			s.Objects.PutSynthetic(repo, pc.OID(s.Algo), model.CommitType, pc.Encode())
-		}
 		if !res.Head.IsZero() {
 			heads[dir] = res.Head
 		}
@@ -1170,12 +1189,44 @@ func (s *Service) HeadsFor(repo, branch string, rootLocal model.OID) map[string]
 	// process: the chains they name are registered before either is written.
 	// nil answers "not covered", the caller advertises no projection this
 	// time, and nothing recorded points at an object that is not stored.
-	if err := s.Objects.FlushSynthBatch(repo); err != nil {
-		log.Printf("projection heads %s/%s: persist: %v", repo, branch, err)
+	if !s.persistChains(repo, branch, results) {
 		return nil
 	}
 	s.snapshotHeads(context.Background(), repo, branch, rootLocal, heads)
+	s.memoHeads(key, heads)
+	return heads
+}
+
+// persistChains registers every directory's projection chain as one synth
+// batch and flushes it before anything names the chains. False when the
+// batch did not land.
+func (s *Service) persistChains(repo, branch string, chains map[string]*model.SplitResult) bool {
+	s.Objects.BeginSynthBatch(repo)
+	defer s.Objects.EndSynthBatch(repo)
+	for _, res := range chains {
+		for _, pc := range res.Commits {
+			s.Objects.PutSynthetic(repo, pc.OID(s.Algo), model.CommitType, pc.Encode())
+		}
+	}
+	if err := s.Objects.FlushSynthBatch(repo); err != nil {
+		log.Printf("projection heads %s/%s: persist: %v", repo, branch, err)
+		return false
+	}
+	return true
+}
+
+// cachedHeads is the memo's entry for one tip.
+func (s *Service) cachedHeads(key headsKey) (map[string]model.OID, bool) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.headsCache[key]
+	return m, ok
+}
+
+// memoHeads keeps one derivation under its tip, FIFO-bounded.
+func (s *Service) memoHeads(key headsKey, heads map[string]model.OID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if _, exists := s.headsCache[key]; !exists {
 		// FIFO-bounded, no whole-map reset: the old ≥16 reset threw away
 		// EVERY branch's derivation once a repo crossed it — git.git's 566
@@ -1191,8 +1242,126 @@ func (s *Service) HeadsFor(repo, branch string, rootLocal model.OID) map[string]
 		s.headsFIFO = append(s.headsFIFO, key)
 	}
 	s.headsCache[key] = heads
-	s.mu.Unlock()
-	return heads
+}
+
+// HeadsForMany is HeadsFor for several branches at once: roots maps each to
+// its root-local tip, and the answer holds each branch's heads, with every
+// directory in dirs named. The memo and the persisted rows answer the
+// branches they cover, and the rest derive from ONE walk over the union of
+// their histories, so branches forking from shared history pay for it once
+// between them (docs/design/subtree-parity.md §8). A directory in dirs is a
+// top-level name or a path deeper in the tree, and is derived for every
+// such branch even where its tip does not carry it; where no history of the
+// branch ever had it, the entry is zero — and a row records that too, so no
+// later process walks for it again. A branch the walk could not derive is
+// left out of the answer, and the caller weaves it as it did before the
+// rows existed.
+func (s *Service) HeadsForMany(ctx context.Context, repo string, roots map[string]model.OID, dirs []string, t *Tips) map[string]map[string]model.OID {
+	out := make(map[string]map[string]model.OID, len(roots))
+	if len(roots) == 0 || len(dirs) == 0 {
+		return out
+	}
+	branches := make([]string, 0, len(roots))
+	for branch := range roots {
+		branches = append(branches, branch)
+	}
+	sort.Strings(branches)
+	lookup := s.Objects.Lookup(repo)
+	type pending struct {
+		branch string
+		root   model.OID
+	}
+	var derive []pending
+	var tips []model.OID
+	for _, branch := range branches {
+		root := roots[branch]
+		if root.IsZero() {
+			continue
+		}
+		key := headsKey{repo: repo, branch: branch, root: root}
+		if m, ok := s.cachedHeads(key); ok && namesEvery(m, dirs) {
+			out[branch] = m
+			continue
+		}
+		if m := s.SnapshotHeadsFrom(t, repo, branch, root, dirs); m != nil {
+			out[branch] = m
+			continue
+		}
+		if _, err := model.TopLevelDirs(lookup, root); err != nil {
+			continue // no readable commit at the tip: nothing to project
+		}
+		derive = append(derive, pending{branch, root})
+		tips = append(tips, root)
+	}
+	if len(derive) == 0 {
+		return out
+	}
+	set, err := model.ProjectionHeadsMany(lookup, s.Algo, tips, dirs)
+	if err != nil {
+		log.Printf("projection heads %s: %v", repo, err)
+		return out
+	}
+	if !s.persistChains(repo, fmt.Sprintf("%d branches", len(derive)), set.Chains) {
+		return out
+	}
+	for _, p := range derive {
+		// A map of the branch's own: two branches at one tip read the same
+		// derivation, and what is noted for one must not pass for the other.
+		heads := make(map[string]model.OID, len(set.Heads[p.root])+len(dirs))
+		for dir, h := range set.Heads[p.root] {
+			heads[dir] = h
+		}
+		for _, d := range dirs {
+			if _, had := heads[d]; !had {
+				heads[d] = ""
+				s.noteAbsent(ctx, repo, p.branch, p.root, d)
+			}
+		}
+		s.snapshotHeads(ctx, repo, p.branch, p.root, heads)
+		s.memoHeads(headsKey{repo: repo, branch: p.branch, root: p.root}, heads)
+		out[p.branch] = heads
+	}
+	return out
+}
+
+// noteAbsent records that no history of the branch, as of root, had a
+// directory: a row with the tip as its base and no head. It reads back as
+// coverage the way a head does (SnapshotHeadsFrom), so a cold process is
+// spared the walk that found nothing. A row of the branch's earlier tip
+// gives way; one naming a head for this very tip is left alone — the walk
+// and the row disagree then, and that is not this write's to settle.
+func (s *Service) noteAbsent(ctx context.Context, repo, branch string, root model.OID, dir string) {
+	tl := model.Timeline{Repo: repo, Anchor: projAnchor(dir), Name: branch}
+	st, err := s.Meta.Timeline(ctx, tl)
+	if errors.Is(err, meta.ErrTimelineUnknown) {
+		_ = s.Meta.EnsureTimeline(ctx, tl, model.OID(""), root)
+		return
+	}
+	if err != nil {
+		return
+	}
+	if !st.Head.IsZero() {
+		if st.Base == root {
+			return
+		}
+		if err := s.Meta.CASHead(ctx, tl, st.Head, model.OID("")); err != nil {
+			return
+		}
+		_ = s.Meta.EnsureTimeline(ctx, tl, model.OID(""), root)
+		return
+	}
+	_ = s.Meta.SetTimelineBase(ctx, tl, root)
+}
+
+// namesEvery reports whether heads has an entry — zero or not — for every
+// one of the directories.
+func namesEvery(heads map[string]model.OID, dirs []string) bool {
+	for _, d := range dirs {
+		if _, ok := heads[d]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // headsCacheMax bounds the per-tip shared-walk memo. One entry is a heads
