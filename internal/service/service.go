@@ -228,6 +228,38 @@ func (s *Service) revisionHead(ctx context.Context, repo, rev string) (model.OID
 	return "", false
 }
 
+// SubtreeRev is the commit a revision names at a directory
+// (docs/design/subtree-parity.md §5): a branch's view head there — a root
+// branch's projection with the directory's commits folded in, or a branch of
+// the directory's own — and, where no branch of that name has a view, what
+// it names in the root: a tag's or a commit's id. An empty revision is the
+// default branch's. Zero when nothing of the name stands anywhere.
+func (s *Service) SubtreeRev(ctx context.Context, repo, sub, rev string) (model.OID, error) {
+	ap, err := parseSub(sub)
+	if err != nil {
+		return "", err
+	}
+	if ap.IsRoot() {
+		if head, ok := s.revisionHead(ctx, repo, rev); ok {
+			return head, nil
+		}
+		return s.Views.RootTip(ctx, repo, rev)
+	}
+	if rev == "" {
+		if rev, err = s.defaultBranchOf(ctx, repo); err != nil {
+			return "", err
+		}
+	}
+	head, _, err := s.Views.SubtreeHead(ctx, repo, ap, rev)
+	if err != nil {
+		return "", err
+	}
+	if head.IsZero() {
+		head, _ = s.revisionHead(ctx, repo, rev)
+	}
+	return head, nil
+}
+
 // revisionTree is the tree a reader's revision names when it is no branch
 // (revisionHead); zero when it names no commit.
 func (s *Service) revisionTree(ctx context.Context, repo, rev string) model.OID {

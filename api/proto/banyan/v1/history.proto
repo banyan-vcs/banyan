@@ -30,13 +30,18 @@ message GetLogRequest {
   // when from is empty.
   string rev = 2;
   // Only the commits that touched this path: a file (/lib/a.txt) or a
-  // directory's timeline (/lib). Absolute, no trailing slash.
+  // directory's timeline (/lib). Absolute, no trailing slash. With sub it
+  // is relative to the directory: a.txt is the file at the directory's root.
   string path = 3;
   // How many commits to return. 20 by default, 1000 at most.
   int32 limit = 4;
   // Start at this commit: the page after the last entry of the previous
   // answer.
   string from = 5;
+  // A subtree path such as /a/b: the log walks that directory's view of the
+  // revision, the commits a clone of the directory shows. Empty is the root
+  // repository.
+  string sub = 6;
 }
 
 message GetLogResponse {
@@ -63,6 +68,10 @@ message GetBlameRequest {
   // A branch's name, a tag's name or a commit's id.
   string rev = 2 [(google.api.field_behavior) = REQUIRED];
   string path = 3 [(google.api.field_behavior) = REQUIRED];
+  // A subtree path such as /a/b: the blame is taken at the directory's view
+  // of the revision, and path is relative to the directory. Empty is the
+  // root repository.
+  string sub = 4;
 }
 
 // HistoryService: reading history.
@@ -71,7 +80,8 @@ service HistoryService {
     name: "History"
     description: "The log, a diff and a blame."
   };
-  // The commit log of a revision, newest first. Page with from.
+  // The commit log of a revision, newest first. Page with from. With sub it
+  // is the directory's view of the revision.
   rpc GetLog(GetLogRequest) returns (GetLogResponse) {
     option (google.api.http) = {get: "/api/v1/log"};
   }
