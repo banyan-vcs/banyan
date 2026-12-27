@@ -313,10 +313,34 @@ func (s *Service) weaveScopedAppend(ctx context.Context, repo, branch string, sc
 		}
 		var tree model.OID
 		switch e.kind {
-		case 2:
-			tree = e.xtree
-		case 0:
+		case 2, 0:
+			// A projection of a root-local commit (0) or of an ancestor-scope
+			// commit (2) lands as its change against its first parent — the
+			// rule the root weave folds a root commit by since T227. The
+			// prefix and the entries folded before it in this batch carry
+			// changes its whole scoped tree was recorded without: a root
+			// commit made beside a directory's own change undid that change
+			// in the directory's view while the root view kept it (T249).
+			// A merge keeps its whole tree — it is the resolution of two
+			// sides, not a change against one parent — and so does an entry
+			// whose parent cannot be read.
 			tree = e.ci.Tree
+			if e.kind == 2 {
+				tree = e.xtree
+			}
+			if len(e.ci.Parents) == 1 {
+				if pci, perr := s.Objects.CommitInfo(repo, e.ci.Parents[0]); perr == nil {
+					base := pci.Tree
+					if e.kind == 2 {
+						base = model.SubtreeAt(s.Objects.Lookup(repo), pci.Tree, e.rel)
+					}
+					folded, ferr := model.FoldChange(store, s.Algo, base, cur, tree)
+					if ferr != nil {
+						return "", ferr
+					}
+					tree = folded
+				}
+			}
 		default:
 			var terr error
 			tree, terr = model.ReplaceSubtree(store, s.Algo, cur, e.rel, e.ci.Tree)
