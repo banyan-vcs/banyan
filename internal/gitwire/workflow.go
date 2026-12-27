@@ -111,6 +111,11 @@ func (s *Server) adoptOrConverge(ctx context.Context, j *subtreeJob) jobResult {
 		return jobResult{err: err}
 	}
 	if curTip.IsZero() {
+		if rootLocal.IsZero() {
+			// A branch the root does not have is born with this push
+			// (docs/design/subtree-parity.md §2).
+			return jobResult{newHead: j.newHead, err: s.birthSubtreeBranch(ctx, j.vr, j.branch, j.old, j.newHead)}
+		}
 		return jobResult{err: fmt.Errorf("subtree view %s unavailable (no commits visible at this path)", j.vr.Sub)}
 	}
 	if j.old.IsZero() || s.sameXView(j.vr, j.old, curTip) {
