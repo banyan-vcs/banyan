@@ -84,6 +84,27 @@ type BranchRule struct {
 	ForcePush  bool             `json:"force_push"`
 }
 
+// DefaultRuleApprovals is what a rule's approvals take when nothing says
+// otherwise (docs/design/branch-protection.md §2): one, so a change needs a
+// second person. The table default and the two-level backfill say the same
+// count.
+const DefaultRuleApprovals = 1
+
+// DefaultBranchRule is a rule before anything is said for it. The store
+// fills the settings whose zero value is not a setting of its own
+// (direct_push, delete), but a count of zero is — "no approval needed" — so
+// it cannot tell an unset approvals from a stated one: the count is what
+// this adds. Every writer that means the default starts from here, and a
+// rule made by any door protects the same on every store.
+func DefaultBranchRule(repo string, anchor model.AnchorPath, branch string) BranchRule {
+	return BranchRule{
+		Repo:      repo,
+		Anchor:    anchor,
+		Branch:    branch,
+		Approvals: DefaultRuleApprovals,
+	}
+}
+
 // levelLabel derives the two-level label: a branch nobody may push directly
 // is merge-request-only, everything else reads as protected.
 func (r BranchRule) levelLabel() string {
@@ -158,7 +179,10 @@ func (r *BranchRule) normalize() error {
 // BranchRuleStore manages the branch protection rules. All methods are safe
 // for concurrent use.
 type BranchRuleStore interface {
-	// PutBranchRule upserts by (repo, anchor, branch).
+	// PutBranchRule upserts by (repo, anchor, branch). The store fills
+	// direct_push and delete when they are left out; a count of zero it
+	// takes as written, so a writer that means the default starts from
+	// DefaultBranchRule.
 	PutBranchRule(ctx context.Context, r BranchRule) error
 	// BranchRules answers the repo's rules across every anchor, anchor-
 	// then branch-sorted — the root's rules come first.

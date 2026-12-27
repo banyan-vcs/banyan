@@ -273,6 +273,11 @@ request"。仓库设置页显示 owner；转让先走 CLI 或 API。
 回填按 §2 的对应，内存存储同步改。四个 SQL 后端的一致性测试都要过，mysql 与 postgres
 先在本机容器上跑。
 
+规则的缺省只有一处（`meta.DefaultBranchRule`，2026-12-27，T246）。存储层给没给的
+`direct_push`、`delete` 补缺省，`approvals` 不补：0 本身是一个取值，分不出没给与给了 0。
+所以审批数由 `DefaultBranchRule` 带上，写规则的地方都从它起笔（JSON 面、演示种子）；
+表的列缺省与两档回填取同一个常量。
+
 ## 10. 评审记录与已定的取舍
 
 评审时核出来、已经并进上面各节的几点：
