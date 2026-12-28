@@ -95,6 +95,8 @@ export const zh: Record<string, string> = {
   "no {0} merge requests.": "没有{0}的合并请求。",
   "URLs are /r/{0}/-/merge_requests/<iid> — IIDs never restart, merged and closed requests keep their links.":
     "URL 形如 /r/{0}/-/merge_requests/<iid>——IID 永不重置，已合并与已关闭的请求链接永久有效。",
+  "URLs are /r/{0}/-/subtrees{1}/merge_requests/<iid> — IIDs never restart, merged and closed requests keep their links.":
+    "URL 形如 /r/{0}/-/subtrees{1}/merge_requests/<iid>——IID 永不重置，已合并与已关闭的请求链接永久有效。",
 
   // MergeRequestPage.tsx
   "merge commit message (empty = default)": "合并提交信息（留空 = 默认）",
@@ -283,6 +285,7 @@ export const zh: Record<string, string> = {
   "no source branch to branch from": "没有可作源的分支",
   "branch vanished": "分支已不存在",
   "delete branch {0}?": "删除分支 {0}？",
+  "a branch the root has too — delete it in the root repository": "根仓库也有这条分支——请到根仓库删除",
   "creation and deletion go through the same ref CAS (old→new) a git push rides.":
     "创建与删除走的是 git push 同款的 ref CAS（old→new）。",
 
@@ -293,6 +296,9 @@ export const zh: Record<string, string> = {
   "root commit — no parent to diff against.": "根提交——没有可对照的父提交。",
   "diffing…": "正在计算 diff…",
   "← commits": "← 提交",
+
+  // the directory's own pages (docs/design/subtree-parity.md §6) — tree rows and the subtrees page
+  "as a subtree": "作为子仓查看",
 
   // BlamePage.tsx
   "← back to the file": "← 返回文件",

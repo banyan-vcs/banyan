@@ -13,6 +13,7 @@ const MergeRequestReviewBar = lazy(() => import("./MergeRequestDiscussion").then
 
 export interface MergeRequestDiffTabProps {
   repo: string;
+  sub?: string; // the directory the request's branches are read at ("" — the repository's own)
   iid: string;
   view0: MergeRequestView | undefined;
   me: string;
@@ -33,6 +34,7 @@ export interface MergeRequestDiffTabProps {
 
 export function MergeRequestDiffTab({
   repo,
+  sub,
   iid,
   view0,
   me,
@@ -65,6 +67,7 @@ export function MergeRequestDiffTab({
         <Suspense fallback={<Spinner label={t("loading editor…")} />}>
           <MergeRequestFileEdit
             repo={repo}
+            sub={sub}
             branch={view0.source}
             base={view0.source_tip}
             path={editingPath}

@@ -1,7 +1,8 @@
 // SubtreesPage.tsx — the directory-timeline management view: every
 // directory that owns a history, branch heads with their last commits, the
 // projected pill (refs/banyan/tree/<dir>), per-path activity, the two
-// clone recipes, and the runtime access rules (admin).
+// clone recipes, and the runtime access rules (admin). Every row links to
+// the directory's own pages (docs/design/subtree-parity.md §6).
 import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
@@ -11,6 +12,7 @@ import { listGitlabNames } from "../api/repos";
 import { deleteSubtreeRule, listSubtreeRules, listSubtrees, putSubtreeRule } from "../api/subtrees";
 import { useSession } from "../session";
 import { useRepoBase, useRepoId } from "../repo";
+import { subtreeBase } from "../subtree";
 import type { LogResponse, SubtreeRule, SubtreeSummary } from "../api/types";
 import { useT } from "../i18n";
 import { Empty, ErrorBox, Pill, Spinner, shortOid, whenStr } from "../components/ui";
@@ -116,7 +118,10 @@ export function SubtreesPage(): ReactNode {
                       {s.path}
                     </a>
                     {s.projected && <Pill>{t("projected")}</Pill>}
-                    {ruleOf(s.path) && <Pill tone="warn">{t("restricted")}</Pill>}
+                    {ruleOf(s.path) && <Pill tone="warn">{t("restricted")}</Pill>}{" "}
+                    <Link className="rowlink" to={`${subtreeBase(base, s.path)}/tree`}>
+                      {t("as a subtree")}
+                    </Link>
                   </td>
                   <td className="muted">{s.branches.map((b) => b.name).join(", ")}</td>
                 </tr>

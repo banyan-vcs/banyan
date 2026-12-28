@@ -21,6 +21,7 @@ const CodeEditor = lazy(() => import("./CodeEditor").then((m) => ({ default: m.C
 
 export function FilePanel({
   repo,
+  sub = "",
   branch,
   headOid,
   path,
@@ -30,6 +31,7 @@ export function FilePanel({
   onSaved,
 }: {
   repo: string;
+  sub?: string; // the directory the file is read at ("" — the repository's own)
   branch: string;
   headOid: string;
   path: string;
@@ -55,7 +57,7 @@ export function FilePanel({
 
   const rules = useQuery({ queryKey: queryKeys.branchRules(repo), queryFn: () => branchRules(repo), retry: false, enabled: editing });
   const owner = useQuery({ queryKey: queryKeys.repoOwner(repo), queryFn: () => repoOwner(repo), retry: false, enabled: editing });
-  const mayDirect = mayCommitDirectly(rules.data, branch, owner.data?.viewer_rank);
+  const mayDirect = mayCommitDirectly(rules.data, branch, owner.data?.viewer_rank, sub ? `${sub}/${path}`.replace(/\/+/g, "/") : path);
   // Only a standing the server stated closes the direct route; when it
   // could not say, the choice stays the viewer's and the server refuses.
   const directClosed = owner.isSuccess && !mayDirect;
@@ -71,10 +73,10 @@ export function FilePanel({
       if (route === "request") {
         const target = newBranch.trim() || suggestBranch(path);
         if (!branchNameOk(target)) throw new Error(t("a branch name is one word: no spaces, no slashes."));
-        const mr = await commitViaMergeRequest({ repo, target: branch, branch: target, base: headOid, path, content: draft, message: commitMessage });
+        const mr = await commitViaMergeRequest({ repo, target: branch, branch: target, base: headOid, path, content: draft, message: commitMessage, sub: sub || undefined });
         return mr.iid;
       }
-      await commitFileEdit({ repo, branch, base: headOid, path, content: draft, message: commitMessage });
+      await commitFileEdit({ repo, branch, base: headOid, path, content: draft, message: commitMessage, sub: sub || undefined });
       return 0;
     },
     onSuccess: (iid) => {

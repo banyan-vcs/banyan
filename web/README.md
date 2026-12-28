@@ -84,6 +84,7 @@ go run ./cmd/banyand web -listen :3000 -gateway http://127.0.0.1:8080 \
 | `/r/:repo/blame/…` | blame view: single-line attribution per commit run |
 | `/r/:repo/branches` | branch management through the same ref CAS a git push rides |
 | `/r/:repo/subtrees` | subtree management: directory timelines, branch heads, per-path activity, admin access rules |
+| `/r/:repo/-/subtrees/<dir>/…` | a directory's own pages (docs/design/subtree-parity.md §6): the repository's tree, history, branches, blame and merge-request pages rendered inside the directory — the data carries `sub`, the advertisement is the directory's (`/tree/<dir>`), the sidebar carries the directory's destinations and the trail names it. The page segment is the first one named like a page; a URL naming the directory alone lands on its tree. Every directory row of a tree listing and every row of the subtree page link into it |
 | `/r/:repo/members` | the repository's member table, a first-class destination: the effective table with inherited rows marked (direct grants strictly above the inherited rank) and the direct add form |
 | `/r/:repo/settings` | the settings area's General page: size, description, group label, owner, rename, repack |
 | `/r/:repo/settings/branch-protection` | the settings area's Branch Protection page: the force-push switch and the branch rules — four settings on one timeline, each row saved whole; read-only for a developer |

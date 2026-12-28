@@ -11,6 +11,7 @@ export interface MergeRequestInfo {
   description?: string;
   source: string;
   target: string;
+  anchor?: string; // "/" for the repository's own timeline, "/dir" for a directory's
   state: "open" | "merged" | "closed" | string;
   author: string;
   source_head: string;
@@ -35,9 +36,10 @@ export interface MergeRequestView extends MergeRequestInfo {
   blocking?: string[]; // reviewers whose latest verdict is request-changes
 }
 
-export const listMergeRequests = (repo: string, state = ""): Promise<MergeRequestInfo[]> =>
+// A sub lists or opens at that directory (docs/design/subtree-parity.md §4).
+export const listMergeRequests = (repo: string, state = "", sub = ""): Promise<MergeRequestInfo[]> =>
   api<{ repo: string; merge_requests: MergeRequestInfo[] }>(
-    `/api/v1/repos/${encodeURIComponent(repo)}/merge-requests${state ? `?state=${state}` : ""}`,
+    `/api/v1/repos/${encodeURIComponent(repo)}/merge-requests${state || sub ? `?${new URLSearchParams({ ...(state ? { state } : {}), ...(sub ? { sub } : {}) })}` : ""}`,
   ).then((r) => r.merge_requests ?? []);
 
 // listAllMergeRequests — the workspace-wide list (the sidebar's cross-repo view):
@@ -50,7 +52,10 @@ export const listAllMergeRequests = (state = ""): Promise<MergeRequestInfo[]> =>
 export const getMergeRequest = (repo: string, iid: number | string): Promise<MergeRequestView> =>
   api<MergeRequestView>(`/api/v1/repos/${encodeURIComponent(repo)}/merge-requests/${iid}`);
 
-export const openMergeRequest = (repo: string, body: { source: string; target: string; title: string; description?: string }): Promise<MergeRequestInfo> =>
+export const openMergeRequest = (
+  repo: string,
+  body: { source: string; target: string; title: string; description?: string; sub?: string },
+): Promise<MergeRequestInfo> =>
   api<MergeRequestInfo>(`/api/v1/repos/${encodeURIComponent(repo)}/merge-requests`, { method: "POST", body: JSON.stringify(body) });
 
 export const approveMergeRequest = (repo: string, iid: number | string): Promise<unknown> =>
