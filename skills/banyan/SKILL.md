@@ -79,6 +79,7 @@ Merge requests:
 |---|---|
 | Open | `banyan -R demo merge-request open <source> <target> <title> [-d "<text>"]` (prints `!<iid> <url>`) |
 | List | `banyan -R demo merge-request ls [open\|merged\|closed]`; without `-R`, every repository's |
+| A directory's merge requests | the same with `--subtree /dir` — or inside a subtree clone. `open` reads both branches there; `ls` lists that directory's alone, and a list that spans the repository prefixes each with its directory (`/lib!1`). The verbs that take an IID need no flag: the request carries its own directory |
 | State | `merge-request show <iid>`: mergeable, conflicts, approvals, who blocks |
 | Discuss | `comments <iid>`, `comment <iid> "<body>" [--path <p> --side old\|new --line N] [--reply <id>]` |
 | Review | `review <iid> approve\|request-changes\|comment ["<body>"]`, `approve <iid>`, `unapprove <iid>` |
@@ -177,9 +178,8 @@ them are in `references/json-and-errors.md`.
    setting its flags leave out is back at its default; `branch rule edit`
    changes only what its flags name; `--sub /dir` sets the rule on a
    directory's own timeline — but `none` for the direct push (the
-   `merge-request-only` shorthand) belongs on the root timeline alone: a
-   directory's timeline has no merge request, and the CLI refuses the two
-   together. Rules are the repository owner's or a
+   `merge-request-only` shorthand) belongs on the root timeline alone; the
+   CLI refuses the two together. Rules are the repository owner's or a
    service administrator's to change. A rewind of a branch under a
    rule — a `push --force` that moves it to a commit the branch left
    behind — is refused unless the rule allows it, the owner included:

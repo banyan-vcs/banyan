@@ -420,6 +420,8 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   或回复线程（`--reply <线程头 id>`）；正文是位置参数，单独一个 `-` 读 stdin。
   `review request-changes` 会挡住合并，直到同一位评审人再批；`resolve` 只对线程头
   生效，回复不是线程头。`diff` 是合并基到源分支头的补丁，与网页上看到的一致。
+  带 `--subtree /dir`（或在子仓工作区里）`ls` 与 `open` 落在该目录上：`open` 的两个
+  分支都读在那儿，`ls` 只列该目录的；不带目录列全仓的，子仓的请求前面是它的目录。
   退出码：合并门没过是 409（1），其余服务端拒绝是 2。
 - `banyan token ls [--all]` | `create <name> [--scope read|write|admin]
   [--expires-days N]` | `revoke <hash>`：自己的个人访问令牌。`create` 的
@@ -559,6 +561,8 @@ base-moved、子树 push 的投影守卫、root push 的织入尖守卫）——
 `diff <iid> [--path <p>]`——仓库取 `-R` 的或所在工作区的，不需要工作区（§5b）。
 `open` 打印 `!<iid> <url>`：链接落在服务端广播的 web 控制台地址上（配置
 `web_url`，经 `/api/v1/proto`），没广播时落在所连服务器的源上。
+带 `--subtree /dir` 时请求是该目录的，两个分支都读在那儿，`ls` 同（T258）；按 IID
+寻址的动词不需要旗标，锚点从记录里读。
 合并完全在服务端：三方合并 raw 时间线头、审批门计数（作者不可自批）、保护档执法
 （merge-request-only 分支直推任何人都被拒）。merge 默认消息服务端生成；
 409 = 冲突/目标移动/审批不足/评审人请求变更，`merge-request show` 看冲突路径、

@@ -1,8 +1,8 @@
 # 子仓与主仓对齐
 
 > 2026-12-05 设计稿。第 0 片（§3 的先行修复）、第 1 片（§2）、第 2 片（§5 的 refs）、
-> 第 3 片的 API 半边（§4）与第 4 片（§5 的读面）已于 2026-12-27、2026-12-28 落地，其余
-> 未实现。它补的是 [branch-protection.md](branch-protection.md) §12
+> 第 3 片（§4）与第 4 片（§5 的读面）已于 2026-12-27、2026-12-28 落地，其余未实现。
+> 它补的是 [branch-protection.md](branch-protection.md) §12
 > 记下的缺口：那份设计让主仓的规则向下生效到子仓之后，开发者推不了子仓的 main，而
 > 子仓没有 merge request。实现切片在 §9，与分支保护的先后也在那里。
 
@@ -173,7 +173,7 @@ NULL DEFAULT '/'`，缺省值就是存量行的回填）；服务层四处按请
 | `POST /api/v1/refs` | `UpdateRefRequest` 加 `sub`：建、删子仓的分支。`old` 是子仓视图的广告尖 |
 | `GET /api/v1/refs?sub=` | 列出该目录的全部分支，不再只有默认分支 |
 | `GET /api/v1/repos/{repo}/merge-requests?sub=/dir` | 只列该目录的 |
-| `POST /api/v1/repos/{repo}/merge-requests?sub=/dir` | 在该目录开；不带 `sub` 即根 |
+| `POST /api/v1/repos/{repo}/merge-requests?sub=/dir` | 在该目录开；`sub` 以请求体为准（契约），查询串也认，不带即根 |
 | `MergeRequestInfo` | 加 `anchor` |
 | `GET /api/v1/log?sub=&rev=`、`GET /api/v1/blame?sub=` | 按目录视图走历史、解析修订名 |
 
@@ -205,6 +205,10 @@ banyan merge-request ls|open --subtree /dir
 已落地（2026-12-28，T255）：branch 一行。旗标是 CLI 既有的 `--subtree`（文件、日志那
 几个命令用的是同一个），设计稿初稿写的 `--sub` 是它的简写。子仓里 `file commit -b
 <新分支>` 建的分支也是目录自己的，基在默认分支的视图上。
+
+已落地（2026-12-28，T258）：merge-request 一行。`ls` 带目录只列该目录的，不带列全仓的，
+子仓的请求前面是它的目录（`/lib!1`）；`open` 的两个分支都读在该目录上。按 IID 寻址的
+动词不需要旗标，锚点从记录里读。
 
 ## 6. Web
 
@@ -282,7 +286,7 @@ master 不同位置分出的分支）：`/tree/t` 首次推导 122 秒，一次�
 | 0 | 先行修复：删分支重置织入家族（§3） | gitwire、service、gitaly | T248（原拟 T153）：删后同名重建，git 面与 JSON 面是同一个新头。已落地，2026-12-27 |
 | 1 | 子仓的分支面：`SubtreeHead` 不再要求根分支，广告全部分支，本地分支首推，删除语义，根上删除连带（§2） | view、gitwire | T154 分支面；T155 删除与同名重建；§8 的耗时数字。已落地，2026-12-28（T251–T253） |
 | 2 | refs API 与 CLI 带 `sub`（§5） | api、internal/apitypes、service、rpc、cli | T156，CI 的 api job。已落地，2026-12-28（T254、T255） |
-| 3 | 子树 merge request：`anchor` 列与回填、服务四处、契约与 CLI（§4） | meta、service、rpc、api、cli | T157：真 git 推源分支，API 开、批、合，子仓 clone 与主仓 clone 各自核对。API 半边已落地，2026-12-28（T157） |
+| 3 | 子树 merge request：`anchor` 列与回填、服务四处、契约与 CLI（§4） | meta、service、rpc、api、cli | T157：真 git 推源分支，API 开、批、合，子仓 clone 与主仓 clone 各自核对。已落地，2026-12-28（T157、T258） |
 | 4 | 读面：`log`、`blame` 带 `sub` | service、rpc、api | T158。已落地，2026-12-28（T256） |
 | 5 | Web 子仓页面（§6） | web | T159 |
 

@@ -206,18 +206,24 @@ func (s *Server) mrOpen(w http.ResponseWriter, r *http.Request, repo string) {
 	if !ok {
 		return
 	}
-	// The request is opened at sub's anchor: a subtree's merge request.
-	sub := r.URL.Query().Get("sub")
-	if !s.requirePush(w, r, repo, sub, "") {
-		return
-	}
 	var req struct {
 		Source      string `json:"source"`
 		Target      string `json:"target"`
 		Title       string `json:"title"`
 		Description string `json:"description"`
+		Sub         string `json:"sub"`
 	}
 	if !decodeBody(w, r, &req) {
+		return
+	}
+	// The request is opened at sub's anchor: a subtree's merge request. The
+	// contract carries sub in the body; the query string is accepted too, as
+	// the design spells it.
+	sub := req.Sub
+	if sub == "" {
+		sub = r.URL.Query().Get("sub")
+	}
+	if !s.requirePush(w, r, repo, sub, "") {
 		return
 	}
 	mergeRequest, err := s.Svc.OpenMergeRequest(r.Context(), repo, sub, req.Source, req.Target, req.Title, req.Description, user)

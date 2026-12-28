@@ -183,6 +183,10 @@ func newMRListCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 			if state != "" {
 				q.Set("state", state)
 			}
+			// A subtree workspace lists its directory's requests.
+			if r.repo != "" && r.sub != "" {
+				q.Set("sub", r.sub)
+			}
 			var list []apitypes.MergeRequestInfo
 			if r.repo == "" {
 				var all apitypes.ListAllMergeRequestsResponse
@@ -203,6 +207,11 @@ func newMRListCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 				where := "" // numbers are per repository: name it when several are listed
 				if r.repo == "" {
 					where = m.Repo
+				}
+				// A directory's request is named by its directory in the lists
+				// that span more than one.
+				if m.Anchor != "" && m.Anchor != "/" && r.sub == "" {
+					where += m.Anchor
 				}
 				fmt.Fprintf(out.stdout, "%s!%-3d %-7s %-24.24s %s → %s (%s)\n", where, m.Iid, m.State, m.Title, m.Source, m.Target, m.Author)
 			}
@@ -228,7 +237,9 @@ func newMROpenCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 		Short: "open a merge request from one branch into another",
 		Args:  cobra.MinimumNArgs(3),
 		RunE: apiRun(wsRoot, true, stdout, stderr, func(r *remote, out output, args []string) error {
-			req := apitypes.OpenMergeRequestRequest{Source: args[0], Target: args[1], Title: strings.Join(args[2:], " ")}
+			// With a subtree the request is the directory's: both branches
+			// are read there (docs/design/subtree-parity.md §4).
+			req := apitypes.OpenMergeRequestRequest{Source: args[0], Target: args[1], Title: strings.Join(args[2:], " "), Sub: r.subtree()}
 			if description != "" {
 				req.Description = &description
 			}
