@@ -23,6 +23,7 @@ interface ResolveResult {
 
 export function MergeRequestFileEdit({
   repo,
+  sub = "",
   branch,
   base,
   path,
@@ -30,6 +31,7 @@ export function MergeRequestFileEdit({
   onDone,
 }: {
   repo: string;
+  sub?: string; // the directory the source branch is read at ("" — the repository's own)
   branch: string; // the merge request's source branch — where the edit lands
   base: string; // the source tip the commit CASes against
   path: string;
@@ -41,9 +43,9 @@ export function MergeRequestFileEdit({
   // advances it, so the next edit of the same path fetches fresh content
   // instead of hitting the stale cache.
   const resolved = useQuery({
-    queryKey: queryKeys.mergeRequestEditResolve(repo, branch, base, path),
+    queryKey: queryKeys.mergeRequestEditResolve(repo, branch, base, path, sub),
     queryFn: () =>
-      api<ResolveResult>("/api/v1/resolve", { method: "POST", body: JSON.stringify({ repo, rev: branch, path }) }),
+      api<ResolveResult>("/api/v1/resolve", { method: "POST", body: JSON.stringify({ repo, rev: branch, path, sub: sub || undefined }) }),
     retry: false,
   });
   const blob = useQuery({
@@ -67,7 +69,7 @@ export function MergeRequestFileEdit({
 
   const save = useMutation({
     mutationFn: () =>
-      commitFileEdit({ repo, branch, base, path, content: draft, message: message.trim() || defaultMessage }),
+      commitFileEdit({ repo, branch, base, path, content: draft, message: message.trim() || defaultMessage, sub: sub || undefined }),
     onSuccess: onDone,
   });
 

@@ -1,24 +1,29 @@
 // BranchesPage.tsx — branch management: the list (your filtered view) plus
 // create/delete through the same ref CAS a git push rides (POST /api/v1/refs).
+// Under /-/subtrees/<dir> they are the directory's (docs/design/subtree-parity.md
+// §5): the advertisement is its clone address's and the writes carry sub; a
+// branch the root has too is the root's to delete (SHARED_BRANCH).
 import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useState, type ReactNode } from "react";
 import { branchesOf, listRefs, updateRef } from "../api/gitrefs";
 import { ErrorBox, Pill, Spinner, shortOid } from "../components/ui";
-import { useRepoBase, useRepoId } from "../repo";
+import { useRepoBase, useRepoId, useScopeBase, useSub } from "../repo";
 import { useT } from "../i18n";
 import { useMutationError } from "../useMutationError";
 
 export function BranchesPage(): ReactNode {
   const t = useT();
   const repo = useRepoId();
-  const base = useRepoBase();
+  const repoBase = useRepoBase();
+  const base = useScopeBase();
+  const sub = useSub();
   const qc = useQueryClient();
   const [name, setName] = useState("");
   const [from, setFrom] = useState("");
   const [error, onError, clearError, setError] = useMutationError();
-  const refs = useQuery({ queryKey: queryKeys.refs(repo), queryFn: () => listRefs(repo), retry: false });
+  const refs = useQuery({ queryKey: queryKeys.refs(repo, sub), queryFn: () => listRefs(repo, sub), retry: false });
   const branches = branchesOf(refs.data || { refs: [], capabilities: "", defaultBranch: "" });
 
   const invalidate = (): void => {
@@ -29,7 +34,7 @@ export function BranchesPage(): ReactNode {
       // the select defaults to the first row (default branch sorts first)
       const source = branches.find((b) => b.name === from) || branches[0];
       if (!source) throw new Error(t("no source branch to branch from"));
-      await updateRef({ repo, name: `refs/heads/${name}`, old: "", new: source.oid });
+      await updateRef({ repo, sub: sub || undefined, name: `refs/heads/${name}`, old: "", new: source.oid });
     },
     onSuccess: () => {
       setName("");
@@ -42,16 +47,20 @@ export function BranchesPage(): ReactNode {
     mutationFn: (branch: string) => {
       const b = branches.find((x) => x.name === branch);
       if (!b) throw new Error(t("branch vanished"));
-      return updateRef({ repo, name: `refs/heads/${branch}`, old: b.oid, new: "" });
+      return updateRef({ repo, sub: sub || undefined, name: `refs/heads/${branch}`, old: b.oid, new: "" });
     },
     onSuccess: invalidate,
-    onError,
+    // A branch the root has too is listed in a directory as its view there,
+    // but is the root's to delete: the server says so by name.
+    onError: (e) => {
+      onError(String(e).includes("SHARED_BRANCH") ? new Error(t("a branch the root has too — delete it in the root repository")) : e);
+    },
   });
 
   return (
     <>
       <h1>
-        {t("Branches")} · <code>{repo}</code>
+        {t("Branches")} · <code>{repo}{sub}</code>
       </h1>
       {error && <ErrorBox error={error} raw />}
       <form
@@ -95,7 +104,7 @@ export function BranchesPage(): ReactNode {
                   {b.isDefault && <Pill>{t("default")}</Pill>}
                 </td>
                 <td>
-                  <Link to={`${base}/commit/${b.oid}`} className="muted mono">
+                  <Link to={`${repoBase}/commit/${b.oid}`} className="muted mono">
                     {shortOid(b.oid)}
                   </Link>
                 </td>

@@ -2,12 +2,15 @@
 // The SAME filtered advertisement a git client sees is what makes branch
 // visibility visible in the UI (personal branches of other users simply are
 // not there). OID length follows the payload, so sha256 repos parse fine;
-// the symref capability names the default branch.
+// the symref capability names the default branch. A directory's branches are
+// advertised at its own clone address (/tree/<dir>) — every branch's view
+// there and the directory's own (docs/design/subtree-parity.md §6).
 
 import { api, BASE_URL, onUnauthorized } from "./client";
+import { encPath } from "../subtree";
 import type { RefEntry } from "./types";
 
-export const updateRef = (body: { repo: string; name: string; old: string; new: string }): Promise<unknown> =>
+export const updateRef = (body: { repo: string; sub?: string; name: string; old: string; new: string }): Promise<unknown> =>
   api("/api/v1/refs", { method: "POST", body: JSON.stringify(body) });
 
 export interface RefAdvertisement {
@@ -16,8 +19,9 @@ export interface RefAdvertisement {
   defaultBranch: string;
 }
 
-export async function listRefs(repo: string): Promise<RefAdvertisement> {
-  const resp = await fetch(`${BASE_URL}r/${encodeURIComponent(repo)}.git/info/refs?service=git-upload-pack`, {
+export async function listRefs(repo: string, sub = ""): Promise<RefAdvertisement> {
+  const tree = sub && sub !== "/" ? `/tree/${encPath(sub)}` : "";
+  const resp = await fetch(`${BASE_URL}r/${encodeURIComponent(repo)}.git${tree}/info/refs?service=git-upload-pack`, {
     credentials: "same-origin",
   });
   if (resp.status === 401) {

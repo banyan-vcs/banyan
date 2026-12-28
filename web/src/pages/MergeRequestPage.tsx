@@ -4,6 +4,10 @@
 // params — ?tab=overview|diff and ?view=split|unified (view also persists
 // to localStorage; the URL wins when present) — so a pasted link opens the
 // same view it was shared from. The diff itself is merge-base → source-tip.
+// A directory's request has the same page under /-/subtrees/<dir>/
+// merge_requests/<iid> (docs/design/subtree-parity.md §6): the iid rides
+// the location there, and the record's anchor says where its branches are
+// read — the inline edit resolves and commits at that directory.
 import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -16,16 +20,22 @@ import { MergeRequestDiffTab } from "../components/MergeRequestDiffTab";
 import { MergeRequestOverviewTab, type MergeRequestAction } from "../components/MergeRequestOverviewTab";
 import { ErrorBox, Pill, Spinner, shortOid, whenStr } from "../components/ui";
 import { useSession } from "../session";
-import { useRepoBase, useRepoId } from "../repo";
+import { useRepoBase, useRepoId, useSubtree } from "../repo";
 import { useT } from "../i18n";
 
 // One split/unified memory across the diff surfaces (the commit page rides
 // the same key); this page keeps the URL ?view= override for shareability.
 const VIEW_KEY = DIFF_VIEW_KEY;
 
+/** subOf — the directory a request's branches are read at: its anchor,
+ * none for the root's. */
+const subOf = (anchor: string | undefined): string => (anchor && anchor !== "/" ? anchor : "");
+
 export function MergeRequestPage(): ReactNode {
   const t = useT();
-  const { iid = "" } = useParams();
+  const { iid: routeIid = "" } = useParams();
+  const subtree = useSubtree();
+  const iid = subtree ? subtree.rest : routeIid;
   const repo = useRepoId();
   const base = useRepoBase();
   const [params, setParams] = useSearchParams();
@@ -128,6 +138,7 @@ export function MergeRequestPage(): ReactNode {
   const approvalsMet = !approvalsNeeded || (view0?.approvals?.length ?? 0) >= approvalsNeeded;
   const blocking = view0?.blocking || [];
   const blocked = open && blocking.length > 0;
+  const sub = subOf(view0?.anchor);
 
   return (
     <>
@@ -135,7 +146,7 @@ export function MergeRequestPage(): ReactNode {
         !{view0?.iid} {view0?.title} {view0 && <Pill tone={open ? "warn" : "normal"}>{t(view0.state)}</Pill>}
       </h1>
       <p className="muted">
-        <Avatar name={view0?.author || "?"} size={20} /> <code>{repo}</code> · <span className="mono">{view0?.source} → {view0?.target}</span> · {t("opened by {0}", view0?.author || "")}{" "}
+        <Avatar name={view0?.author || "?"} size={20} /> <code>{repo}{sub}</code> · <span className="mono">{view0?.source} → {view0?.target}</span> · {t("opened by {0}", view0?.author || "")}{" "}
         {whenStr(view0?.created_at)}
         {view0?.merge_commit && (
           <>
@@ -165,6 +176,7 @@ export function MergeRequestPage(): ReactNode {
       {tab === "diff" && (
         <MergeRequestDiffTab
           repo={repo}
+          sub={sub}
           iid={iid}
           view0={view0}
           me={me}

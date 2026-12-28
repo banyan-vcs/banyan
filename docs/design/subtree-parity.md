@@ -1,8 +1,7 @@
 # 子仓与主仓对齐
 
-> 2026-12-05 设计稿。第 0 片（§3 的先行修复）、第 1 片（§2）、第 2 片（§5 的 refs）、
-> 第 3 片（§4）与第 4 片（§5 的读面）已于 2026-12-27、2026-12-28 落地，其余未实现。
-> 它补的是 [branch-protection.md](branch-protection.md) §12
+> 2026-12-05 设计稿。六片已于 2026-12-27、2026-12-28 全部落地（§9）。它补的是
+> [branch-protection.md](branch-protection.md) §12
 > 记下的缺口：那份设计让主仓的规则向下生效到子仓之后，开发者推不了子仓的 main，而
 > 子仓没有 merge request。实现切片在 §9，与分支保护的先后也在那里。
 
@@ -238,6 +237,16 @@ banyan merge-request ls|open --subtree /dir
 子仓的设置页不在本轮：成员、钩子、改名、删仓都是仓库级的事，不按目录分。子仓的
 分支保护页随分支保护 §11 第 8 片一起做，规则带 `sub`。
 
+已落地（2026-12-28，T259）：两张地址形状（`/r/<repo>` 与 `/r/<group>/<project>`）下都挂
+`/-/subtrees/<路径>/<页面>`，页面段取路径后第一个叫 `tree`、`history`、`branches`、
+`blame`、`merge_requests` 的段——名字叫这些的目录在它的父目录里看，不当范围；只写
+到目录的地址落在它的 `tree`，没写目录的回到 `/subtrees` 管理页。仓库的页面原样挂在
+目录里：文件、历史、分支、merge request 的数据面带 `sub`，分支列表读目录 clone 地址的
+ref 广告，提交仍是仓库自己的页面。侧栏换成该目录的四项，面包屑多一级目录。两处
+入口（根视图目录行的「作为子仓查看」、`/subtrees` 每行的同一个链接）都在。仓库自己的
+merge request 列表跨全部锚点，子仓的请求前面是它的目录（`/lib!1`），点进去落在该
+目录的页面；行内编辑按记录的锚点解析与提交。
+
 ## 7. 取舍
 
 | 编号 | 问题 | 决定 |
@@ -288,7 +297,7 @@ master 不同位置分出的分支）：`/tree/t` 首次推导 122 秒，一次�
 | 2 | refs API 与 CLI 带 `sub`（§5） | api、internal/apitypes、service、rpc、cli | T156，CI 的 api job。已落地，2026-12-28（T254、T255） |
 | 3 | 子树 merge request：`anchor` 列与回填、服务四处、契约与 CLI（§4） | meta、service、rpc、api、cli | T157：真 git 推源分支，API 开、批、合，子仓 clone 与主仓 clone 各自核对。已落地，2026-12-28（T157、T258） |
 | 4 | 读面：`log`、`blame` 带 `sub` | service、rpc、api | T158。已落地，2026-12-28（T256） |
-| 5 | Web 子仓页面（§6） | web | T159 |
+| 5 | Web 子仓页面（§6） | web | T259：vitest 钉住地址解析、两种地址形状下的页面与侧栏、数据面带 `sub`。已落地，2026-12-28 |
 
 每片都改 `docs/operations/testing.md`；第 2、3、4 片另改 service-api.md、cli.md、
 git-compat.md 与 skill 的 SKILL.md；第 1 片改
@@ -315,3 +324,5 @@ git-compat.md 与 skill 的 SKILL.md；第 1 片改
 - 目录规则仍不能写 `direct_push: none`：[branch-protection.md](branch-protection.md) 的
   理由是"目录时间线没有 merge request 当第二条路"，这条理由自第 3 片起不成立了，放开要
   那份文档改口径（元数据校验、CLI 的 `branch rule set` 与文档三处）。
+- 子仓页面的页面段取第一个同名段：名字叫 `tree`、`history`、`branches`、`blame`、
+  `merge_requests` 的目录不能当作范围，在它的父目录里看（§6）。

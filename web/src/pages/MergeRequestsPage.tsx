@@ -1,7 +1,11 @@
 // MergeRequestsPage.tsx — the repo's merge-request list at
 // /r/:repo/-/merge_requests (the /-/ reserved separator — shareable URLs,
 // IIDs never reused). Open/merged/closed filtering via the state tabs; the
-// new-request form picks from the advertised branches.
+// new-request form picks from the advertised branches. Under
+// /-/subtrees/<dir> it is the directory's (docs/design/subtree-parity.md
+// §4, §6): the list and the open carry sub and the branches are the
+// directory's; the repository's own list spans every directory and names
+// each directory's request by it.
 import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
@@ -9,7 +13,8 @@ import { useState, type ReactNode } from "react";
 import { branchesOf, listRefs } from "../api/gitrefs";
 import { listMergeRequests, openMergeRequest } from "../api/mergerequests";
 import { ErrorBox, Pill, Spinner, shortOid, whenStr } from "../components/ui";
-import { useRepoBase, useRepoId } from "../repo";
+import { useMergeRequestBase, useRepoBase, useRepoId, useSub } from "../repo";
+import { subtreeBase } from "../subtree";
 import { useT } from "../i18n";
 import { useMutationError } from "../useMutationError";
 
@@ -18,7 +23,9 @@ const STATES = ["open", "merged", "closed"] as const;
 export function MergeRequestsPage(): ReactNode {
   const t = useT();
   const repo = useRepoId();
-  const base = useRepoBase();
+  const repoBase = useRepoBase();
+  const base = useMergeRequestBase();
+  const sub = useSub();
   const [params, setParams] = useSearchParams();
   const state = (params.get("state") || "open") as (typeof STATES)[number];
   const qc = useQueryClient();
@@ -27,12 +34,12 @@ export function MergeRequestsPage(): ReactNode {
   const [title, setTitle] = useState("");
   const [error, onError, clearError, setError] = useMutationError();
 
-  const mergeRequests = useQuery({ queryKey: queryKeys.mergeRequests(repo, state), queryFn: () => listMergeRequests(repo, state), retry: false });
-  const refs = useQuery({ queryKey: queryKeys.refs(repo), queryFn: () => listRefs(repo), retry: false });
+  const mergeRequests = useQuery({ queryKey: queryKeys.mergeRequests(repo, state, sub), queryFn: () => listMergeRequests(repo, state, sub), retry: false });
+  const refs = useQuery({ queryKey: queryKeys.refs(repo, sub), queryFn: () => listRefs(repo, sub), retry: false });
   const branches = branchesOf(refs.data || { refs: [], capabilities: "", defaultBranch: "" });
 
   const create = useMutation({
-    mutationFn: () => openMergeRequest(repo, { source, target, title }),
+    mutationFn: () => openMergeRequest(repo, { source, target, title, sub: sub || undefined }),
     onSuccess: (mergeRequest) => {
       setTitle("");
       clearError();
@@ -43,10 +50,18 @@ export function MergeRequestsPage(): ReactNode {
     onError,
   });
 
+  // A list that spans the repository names a directory's request by its
+  // directory (/lib!7) and opens it on that directory's page; a directory's
+  // own list needs neither — every row there is the directory's.
+  const elsewhere = (m: { anchor?: string }): string => (sub === "" && m.anchor && m.anchor !== "/" ? m.anchor : "");
+  const labelOf = (m: { iid: number; anchor?: string }): string => (elsewhere(m) ? `${elsewhere(m)}!${m.iid}` : `!${m.iid}`);
+  const pageOf = (m: { iid: number; anchor?: string }): string =>
+    elsewhere(m) ? `${subtreeBase(repoBase, elsewhere(m))}/merge_requests/${m.iid}` : `${base}/${m.iid}`;
+
   return (
     <>
       <h1>
-        {t("Merge Requests")} · <code>{repo}</code>
+        {t("Merge Requests")} · <code>{repo}{sub}</code>
       </h1>
       <div className="tab-row">
         {STATES.map((s) => (
@@ -116,13 +131,13 @@ export function MergeRequestsPage(): ReactNode {
             </tr>
           </thead>
           <tbody>
-            {(mergeRequests.data || []).map((mergeRequest) => (
-              <tr key={mergeRequest.iid}>
-                <td className="mono">!{mergeRequest.iid}</td>
-                <td>
-                  <Link to={`${base}/-/merge_requests/${mergeRequest.iid}`}>{mergeRequest.title}</Link>{" "}
-                  {mergeRequest.state !== "open" && <Pill>{t(mergeRequest.state)}</Pill>}
-                </td>
+              {(mergeRequests.data || []).map((mergeRequest) => (
+                <tr key={mergeRequest.iid}>
+                  <td className="mono">{labelOf(mergeRequest)}</td>
+                  <td>
+                    <Link to={pageOf(mergeRequest)}>{mergeRequest.title}</Link>{" "}
+                    {mergeRequest.state !== "open" && <Pill>{t(mergeRequest.state)}</Pill>}
+                  </td>
                 <td className="mono muted">
                   {mergeRequest.source} → {mergeRequest.target}
                 </td>
@@ -137,10 +152,16 @@ export function MergeRequestsPage(): ReactNode {
         </table>
       )}
       <p className="muted pad">
-        {t(
-          "URLs are /r/{0}/-/merge_requests/<iid> — IIDs never restart, merged and closed requests keep their links.",
-          repo
-        )}
+        {sub
+          ? t(
+              "URLs are /r/{0}/-/subtrees{1}/merge_requests/<iid> — IIDs never restart, merged and closed requests keep their links.",
+              repo,
+              sub,
+            )
+          : t(
+              "URLs are /r/{0}/-/merge_requests/<iid> — IIDs never restart, merged and closed requests keep their links.",
+              repo
+            )}
       </p>
     </>
   );

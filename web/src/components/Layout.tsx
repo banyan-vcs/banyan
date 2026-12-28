@@ -8,7 +8,10 @@
 // the first-class items), and the way back out is the breadcrumb atop
 // the content (group / repo, the merge-request pages appending their
 // section and iid); under /r/<repo>/settings and /settings it carries
-// the settings areas' own sections (the brand link leads back out).
+// the settings areas' own sections (the brand link leads back out). Under
+// /r/<repo>/-/subtrees/<dir> it carries that directory's own destinations
+// (docs/design/subtree-parity.md §6) and the breadcrumb names the directory;
+// the repository's own pages stay a click away, up that trail.
 // The fold control lives at the sidebar's bottom edge, next to
 // the tagline; "[" folds it to an icon rail from anywhere.
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
@@ -17,6 +20,7 @@ import { BASE_URL } from "../api/client";
 import { useT } from "../i18n";
 import { useSession } from "../session";
 import { can, useMode } from "../mode";
+import { parseSubtreeSplat, subtreeBase } from "../subtree";
 import { BranchesIcon, CodeIcon, GroupsIcon, HistoryIcon, KeyIcon, MembersIcon, MergeIcon, OverviewIcon, RepositoriesIcon, SettingsIcon, SubtreesIcon, TokensIcon, UserIcon } from "./icons";
 import { NewMenu } from "./NewMenu";
 import { UserMenu } from "./UserMenu";
@@ -29,6 +33,21 @@ function storedCollapsed(): boolean {
   } catch {
     return false;
   }
+}
+
+/** decodeSegments — a pathname as the router would have decoded its
+ * params; a segment that does not decode stays as it is. */
+function decodeSegments(path: string): string {
+  return path
+    .split("/")
+    .map((s) => {
+      try {
+        return decodeURIComponent(s);
+      } catch {
+        return s;
+      }
+    })
+    .join("/");
 }
 
 export function Layout(): ReactNode {
@@ -90,6 +109,19 @@ export function Layout(): ReactNode {
     { to: `${base}/members`, label: t("Members"), icon: MembersIcon, enabled: can(mode, "groups"), active: under(`${base}/members`) },
     { to: `${base}/subtrees`, label: t("Subtrees"), icon: SubtreesIcon, enabled: can(mode, "subtrees"), active: under(`${base}/subtrees`) },
     { to: `${base}/settings`, label: t("Settings"), icon: SettingsIcon, enabled: can(mode, "settings"), active: under(`${base}/settings`) },
+  ].filter((n) => n.enabled);
+
+  // A directory's pages (/r/<repo>/-/subtrees/<dir>/…) carry that
+  // directory's own destinations; the location is read off the path the
+  // same way the router reads it for the pages (subtree.ts).
+  const subtreeAt = base + "/-/subtrees";
+  const subtree = repo !== "" && loc.pathname.startsWith(subtreeAt + "/") ? parseSubtreeSplat(decodeSegments(loc.pathname.slice(subtreeAt.length))) : null;
+  const scope = subtree ? subtreeBase(base, subtree.sub) : "";
+  const subtreeNav = [
+    { to: `${scope}/tree`, label: t("Code"), icon: CodeIcon, enabled: can(mode, "code"), active: under(`${scope}/tree`) || under(`${scope}/blame`) },
+    { to: `${scope}/history`, label: t("Commits"), icon: HistoryIcon, enabled: can(mode, "history"), active: under(`${scope}/history`) },
+    { to: `${scope}/branches`, label: t("Branches"), icon: BranchesIcon, enabled: can(mode, "branches"), active: under(`${scope}/branches`) },
+    { to: `${scope}/merge_requests`, label: t("Merge Requests"), icon: MergeIcon, enabled: can(mode, "mergeRequests"), active: under(`${scope}/merge_requests`) },
   ].filter((n) => n.enabled);
 
   // The settings area's own sections — the account menu's "Settings" lands
@@ -173,6 +205,15 @@ export function Layout(): ReactNode {
                 )}
                 {repoSettingsNav.map((n) => item(n.to, n.label, n.icon, n.active))}
               </div>
+            ) : subtree ? (
+              <div className="side-group">
+                {!collapsed && (
+                  <div className="side-title">
+                    {group ? `${group} / ${repo}` : repo} · {subtree.sub}
+                  </div>
+                )}
+                {subtreeNav.map((n) => item(n.to, n.label, n.icon, n.active))}
+              </div>
             ) : repo === "" ? (
               <div className="side-group">{workspaceNav.map((n) => item(n.to, n.label, n.icon, n.active, n.hint))}</div>
             ) : (
@@ -199,24 +240,41 @@ export function Layout(): ReactNode {
                 )}
                 {/* The merge-request pages carry their section in the trail:
                     group / repo / Merge Requests / !iid — the deepest stop is
-                    the "here" one; every other repo page ends at the repo. */}
+                    the "here" one; every other repo page ends at the repo. A
+                    directory's pages insert the directory after the repo
+                    (its own tree is where that link lands). */}
                 {(() => {
-                  const mergeRequest = loc.pathname.match(/\/-\/merge_requests(?:\/(\d+))?$/);
+                  const mr = subtree
+                    ? subtree.page === "merge_requests"
+                      ? { to: `${scope}/merge_requests`, iid: subtree.rest }
+                      : null
+                    : (() => {
+                        const m = loc.pathname.match(/\/-\/merge_requests(?:\/(\d+))?$/);
+                        return m ? { to: `${base}/-/merge_requests`, iid: m[1] || "" } : null;
+                      })();
                   return (
                     <>
-                      <Link to={base} className={mergeRequest ? undefined : "crumb-here"}>
+                      <Link to={base} className={subtree || mr ? undefined : "crumb-here"}>
                         {repo}
                       </Link>
-                      {mergeRequest && (
+                      {subtree && (
                         <>
                           {" / "}
-                          <Link to={`${base}/-/merge_requests`} className={mergeRequest[1] ? undefined : "crumb-here"}>
+                          <Link to={`${scope}/tree`} className={mr ? undefined : "crumb-here"}>
+                            {subtree.sub}
+                          </Link>
+                        </>
+                      )}
+                      {mr && (
+                        <>
+                          {" / "}
+                          <Link to={mr.to} className={mr.iid ? undefined : "crumb-here"}>
                             {t("Merge Requests")}
                           </Link>
-                          {mergeRequest[1] && (
+                          {mr.iid && (
                             <>
                               {" / "}
-                              <span className="crumb-here">!{mergeRequest[1]}</span>
+                              <span className="crumb-here">!{mr.iid}</span>
                             </>
                           )}
                         </>

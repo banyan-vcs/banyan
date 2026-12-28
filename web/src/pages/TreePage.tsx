@@ -2,6 +2,10 @@
 // (GET /api/v1/tree) with breadcrumbs and a branch switcher; selecting a
 // file opens the FilePanel (plain view, the Monaco editor view, and the
 // online edit that rides the server-side assembly) with a blame entry.
+// Under /-/subtrees/<dir> it is that directory's (docs/design/subtree-parity.md
+// §6): the listing, the resolve and the edit carry sub, the advertisement is
+// the directory's, the trail runs from the repository's root, and every
+// directory row offers its own subtree view.
 import { queryKeys } from "../api/queryKeys";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
@@ -12,7 +16,8 @@ import type { TreeResponse } from "../api/types";
 import { FileIcon } from "../components/FileIcon";
 import { FilePanel } from "../components/FilePanel";
 import { ErrorBox, Pill, Spinner, sizeStr } from "../components/ui";
-import { useRepoBase, useRepoId } from "../repo";
+import { useMergeRequestBase, useRepoBase, useRepoId, useScopeBase, useSubtree } from "../repo";
+import { joinSub, subtreeBase } from "../subtree";
 import { useT } from "../i18n";
 
 interface ResolveResult {
@@ -25,11 +30,15 @@ export function TreePage(): ReactNode {
   const t = useT();
   const { "*": splat = "" } = useParams();
   const repo = useRepoId();
-  const base = useRepoBase();
+  const repoBase = useRepoBase();
+  const base = useScopeBase();
+  const mergeRequests = useMergeRequestBase();
+  const subtree = useSubtree();
+  const sub = subtree ? subtree.sub : "";
   const [params, setParams] = useSearchParams();
   const qc = useQueryClient();
-  const path = splat.replace(/^\/+|\/+$/g, "");
-  const refs = useQuery({ queryKey: queryKeys.refs(repo), queryFn: () => listRefs(repo), retry: false });
+  const path = (subtree ? subtree.rest : splat).replace(/^\/+|\/+$/g, "");
+  const refs = useQuery({ queryKey: queryKeys.refs(repo, sub), queryFn: () => listRefs(repo, sub), retry: false });
   const branches = branchesOf(refs.data || { refs: [], capabilities: "", defaultBranch: "" });
   const ref = params.get("ref") || refs.data?.defaultBranch || branches[0]?.name || "";
   const headOid = branches.find((b) => b.name === ref)?.oid || "";
@@ -39,15 +48,15 @@ export function TreePage(): ReactNode {
   useEffect(() => setOpened(0), [repo, ref, path]);
 
   const tree = useQuery({
-    queryKey: queryKeys.tree(repo, ref, path),
-    queryFn: () => api<TreeResponse>(`/api/v1/tree${qs({ repo, rev: ref, path })}`),
+    queryKey: queryKeys.tree(repo, ref, path, sub),
+    queryFn: () => api<TreeResponse>(`/api/v1/tree${qs({ repo, rev: ref, path, sub })}`),
     enabled: ref !== "",
     retry: false,
   });
   // a 404 from the tree listing may just mean "this path is a file"
   const resolved = useQuery({
-    queryKey: queryKeys.resolve(repo, ref, path),
-    queryFn: () => api<ResolveResult>("/api/v1/resolve", { method: "POST", body: JSON.stringify({ repo, rev: ref, path }) }),
+    queryKey: queryKeys.resolve(repo, ref, path, sub),
+    queryFn: () => api<ResolveResult>("/api/v1/resolve", { method: "POST", body: JSON.stringify({ repo, rev: ref, path, sub: sub || undefined }) }),
     enabled: ref !== "" && path !== "" && tree.isError,
     retry: false,
   });
@@ -60,11 +69,18 @@ export function TreePage(): ReactNode {
 
   const crumbs = path === "" ? [] : path.split("/");
   const parent = crumbs.slice(0, -1).join("/");
+  // The directory's own segments open the trail from the repository's root;
+  // each is a scope of its own.
+  const dirs = sub
+    .replace(/^\/+|\/+$/g, "")
+    .split("/")
+    .filter(Boolean);
+  const withRef = (to: string): string => `${to}${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`;
 
   return (
     <>
       <h1>
-        <code>{repo}</code>
+        <code>{repo}{sub}</code>
         <select
           className="ref-select"
           value={ref}
@@ -83,13 +99,22 @@ export function TreePage(): ReactNode {
         </select>
       </h1>
       <div className="crumbs">
-        <Link to={`${base}/tree${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`}>{repo}</Link>
+        <Link to={withRef(`${repoBase}/tree`)}>{repo}</Link>
+        {dirs.map((seg, i) => {
+          const upto = "/" + dirs.slice(0, i + 1).join("/");
+          return (
+            <span key={upto}>
+              {" / "}
+              <Link to={withRef(`${subtreeBase(repoBase, upto)}/tree`)}>{seg}</Link>
+            </span>
+          );
+        })}
         {crumbs.map((seg, i) => {
           const upto = crumbs.slice(0, i + 1).join("/");
           return (
             <span key={upto}>
               {" / "}
-              <Link to={`${base}/tree/${upto}${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`}>{seg}</Link>
+              <Link to={withRef(`${base}/tree/${upto}`)}>{seg}</Link>
             </span>
           );
         })}
@@ -110,7 +135,7 @@ export function TreePage(): ReactNode {
             {path !== "" && (
               <tr>
                 <td colSpan={3}>
-                  <Link to={`${base}/tree/${parent}${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`} className="muted">
+                  <Link to={withRef(`${base}/tree/${parent}`)} className="muted">
                     ../
                   </Link>
                 </td>
@@ -123,11 +148,11 @@ export function TreePage(): ReactNode {
                     <FileIcon name={e.name} kind={e.type} mode={e.mode} />
                   </span>{" "}
                   {e.type === "tree" ? (
-                    <Link to={`${base}/tree/${path ? path + "/" : ""}${e.name}${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`}>
+                    <Link to={withRef(`${base}/tree/${path ? path + "/" : ""}${e.name}`)}>
                       {e.name}
                     </Link>
                   ) : (
-                    <Link to={`${base}/tree/${path ? path + "/" : ""}${e.name}${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`}>
+                    <Link to={withRef(`${base}/tree/${path ? path + "/" : ""}${e.name}`)}>
                       {e.name}
                     </Link>
                   )}
@@ -142,6 +167,11 @@ export function TreePage(): ReactNode {
                       {t("blame")}
                     </Link>
                   )}
+                  {e.type === "tree" && ref && (
+                    <Link className="muted rowlink" to={withRef(`${subtreeBase(repoBase, joinSub(sub, path ? `${path}/${e.name}` : e.name))}/tree`)}>
+                      {t("as a subtree")}
+                    </Link>
+                  )}
                 </td>
               </tr>
             ))}
@@ -151,7 +181,7 @@ export function TreePage(): ReactNode {
 
       {opened > 0 && (
         <p className="ok-text">
-          <Link to={`${base}/-/merge_requests/${opened}`}>{t("merge request !{0} opened", opened)}</Link>
+          <Link to={`${mergeRequests}/${opened}`}>{t("merge request !{0} opened", opened)}</Link>
         </p>
       )}
 
@@ -165,6 +195,7 @@ export function TreePage(): ReactNode {
               {blob.isSuccess && (
                 <FilePanel
                   repo={repo}
+                  sub={sub || undefined}
                   branch={ref}
                   headOid={headOid}
                   path={path}

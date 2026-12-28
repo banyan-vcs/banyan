@@ -36,7 +36,9 @@ export async function blobOidHex(content: string): Promise<string> {
   return sha1Hex(both);
 }
 
-/** Land one file's new content as a commit on branch (base = its head). */
+/** Land one file's new content as a commit on branch (base = its head). A
+ * sub lands it in that directory's branch: the path is the file's under the
+ * directory. */
 export async function commitFileEdit(args: {
   repo: string;
   branch: string;
@@ -44,6 +46,7 @@ export async function commitFileEdit(args: {
   path: string;
   content: string;
   message: string;
+  sub?: string;
 }): Promise<void> {
   const bytes = new TextEncoder().encode(args.content);
   const oid = await blobOidHex(args.content);
@@ -58,6 +61,7 @@ export async function commitFileEdit(args: {
       branch: args.branch,
       base: args.base,
       message: args.message,
+      sub: args.sub,
       changes: [{ path: args.path, blob: oid }],
     }),
   });

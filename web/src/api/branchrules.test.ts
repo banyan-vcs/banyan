@@ -197,6 +197,37 @@ describe("the wire", () => {
     expect(calls[0][2]).toMatchObject({ repo: "demo", name: "refs/heads/edit-readme", old: "", new: "c0ffee" });
     expect(calls[2][2]).toMatchObject({ repo: "demo", branch: "edit-readme", base: "c0ffee", message: "fix the readme\n\nthe heading was wrong" });
     expect(calls[3][2]).toMatchObject({ source: "edit-readme", target: "main", title: "fix the readme" });
+    // the repository's own route names no directory
+    expect(calls[0][2]).not.toHaveProperty("sub");
+    expect(calls[2][2]).not.toHaveProperty("sub");
+    expect(calls[3][2]).not.toHaveProperty("sub");
+  });
+
+  it("lands a directory's protected edit in the directory", async () => {
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      if (String(init.method) === "POST" && JSON.parse(init.body as string).source) {
+        return json(201, { repo: "demo", iid: 8, title: "fix a.txt", anchor: "/lib" });
+      }
+      return json(200, {});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const out = await commitViaMergeRequest({
+      repo: "demo",
+      target: "main",
+      branch: "edit-a",
+      base: "c0ffee",
+      path: "a.txt",
+      content: "x\n",
+      message: "fix a.txt",
+      sub: "/lib",
+    });
+    expect(out.iid).toBe(8);
+    const calls = fetchMock.mock.calls.map(([u, i]) => [String(u).replace("/api/v1", ""), JSON.parse((i as RequestInit).body as string)]);
+    expect(calls.map((c) => c[0])).toEqual(["/refs", "/objects/content", "/commit", "/repos/demo/merge-requests"]);
+    // the branch is born in the directory, the commit lands in its timeline, the request is its own
+    expect(calls[0][1]).toMatchObject({ repo: "demo", sub: "/lib", name: "refs/heads/edit-a", old: "", new: "c0ffee" });
+    expect(calls[2][1]).toMatchObject({ repo: "demo", sub: "/lib", branch: "edit-a", base: "c0ffee", changes: [{ path: "a.txt" }] });
+    expect(calls[3][1]).toMatchObject({ source: "edit-a", target: "main", sub: "/lib" });
   });
 
   it("says when the branch was made and the commit was not", async () => {

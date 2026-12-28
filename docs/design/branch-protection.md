@@ -109,9 +109,10 @@ main 上推一笔，根仓 main 在 clone 里看到的内容就变了；主仓�
 
 子仓有两处与根仓不同：
 
-- 子仓的分支面与 merge request 按 subtree-parity.md 补齐。它落地之前，
-  `direct_push: none` 的规则只在根上：目录时间线没有 merge request 当第二条路，规则
-  落上去就是除管理员外谁也动不了，存储层因此拒收（T215）。
+- 子仓的分支面与 merge request 已按 [subtree-parity.md](subtree-parity.md) 补齐
+  （2026-12-28）。`direct_push: none` 的规则仍只在根上，是沿用中的限制：存储层照旧
+  拒收目录上的这类规则（T215），放开要同这份文档一起改口径——校验、CLI 的
+  `branch rule set` 与这里的措辞。
 - 回滚闸今天就在：子树时间线的内容前向闸，加仓库级开关
   （[git-compat.md](../gateway/git-compat.md) §6a）。
 

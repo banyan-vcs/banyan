@@ -1,13 +1,17 @@
 // App.tsx — routes and providers. BASE_URL ("" or /-/banyan) is the router
 // basename; every repo page lives under /r/:repo. Pages the deployment's
 // capability list does not expose are gated to a note (the gitlab profile
-// narrows the console to the subtree features).
+// narrows the console to the subtree features). A directory's pages hang
+// under /r/<repo>/-/subtrees/<dir> and are the repository's own, rendered
+// inside the directory (docs/design/subtree-parity.md §6).
 import { Navigate, Route, Routes, useNavigate, useParams, useLocation } from "react-router-dom";
 import { useEffect, type ReactNode } from "react";
 import { Layout } from "./components/Layout";
 import { useT } from "./i18n";
 import { can, useMode } from "./mode";
 import { useSession } from "./session";
+import { SubtreeProvider, useRepoBase } from "./repo";
+import { parseSubtreeSplat, subtreeBase } from "./subtree";
 import { BlamePage } from "./pages/BlamePage";
 import { BranchProtectionPage } from "./pages/BranchProtectionPage";
 import { BranchesPage } from "./pages/BranchesPage";
@@ -61,6 +65,47 @@ export function mustChangeAllowed(pathname: string): boolean {
   return pathname === "/settings/profile" || pathname.startsWith("/login");
 }
 
+/** SubtreeRoutes — one directory's pages at /r/<repo>/-/subtrees/<path>:
+ * the location splits into the directory, the page segment and what
+ * follows it; the repository's own page renders inside the directory and
+ * reads it through useSubtree. A URL that names the directory alone lands
+ * on its tree; one that names no directory goes back to the repository's
+ * subtree page. */
+export function SubtreeRoutes(): ReactNode {
+  const { "*": splat = "" } = useParams();
+  const base = useRepoBase();
+  const loc = parseSubtreeSplat(splat);
+  if (loc.sub === "/") return <Navigate to={`${base}/subtrees`} replace />;
+  if (loc.page === "") return <Navigate to={`${subtreeBase(base, loc.sub)}/tree`} replace />;
+  return (
+    <SubtreeProvider value={loc}>
+      {loc.page === "tree" && (
+        <Gate capability="code">
+          <TreePage />
+        </Gate>
+      )}
+      {loc.page === "history" && (
+        <Gate capability="history">
+          <HistoryPage />
+        </Gate>
+      )}
+      {loc.page === "branches" && (
+        <Gate capability="branches">
+          <BranchesPage />
+        </Gate>
+      )}
+      {loc.page === "blame" && (
+        <Gate capability="code">
+          <BlamePage />
+        </Gate>
+      )}
+      {loc.page === "merge_requests" && (
+        <Gate capability="mergeRequests">{loc.rest === "" ? <MergeRequestsPage /> : <MergeRequestPage />}</Gate>
+      )}
+    </SubtreeProvider>
+  );
+}
+
 export function AppRoutes(): ReactNode {
   const nav = useNavigate();
   const loc = useLocation();
@@ -106,6 +151,7 @@ export function AppRoutes(): ReactNode {
         <Route path="/r/:repo/-/merge_requests/:iid" element={<Gate capability="mergeRequests"><MergeRequestPage /></Gate>} />
         <Route path="/r/:repo/branches" element={<Gate capability="branches"><BranchesPage /></Gate>} />
         <Route path="/r/:repo/subtrees" element={<SubtreesPage />} />
+        <Route path="/r/:repo/-/subtrees/*" element={<SubtreeRoutes />} />
         <Route path="/r/:repo/members" element={<Gate capability="groups"><MembersPage /></Gate>} />
         <Route path="/r/:repo/settings" element={<Gate capability="settings"><SettingsPage /></Gate>} />
         <Route path="/r/:repo/settings/branch-protection" element={<Gate capability="settings"><BranchProtectionPage /></Gate>} />
@@ -122,6 +168,7 @@ export function AppRoutes(): ReactNode {
         <Route path="/r/:group/:project/-/merge_requests/:iid" element={<Gate capability="mergeRequests"><MergeRequestPage /></Gate>} />
         <Route path="/r/:group/:project/branches" element={<Gate capability="branches"><BranchesPage /></Gate>} />
         <Route path="/r/:group/:project/subtrees" element={<SubtreesPage />} />
+        <Route path="/r/:group/:project/-/subtrees/*" element={<SubtreeRoutes />} />
         <Route path="/r/:group/:project/members" element={<Gate capability="groups"><MembersPage /></Gate>} />
         <Route path="/r/:group/:project/settings" element={<Gate capability="settings"><SettingsPage /></Gate>} />
         <Route path="/r/:group/:project/settings/branch-protection" element={<Gate capability="settings"><BranchProtectionPage /></Gate>} />

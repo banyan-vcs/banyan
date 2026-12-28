@@ -1,5 +1,8 @@
 // HistoryPage.tsx — branch history with cursor paging (from=<last oid>) and
 // an optional path filter ("/a/b" keeps commits whose subtree changed).
+// Under /-/subtrees/<dir> it is the directory's view that is walked and the
+// path is the directory's (docs/design/subtree-parity.md §5); a commit it
+// lists is still the repository's own object, and its page the repository's.
 import { queryKeys } from "../api/queryKeys";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -7,7 +10,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, qs } from "../api/client";
 import type { LogResponse } from "../api/types";
 import { ErrorBox, Spinner, shortOid, whenStr } from "../components/ui";
-import { useRepoBase, useRepoId } from "../repo";
+import { useRepoBase, useRepoId, useSub } from "../repo";
 import { useT } from "../i18n";
 
 const PAGE = 30;
@@ -17,6 +20,7 @@ export function HistoryPage(): ReactNode {
   const { ref: routeRef = "" } = useParams();
   const repo = useRepoId();
   const base = useRepoBase();
+  const sub = useSub();
   const [params, setParams] = useSearchParams();
   // The ref rides ?ref= so branch names with slashes share cleanly (the
   // :ref path param could never match them).
@@ -24,9 +28,9 @@ export function HistoryPage(): ReactNode {
   const pathFilter = params.get("path") || "";
 
   const history = useInfiniteQuery({
-    queryKey: queryKeys.log(repo, branch, pathFilter),
+    queryKey: queryKeys.log(repo, branch, pathFilter, sub),
     queryFn: ({ pageParam }) =>
-      api<LogResponse>(`/api/v1/log${qs({ repo, rev: branch, path: pathFilter, limit: PAGE, from: pageParam })}`),
+      api<LogResponse>(`/api/v1/log${qs({ repo, rev: branch, path: pathFilter, limit: PAGE, from: pageParam, sub })}`),
     initialPageParam: "",
     getNextPageParam: (last) =>
       last.entries.length === PAGE ? last.entries[last.entries.length - 1].oid : undefined,

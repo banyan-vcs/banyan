@@ -125,8 +125,9 @@ line, side, anchor_oid, resolved, resolved_by, created_at)`——ID 每 merge re
 
 ## 6. 边界与诚实清单（v1）
 
-- 仅 root-anchor 分支（与 `UpdateRef` 同边界）；子树 merge request 的设计在
-  [subtree-parity.md](subtree-parity.md)，尚未实现。
+- 源与目标须同在一个锚点：跨目录的 merge request 不做
+  （[subtree-parity.md](subtree-parity.md) §10）；目录上的请求与列表见 §2，按 IID
+  寻址的路由不变。
 - 审批不因 source 前进重置；合并取当时 source tip；评审结论同族（§4a）。
 - 无 labels/CI 状态；评审人分档（必审/可选+推荐）记 follow-up——阻塞语义由
   request-changes 结论承担，不需要必审名单也成立。

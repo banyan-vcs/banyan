@@ -140,7 +140,8 @@ export const repoOwner = (repo: string): Promise<RepoOwner> =>
 /** commitViaMergeRequest — the route a protected branch asks for: a new
  * branch at the base, the edit committed on it, and a merge request back
  * into the target, titled with the commit's first line. A failure after the
- * branch exists says so: the branch stays, under its name. */
+ * branch exists says so: the branch stays, under its name. With a sub all
+ * three land in that directory (docs/design/subtree-parity.md §6). */
 export async function commitViaMergeRequest(args: {
   repo: string;
   target: string;
@@ -149,17 +150,18 @@ export async function commitViaMergeRequest(args: {
   path: string;
   content: string;
   message: string;
+  sub?: string;
 }): Promise<MergeRequestInfo> {
-  const { repo, target, branch, base } = args;
+  const { repo, target, branch, base, sub } = args;
   await api("/api/v1/refs", {
     method: "POST",
-    body: JSON.stringify({ repo, name: `refs/heads/${branch}`, old: "", new: base }),
+    body: JSON.stringify({ repo, sub, name: `refs/heads/${branch}`, old: "", new: base }),
   });
   try {
-    await commitFileEdit({ repo, branch, base, path: args.path, content: args.content, message: args.message });
+    await commitFileEdit({ repo, branch, base, path: args.path, content: args.content, message: args.message, sub });
   } catch (e) {
     throw new Error(`${branch} was created, but the commit did not land: ${e instanceof Error ? e.message : String(e)}`);
   }
   const title = args.message.split("\n", 1)[0].trim();
-  return openMergeRequest(repo, { source: branch, target, title: title || `edit ${args.path}` });
+  return openMergeRequest(repo, { source: branch, target, title: title || `edit ${args.path}`, sub });
 }
