@@ -43,7 +43,10 @@ export function GroupsPage(): ReactNode {
 
   return (
     <>
-      <h1>{t("Groups")}</h1>
+      <div className="sec-label">
+        <span className="no">{t("workspace")}</span>
+        <span className="name">{t("Groups")}</span>
+      </div>
       <p className="muted">
         {t(
           "a group is an organizational container: it folders the repository list and gates nothing — names and URLs stay untouched. Repositories take the label at creation or from their settings page."

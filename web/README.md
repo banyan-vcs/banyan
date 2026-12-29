@@ -70,7 +70,7 @@ go run ./cmd/banyand web -listen :3000 -gateway http://127.0.0.1:8080 \
 
 | Route | What it shows |
 |---|---|
-| `/login` | local form + one button per OAuth provider |
+| `/login` | a split door: the site's constant-dark sky on the left (brand, the one-key shortcuts), the local form + one button per OAuth provider on the right |
 | `/` | the repository list, GitHub-shaped: name (group prefix), description (truncated), latest update |
 | `/groups` | every group with its member repositories and deletion |
 | `/groups/:name` | one group: the member table (what labeled repositories inherit — viewer/developer/owner) and the group's repositories |
@@ -127,6 +127,9 @@ or the brand link leads back out). The fold control sits at the sidebar's
 bottom edge;
 `[` works everywhere (plain keys only — never while typing, never with
 modifiers; R/G/M stay live on repository and settings pages too).
+⌘K / Ctrl+K opens the command palette over any page: jump to a
+repository or a merge request, create a repository, cycle the theme
+(auto → day → night → auto, the stored choice).
 
 In the `gitlab` profile the SPA narrows to the repositories list and each
 repo's subtree pages; login is the GitLab provider only.

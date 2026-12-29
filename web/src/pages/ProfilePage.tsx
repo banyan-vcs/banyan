@@ -272,7 +272,10 @@ export function ProfilePage(): ReactNode {
   const t = useT();
   return (
     <>
-      <h1>{t("Profile")}</h1>
+      <div className="sec-label">
+        <span className="no">{t("settings")}</span>
+        <span className="name">{t("Profile")}</span>
+      </div>
       <AvatarSection />
       <AppearanceSection />
       <LanguageSection />

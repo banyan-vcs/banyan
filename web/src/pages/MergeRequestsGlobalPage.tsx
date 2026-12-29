@@ -32,7 +32,10 @@ export function MergeRequestsGlobalPage(): ReactNode {
 
   return (
     <>
-      <h1>{t("Merge Requests")}</h1>
+      <div className="sec-label">
+        <span className="no">{t("collaboration")}</span>
+        <span className="name">{t("Merge Requests")}</span>
+      </div>
       <div className="tab-row">
         {STATES.map((s) => (
           <button key={s} className={"tab" + (state === s ? " active" : "")} onClick={() => setState(s)}>

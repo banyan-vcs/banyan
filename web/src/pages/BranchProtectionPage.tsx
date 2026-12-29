@@ -168,9 +168,12 @@ export function BranchProtectionPage(): ReactNode {
 
   return (
     <>
-      <h1>
-        {t("Branch Protection")} · <code>{repo}</code>
-      </h1>
+      <div className="sec-label">
+        <span className="no">{t("settings")}</span>
+        <span className="name">
+          {t("Branch Protection")} · <code>{repo}</code>
+        </span>
+      </div>
       {error && <ErrorBox error={error} raw />}
 
       <section>

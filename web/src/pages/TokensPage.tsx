@@ -9,7 +9,10 @@ export function TokensPage(): ReactNode {
   const t = useT();
   return (
     <>
-      <h1>{t("Access Tokens")}</h1>
+      <div className="sec-label">
+        <span className="no">{t("settings")}</span>
+        <span className="name">{t("Access Tokens")}</span>
+      </div>
       <TokensSection />
     </>
   );

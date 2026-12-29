@@ -52,32 +52,43 @@ export function LoginPage(): ReactNode {
 
   return (
     <div className="login-page">
-    <div className="login-card">
-      <img className="login-logo" src={`${BASE_URL}avatar.png`} alt="" width="36" height="36" />
-      <h1>{t("Banyan Console")}</h1>
-      <p className="muted">{t("every page shows the repositories and branches this account can see — the same view git gets.")}</p>
-      {error && <ErrorBox error={error} raw />}
-      {localForm && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            clearError();
-            login.mutate();
-          }}
-        >
-          <input placeholder={t("user")} value={user} onChange={(e) => setUser(e.target.value)} autoFocus />
-          <input placeholder={t("password")} type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-          <button className="btn" type="submit" disabled={login.isPending}>
-            {login.isPending ? t("checking…") : t("log in")}
-          </button>
-        </form>
-      )}
-      {mode.providers.map((p) => (
-        <a key={p.id} className="btn ghost sso" href={`${BASE_URL}api/auth/${p.id}`}>
-          {t("continue with {0}", p.label)}
-        </a>
-      ))}
-    </div>
+      <div className="login-split">
+        <div className="login-hero">
+          {/* the site's constant-dark sky: stars and nebula live in CSS */}
+          <p className="login-wordmark">banyan<i>°</i></p>
+          <p className="login-tag">{t("one tree, a forest of timelines — every directory owns its commit history.")}</p>
+          <div className="login-keys">
+            <b>R</b> {t("repositories")} · <b>G</b> {t("groups")} · <b>M</b> {t("merge requests")}
+            <br />
+            <b>⌘K</b> {t("jump to anything")} · <b>[</b> {t("fold the sidebar")}
+          </div>
+        </div>
+        <div className="login-form">
+          <h1>{t("log in to banyan")}</h1>
+          <p className="muted">{t("every page shows the repositories and branches this account can see — the same view git gets.")}</p>
+          {error && <ErrorBox error={error} raw />}
+          {localForm && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                clearError();
+                login.mutate();
+              }}
+            >
+              <input placeholder={t("user")} value={user} onChange={(e) => setUser(e.target.value)} autoFocus />
+              <input placeholder={t("password")} type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+              <button className="btn" type="submit" disabled={login.isPending}>
+                {login.isPending ? t("checking…") : t("log in")}
+              </button>
+            </form>
+          )}
+          {mode.providers.map((p) => (
+            <a key={p.id} className="btn ghost sso" href={`${BASE_URL}api/auth/${p.id}`}>
+              {t("continue with {0}", p.label)}
+            </a>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
