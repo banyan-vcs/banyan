@@ -1188,6 +1188,9 @@ button.link {
    Color budget: avatars are ink on a subtle surface (never per-user
    colors), verdicts use only the status green/red, stale is a dashed
    border — no new hues anywhere. ---- */
+/* the initial tile is a small clay disc: a lit top edge over a soft
+   radial body; an image avatar (a preset or an upload) wears the same
+   hairline ring so both kinds sit alike in a row */
 .avatar {
   display: inline-flex;
   align-items: center;
@@ -1195,10 +1198,13 @@ button.link {
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: var(--bg-subtle);
+  background: radial-gradient(circle at 34% 28%, var(--bg), var(--bg-subtle) 62%, var(--line));
+  border: 1px solid var(--line-control);
+  box-shadow: inset 0 1px 0 var(--edge);
   color: var(--control);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 650;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.4);
   line-height: 1;
   flex: none;
   user-select: none;
