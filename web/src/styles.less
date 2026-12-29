@@ -1176,8 +1176,48 @@ button.link {
 .tab.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .merge-request-new { margin: 8px 0 14px; }
 .merge-request-new summary { cursor: pointer; color: var(--control); margin-bottom: 6px; }
-.merge-request-overview { display: grid; gap: 18px; margin-top: 10px; }
+.merge-request-overview { display: grid; gap: 14px; margin-top: 10px; }
 .merge-request-overview section h3 { margin-bottom: 6px; }
+
+/* the merge request's identity card (the v3 mockup's hero): the title,
+   the branch pair and the author line over the dot grid and the glow */
+.mr-hero {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg);
+  box-shadow: inset 0 1px 0 var(--edge), var(--shadow);
+  padding: 20px 24px 16px;
+  margin: 0 0 18px;
+}
+.mr-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(var(--grid) 1px, transparent 1px), var(--hero-glow);
+  background-size: 20px 20px, 100% 100%;
+  pointer-events: none;
+}
+.mr-hero > * { position: relative; }
+.mr-hero h1 { margin: 0 0 10px; font-size: 19px; font-weight: 650; letter-spacing: -0.01em; }
+.mr-hero p.muted { margin: 0; font-size: 12px; }
+.mergeRequest-desc { margin: 10px 0 0; }
+
+/* the merge box and the approvals: two sheets under the hero; the merge
+   box's left edge carries the verdict (the status green / red the page
+   already speaks) */
+.merge-box {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: inset 0 1px 0 var(--edge), var(--shadow);
+  padding: 16px 18px;
+}
+.merge-box.ok { border-left: 3px solid var(--success); }
+.merge-box.conf { border-left: 3px solid var(--error); }
+.merge-box h3 { margin-top: 0; }
+.merge-box .act-row { margin-top: 12px; }
 .act-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
 .approval-list { margin: 4px 0; padding-left: 0; list-style: none; }
 .approval-list li { display: flex; align-items: center; gap: 8px; padding: 3px 0; }

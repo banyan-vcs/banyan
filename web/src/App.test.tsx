@@ -104,7 +104,8 @@ describe("the fence in the router", () => {
 // view. The repository's own pages carry no sub.
 // repoGroups — the group labels the pages build a repository's links by
 // (repo.ts); a grouped route is answered with its label.
-function stubSubtreeAPI(repoGroups: Record<string, string> = {}): ReturnType<typeof vi.fn> {
+// view7 — fields laid over request !7's detail answer.
+function stubSubtreeAPI(repoGroups: Record<string, string> = {}, view7: Record<string, unknown> = {}): ReturnType<typeof vi.fn> {
   const pkt = (line: string): string => (line.length + 4).toString(16).padStart(4, "0") + line;
   const listing = [
     { name: "a.txt", type: "blob", mode: "100644", oid: "3".repeat(40), size: 12 },
@@ -123,7 +124,7 @@ function stubSubtreeAPI(repoGroups: Record<string, string> = {}): ReturnType<typ
     state: "open", author: "ada", source_head: "", merge_commit: "", merged_by: "", created_at: 1700000000, updated_at: 1700000000,
   };
   const rootRequest = { ...libRequest, iid: 3, title: "root: the fix", source: "fix", anchor: "/" };
-  const libView = { ...libRequest, source_tip: "7".repeat(40), mergeable: true, merge_base: "6".repeat(40), approvals: [], required_approvals: 1 };
+  const libView = { ...libRequest, source_tip: "7".repeat(40), mergeable: true, merge_base: "6".repeat(40), approvals: [], required_approvals: 1, ...view7 };
   const f = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://console");
     const json = (body: unknown, status = 200): Response =>
@@ -341,6 +342,21 @@ describe("a directory's branches and merge requests", () => {
     ]);
     expect(view.container.querySelector(".crumb-top .crumb-here")?.textContent).toBe("!7");
     expect(view.container.querySelector(".side-item.active")?.textContent).toBe("Merge Requests");
+  });
+
+  it("carries the merge request's verdict on its merge box: green while it can merge, red on a conflict", async () => {
+    stubSubtreeAPI();
+    const mergeable = render(tree("/r/demo/-/subtrees/lib/merge_requests/7"));
+    await waitFor(() => expect(within(mergeable.container).getByText(/!7 lib: the topic/)).toBeTruthy());
+    // the identity is the hero card; the merge box answers with the status green
+    expect(mergeable.container.querySelector(".mr-hero h1")?.textContent).toContain("lib: the topic");
+    expect(mergeable.container.querySelector(".merge-box.ok")).toBeTruthy();
+    expect(mergeable.container.querySelector(".merge-box.conf")).toBeNull();
+    mergeable.unmount();
+    stubSubtreeAPI({}, { mergeable: false, conflicts: ["src/a.txt"] });
+    const conflict = render(tree("/r/demo/-/subtrees/lib/merge_requests/7"));
+    await waitFor(() => expect(conflict.container.querySelector(".merge-box.conf")).toBeTruthy());
+    expect(conflict.container.querySelector(".merge-box.ok")).toBeNull();
   });
 
   it("names a directory's request by its directory in the repository's own list", async () => {

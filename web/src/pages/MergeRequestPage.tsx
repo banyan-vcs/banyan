@@ -142,26 +142,30 @@ export function MergeRequestPage(): ReactNode {
 
   return (
     <>
-      <h1>
-        !{view0?.iid} {view0?.title} {view0 && <Pill tone={open ? "warn" : "normal"}>{t(view0.state)}</Pill>}
-      </h1>
-      <p className="muted">
-        <Avatar name={view0?.author || "?"} size={20} /> <code>{repo}{sub}</code> · <span className="mono">{view0?.source} → {view0?.target}</span> · {t("opened by {0}", view0?.author || "")}{" "}
-        {whenStr(view0?.created_at)}
-        {view0?.merge_commit && (
-          <>
-            {" "}·{" "}
-            {t(
-              "merged as {0} by {1}",
-              <Link className="mono" to={`${base}/commit/${view0.merge_commit}`}>
-                {shortOid(view0.merge_commit)}
-              </Link>,
-              view0.merged_by
-            )}
-          </>
-        )}
-      </p>
-      {view0?.description && <p className="mergeRequest-desc">{view0.description}</p>}
+      {/* the identity card (the v3 mockup's hero): title, state, the
+          branch pair and the author line over the dot grid and the glow */}
+      <div className="mr-hero">
+        <h1>
+          !{view0?.iid} {view0?.title} {view0 && <Pill tone={open ? "warn" : "normal"}>{t(view0.state)}</Pill>}
+        </h1>
+        <p className="muted">
+          <Avatar name={view0?.author || "?"} size={20} /> <code>{repo}{sub}</code> · <span className="mono">{view0?.source} → {view0?.target}</span> · {t("opened by {0}", view0?.author || "")}{" "}
+          {whenStr(view0?.created_at)}
+          {view0?.merge_commit && (
+            <>
+              {" "}·{" "}
+              {t(
+                "merged as {0} by {1}",
+                <Link className="mono" to={`${base}/commit/${view0.merge_commit}`}>
+                  {shortOid(view0.merge_commit)}
+                </Link>,
+                view0.merged_by
+              )}
+            </>
+          )}
+        </p>
+        {view0?.description && <p className="mergeRequest-desc">{view0.description}</p>}
+      </div>
       {err && <ErrorBox error={err} />}
 
       <div className="tab-row">

@@ -45,7 +45,10 @@ export function MergeRequestOverviewTab({
   return (
     <>
       <div className="merge-request-overview">
-        <section>
+        {/* the merge box is the decision centre: its left edge carries the
+            verdict — green while it can merge, red on a conflict or an
+            outstanding request for changes, plain once it is closed */}
+        <section className={"merge-box" + (open ? (view0?.mergeable && !blocked ? " ok" : " conf") : "")}>
           <h3>{t("merge status")}</h3>
           {open ? (
             view0?.mergeable ? (
@@ -114,7 +117,7 @@ export function MergeRequestOverviewTab({
             </p>
           )}
         </section>
-        <section>
+        <section className="merge-box">
           <h3>{t("approvals")}</h3>
           {(view0?.approvals || []).length === 0 ? (
             <p className="muted">
