@@ -240,6 +240,9 @@ describe("a directory's own pages", () => {
     expect(hit(f, "/api/v1/log")?.searchParams.get("sub")).toBe("/lib");
     expect(hit(f, "/api/v1/log")?.searchParams.get("repo")).toBe("demo");
     expect(page.getByText("the directory's commit").getAttribute("href")).toBe(`/r/platform/demo/commit/${"5".repeat(40)}`);
+    // the row is a timeline entry: the oid chip opens the same commit as the subject
+    expect(view.container.querySelectorAll(".g-item").length).toBe(1);
+    expect(view.container.querySelector(".g-item .g-oid")?.getAttribute("href")).toBe(`/r/platform/demo/commit/${"5".repeat(40)}`);
     expect(view.container.querySelector(".side-title")?.textContent).toBe("platform / demo · /lib");
     expect(hrefs(view.container.querySelector(".crumb-top")!, "a")).toEqual([
       "/groups/platform",

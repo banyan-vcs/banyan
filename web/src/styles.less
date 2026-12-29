@@ -670,7 +670,20 @@ form.rule-form .group-desc { flex: 1; min-width: 220px; }
   color: var(--ink);
   max-width: 220px;
 }
-.crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; margin: 4px 0 12px; font-size: 13px; color: var(--muted); }
+/* the path above a listing reads as a path bar (the v3 mockup's screen 06):
+   mono segments that answer hover with a wash */
+.crumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 4px 0 12px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 13px;
+  color: var(--muted);
+}
+.crumbs a { color: var(--muted); padding: 2px 7px; border-radius: 6px; }
+.crumbs a:hover { background: var(--bg-subtle); color: var(--ink); text-decoration: none; }
 .crumbs .pill { margin-left: 10px; }
 
 .entry-icon { display: inline-block; min-width: 24px; margin-right: 6px; color: var(--muted); }
@@ -1620,6 +1633,59 @@ a.tl-oid {
   padding: 0 5px;
 }
 a.tl-oid:hover { color: var(--ink); text-decoration: none; border-color: var(--line-control); }
+
+/* the Commits page as a timeline (the v3 mockup's track): a rail with a
+   node per commit, the subject over an author line, the oid as a chip at
+   the row's end; a merge commit's node wears the repo home's merge look */
+.graph-tl { position: relative; padding-left: 40px; }
+.graph-tl::before {
+  content: "";
+  position: absolute;
+  left: 14px;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  background: var(--line);
+}
+.g-item { position: relative; padding: 10px 14px; border-radius: 12px; }
+.g-item:hover { background: var(--bg-subtle); }
+.g-item::before {
+  content: "";
+  position: absolute;
+  left: -32px;
+  top: 17px;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 2px solid var(--control);
+}
+.g-item.merge::before {
+  border-color: var(--merge-border);
+  background: var(--merge-core);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.g-subject { font-size: 13.5px; font-weight: 550; }
+.g-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.g-author { color: var(--control); font-weight: 550; }
+a.g-oid {
+  margin-left: auto;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 5px;
+}
+a.g-oid:hover { color: var(--ink); text-decoration: none; border-color: var(--line-control); }
 
 /* the README rides in a card with its own masthead (file name + ref) */
 .readme-card {
