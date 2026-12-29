@@ -11,6 +11,9 @@
 // day is paper and light — a grain under two washes, a lit top edge on every
 // sheet, a gold halo on a hovering control; night is current and deep space —
 // the site's nebula washes on the canvas, yellow on controls and nowhere else.
+// The 3.1 layer adds texture and motion to the same two schemes: a sheen
+// along a sheet's top edge, a light that sweeps a hovering card, timeline
+// nodes that read as lit pearls, a short cascade as a page's blocks rise in.
 //
 // Color budget (binding): ① UI chroma = the two warm schemes + the daylight
 // gold on marks (kickers, glyphs, stat underlines — never on body text)
@@ -36,16 +39,17 @@
 @z-soft-border: #d6d0c4;
 @z-mark: #a16207;          // daylight gold: kickers, glyphs, stat underlines
 
-// dark: warm-dark surfaces (cream-tinted neutrals, compressed)
-@d-bg: #121210;
-@d-bg-subtle: #17171a;
-@d-bg-control: #1c1c18;
-@d-bg-control-hi: #262622;
+// dark: warm-dark surfaces (cream-tinted neutrals, compressed); the
+// sheets sit a step above the canvas so a card reads as a card at night
+@d-bg: #161614;
+@d-bg-subtle: #1b1b1e;
+@d-bg-control: #1f1f1b;
+@d-bg-control-hi: #292925;
 @d-ink: #edede8;
 @d-control: #a8a89f;
 @d-muted: #8a8a80;
 @d-placeholder: #5f5f57;
-@d-line: #282823;
+@d-line: #2b2b27;
 @d-line-control: #3a3a33;
 @d-soft: #1d1d20;          // neutral selection wash — yellow lives on controls only
 @d-soft-border: #3a3a33;
@@ -122,6 +126,21 @@
   --ghost-hover-border: var(--mark);
   // the sticky bar over the paper: mostly canvas, enough body to read over
   --glass: rgba(250, 249, 246, 0.72);
+  // the texture and motion layer: a band of light down a sheet's top
+  // edge (--sheen), a light that sweeps a hovering card (--sweep), the
+  // ring and halo of a timeline node, the wash a merge box takes from its
+  // verdict, the inset of a text field
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --sheen: rgba(255, 255, 255, 0.55);
+  --sweep: rgba(255, 255, 255, 0.34);
+  --node-ring: @z-mark;
+  --node-bloom: rgba(161, 98, 7, 0.3);
+  --ok-wash: rgba(22, 163, 74, 0.09);
+  --err-wash: rgba(220, 38, 38, 0.08);
+  --inset: inset 0 1px 2px rgba(28, 25, 23, 0.05);
+  --brand-dot: @z-mark;
+  --select: rgba(161, 98, 7, 0.2);
+  --accent-bloom: rgba(161, 98, 7, 0.3);
   // the merge timeline node: ink ring, brand-yellow core
   --merge-border: @z-ink;
   --merge-core: @y-300;
@@ -181,12 +200,26 @@
   --glow: 0 0 0 1px rgba(252, 216, 84, 0.3), 0 6px 28px rgba(252, 216, 84, 0.15);
   --grid: rgba(252, 216, 84, 0.05);
   --hero-glow: radial-gradient(ellipse at 82% 12%, rgba(252, 216, 84, 0.09), transparent 58%), radial-gradient(ellipse at 4% 100%, rgba(30, 38, 96, 0.18), transparent 55%);
-  // the active sidebar row: a yellow bar would be a second control — the
-  // icon alone takes the yellow; the row keeps its ring and grounding
-  --side-active: 0 0 0 1px var(--line), var(--shadow);
+  // the active sidebar row: a yellow bar down its left edge, the icon in
+  // yellow — the same shape the day scheme draws in gold
+  --side-active: inset 3px 0 0 var(--accent), 0 0 0 1px var(--line), var(--shadow);
   --side-active-ink: var(--accent);
   --ghost-hover-border: var(--control);
   --glass: rgba(12, 12, 14, 0.72);
+  // the texture and motion layer (see the day scheme): the sheen is a
+  // hairline of light; the node is a star — white core, neutral ring, a
+  // pale halo (the yellow stays on controls and merge nodes)
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --sheen: rgba(255, 255, 255, 0.045);
+  --sweep: rgba(255, 255, 255, 0.07);
+  --node-ring: @d-control;
+  --node-bloom: rgba(237, 237, 232, 0.22);
+  --ok-wash: rgba(74, 222, 128, 0.09);
+  --err-wash: rgba(240, 113, 113, 0.1);
+  --inset: inset 0 1px 3px rgba(0, 0, 0, 0.45);
+  --brand-dot: @y-300;
+  --select: rgba(237, 237, 232, 0.16);
+  --accent-bloom: rgba(252, 216, 84, 0.2);
   // the merge node in dark: yellow ring, quiet core
   --merge-border: @y-300;
   --merge-core: @d-bg;
@@ -419,7 +452,7 @@ header .brand {
   background: var(--bg);
   color: var(--ink);
   font-weight: 550;
-  box-shadow: var(--side-active);
+  box-shadow: var(--side-active), 0 0 18px var(--accent-bloom);
 }
 .side-item.active svg { opacity: 1; color: var(--side-active-ink); }
 /* the one-key shortcut hint, right-aligned in the row */
@@ -549,7 +582,10 @@ th:hover, tbody tr:hover th { background: var(--bg-subtle); }
   align-items: center;
   justify-content: center;
   gap: 6px;
-  background: var(--accent);
+  background-color: var(--accent);
+  /* the material: a light band along the top, a hairline highlight over the
+     grounding shadow */
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16), transparent 58%);
   color: var(--on-accent);
   border: 1px solid transparent;
   border-radius: 9px;
@@ -558,23 +594,32 @@ th:hover, tbody tr:hover th { background: var(--bg-subtle); }
   font-weight: 500;
   line-height: 20px;
   cursor: pointer;
-  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), var(--shadow);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease;
 }
 /* the v2 lift: a primary at hover rises a pixel and wears its glow (the
    dark scheme's yellow halo; light gets the plain deep shadow) */
 .btn:hover {
-  background: var(--accent-hi);
+  background-color: var(--accent-hi);
   text-decoration: none;
   transform: translateY(-1px);
   box-shadow: var(--glow), var(--shadow-hi);
 }
+/* a pressed button settles back a hair smaller */
+.btn:active { transform: translateY(0) scale(0.985); transition-duration: 0.06s; }
 /* the secondary button is white with a gray hairline and full-strength text */
-.btn.ghost { background: var(--bg); color: var(--ink); border-color: var(--line-control); }
-.btn.ghost:hover { background: var(--bg-control); border-color: var(--ghost-hover-border); }
-.btn.danger { background: var(--error); color: #ffffff; }
-.btn.danger:hover { background: var(--error-hi); }
-.btn.ghost.danger { background: var(--bg); color: var(--error); border-color: var(--error-border); }
-.btn.ghost.danger:hover { background: var(--error-soft); }
+.btn.ghost {
+  background-color: var(--bg);
+  background-image: linear-gradient(180deg, var(--sheen), transparent 62%);
+  box-shadow: inset 0 1px 0 var(--edge), var(--shadow);
+  color: var(--ink);
+  border-color: var(--line-control);
+}
+.btn.ghost:hover { background-color: var(--bg-control); border-color: var(--ghost-hover-border); }
+.btn.danger { background-color: var(--error); color: #ffffff; }
+.btn.danger:hover { background-color: var(--error-hi); }
+.btn.ghost.danger { background-color: var(--bg); color: var(--error); border-color: var(--error-border); }
+.btn.ghost.danger:hover { background-color: var(--error-soft); }
 .btn:disabled { opacity: 0.5; cursor: default; transform: none; box-shadow: none; }
 .btn.small { padding: 2px 8px; font-size: 12px; line-height: 18px; border-radius: 7px; }
 
@@ -791,6 +836,7 @@ form.ghost-row {
 form.ghost-row input {
   border: none;
   background: none;
+  box-shadow: none;
   padding: 4px 2px;
   flex: 1;
   min-width: 150px;
@@ -839,12 +885,13 @@ input, select {
   font-family: inherit;
   background: var(--bg);
   color: var(--ink);
+  box-shadow: var(--inset);
 }
 input::placeholder { color: var(--placeholder); }
 input:focus, select:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-ring);
+  box-shadow: var(--inset), 0 0 0 3px var(--accent-ring);
 }
 input.days { width: 70px; }
 
@@ -1000,13 +1047,22 @@ input.days { width: 70px; }
 .seg { display: inline-flex; border: 1px solid var(--line-control); border-radius: 9px; overflow: hidden; background: var(--bg); }
 .seg button { border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--control); padding: 6px 12px; cursor: pointer; }
 .seg button + button { border-left: 1px solid var(--line); }
-.seg button.on { background: var(--bg-control); color: var(--ink); font-weight: 600; }
+/* the chosen segment is a small lit sheet: the control surface with the
+   sheen along its top */
+.seg button.on {
+  background-color: var(--bg-control);
+  background-image: linear-gradient(180deg, var(--sheen), transparent 70%);
+  color: var(--ink);
+  font-weight: 600;
+}
 
 .repo-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 @media (max-width: 900px) { .repo-cards { grid-template-columns: 1fr; } }
 .repo-card {
+  position: relative;
   display: block;
-  background: var(--bg);
+  background-color: var(--bg);
+  background-image: linear-gradient(180deg, var(--sheen), transparent 44%);
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 16px 18px 14px;
@@ -1015,6 +1071,21 @@ input.days { width: 70px; }
   transition: transform 0.12s ease-out, box-shadow 0.12s ease-out, border-color 0.12s ease-out;
 }
 .repo-card:hover { text-decoration: none; transform: translateY(-2px); box-shadow: var(--shadow-hi); border-color: var(--line-control); }
+/* a light sweeps across a hovering card, once per hover: the sheen band is
+   parked off the card and slides through on hover's background-position */
+.repo-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background-image: linear-gradient(105deg, transparent 40%, var(--sweep) 50%, transparent 60%);
+  background-size: 250% 100%;
+  background-position: 130% 0;
+  transition: opacity 0.25s ease, background-position 0.8s var(--ease-out);
+}
+.repo-card:hover::after { opacity: 1; background-position: -30% 0; }
 .rc-top { display: flex; align-items: center; gap: 8px; }
 .rc-name { font-family: ui-monospace, Consolas, monospace; font-size: 14.5px; font-weight: 650; }
 .rc-name .grp { color: var(--placeholder); font-weight: 500; }
@@ -1089,7 +1160,7 @@ input.days { width: 70px; }
 }
 .p-in { display: flex; align-items: center; gap: 10px; padding: 13px 16px; border-bottom: 1px solid var(--line); }
 .p-in svg { color: var(--placeholder); flex: none; }
-.p-in input { border: 0; padding: 0; font-size: 15px; background: none; flex: 1; border-radius: 0; font-family: inherit; color: var(--ink); }
+.p-in input { border: 0; box-shadow: none; padding: 0; font-size: 15px; background: none; flex: 1; border-radius: 0; font-family: inherit; color: var(--ink); }
 .p-in input::placeholder { color: var(--placeholder); }
 .p-in input:focus { outline: none; box-shadow: none; }
 .p-scroll { max-height: 320px; overflow-y: auto; padding: 6px; }
@@ -1158,7 +1229,13 @@ input.days { width: 70px; }
 }
 .minted-box pre { margin: 8px 0; font-size: 13px; }
 
-.commit-meta { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; margin: 8px 0 16px; }
+.commit-meta {
+  background: linear-gradient(180deg, var(--sheen), transparent 44%), var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px 20px;
+  margin: 8px 0 16px;
+}
 .commit-subject { font-size: 16px; font-weight: 650; letter-spacing: -0.01em; margin-bottom: 4px; }
 
 .rule-box { display: flex; align-items: center; gap: 12px; margin: 8px 0; }
@@ -1223,12 +1300,21 @@ button.link {
 .merge-box {
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: var(--bg);
+  background-color: var(--bg);
+  background-image: linear-gradient(180deg, var(--sheen), transparent 44%);
   box-shadow: inset 0 1px 0 var(--edge), var(--shadow);
   padding: 16px 18px;
 }
-.merge-box.ok { border-left: 3px solid var(--success); }
-.merge-box.conf { border-left: 3px solid var(--error); }
+/* the verdict also washes the sheet: a breath of the status colour from the
+   top edge, fading out before the content's second line */
+.merge-box.ok {
+  border-left: 3px solid var(--success);
+  background-image: linear-gradient(180deg, var(--ok-wash), transparent 62%);
+}
+.merge-box.conf {
+  border-left: 3px solid var(--error);
+  background-image: linear-gradient(180deg, var(--err-wash), transparent 62%);
+}
 .merge-box h3 { margin-top: 0; }
 .merge-box .act-row { margin-top: 12px; }
 .act-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
@@ -1595,24 +1681,29 @@ button.link {
   top: 8px;
   bottom: 8px;
   width: 2px;
-  background: var(--line);
+  background: linear-gradient(180deg, transparent, var(--line-control) 8%, var(--line-control) 92%, transparent);
   border-radius: 2px;
 }
 .tl-item { position: relative; padding: 7px 0; }
+/* the node: a white core in a ring, seated in a cut-out of the rail, with
+   a soft halo; it swells a little under the pointer */
 .tl-dot {
   position: absolute;
-  left: -24px;
-  top: 12px;
-  width: 10px;
-  height: 10px;
+  left: -23px;
+  top: 11px;
+  width: 12px;
+  height: 12px;
   border-radius: 999px;
-  background: var(--bg);
-  border: 2px solid var(--control);
+  background: radial-gradient(circle, #ffffff 0 2.3px, var(--node-ring) 2.7px 4.2px, var(--canvas) 4.6px);
+  box-shadow: 0 0 0 3px var(--canvas), 0 0 12px var(--node-bloom);
+  transition: transform 0.2s var(--ease-out), box-shadow 0.2s ease;
 }
+.tl-item:hover .tl-dot { transform: scale(1.18); box-shadow: 0 0 0 3px var(--canvas), 0 0 18px var(--node-bloom); }
+/* the merge node keeps its own colours (light: ink ring, yellow core;
+   dark: yellow ring) inside the same shape and halo */
 .tl-item.merge .tl-dot {
-  border-color: var(--merge-border);
-  background: var(--merge-core);
-  box-shadow: 0 0 0 3px var(--accent-ring);
+  background: radial-gradient(circle, var(--merge-core) 0 2.3px, var(--merge-border) 2.7px 4.2px, var(--canvas) 4.6px);
+  box-shadow: 0 0 0 3px var(--canvas), 0 0 16px var(--accent-bloom);
 }
 .tl-subject { font-weight: 550; }
 .tl-meta {
@@ -1645,25 +1736,26 @@ a.tl-oid:hover { color: var(--ink); text-decoration: none; border-color: var(--l
   top: 10px;
   bottom: 10px;
   width: 2px;
-  background: var(--line);
+  background: linear-gradient(180deg, transparent, var(--line-control) 8%, var(--line-control) 92%, transparent);
 }
 .g-item { position: relative; padding: 10px 14px; border-radius: 12px; }
 .g-item:hover { background: var(--bg-subtle); }
 .g-item::before {
   content: "";
   position: absolute;
-  left: -32px;
-  top: 17px;
-  width: 10px;
-  height: 10px;
+  left: -31px;
+  top: 16px;
+  width: 12px;
+  height: 12px;
   border-radius: 999px;
-  background: var(--bg);
-  border: 2px solid var(--control);
+  background: radial-gradient(circle, #ffffff 0 2.3px, var(--node-ring) 2.7px 4.2px, var(--canvas) 4.6px);
+  box-shadow: 0 0 0 3px var(--canvas), 0 0 12px var(--node-bloom);
+  transition: transform 0.2s var(--ease-out), box-shadow 0.2s ease;
 }
+.g-item:hover::before { transform: scale(1.18); box-shadow: 0 0 0 3px var(--canvas), 0 0 18px var(--node-bloom); }
 .g-item.merge::before {
-  border-color: var(--merge-border);
-  background: var(--merge-core);
-  box-shadow: 0 0 0 3px var(--accent-ring);
+  background: radial-gradient(circle, var(--merge-core) 0 2.3px, var(--merge-border) 2.7px 4.2px, var(--canvas) 4.6px);
+  box-shadow: 0 0 0 3px var(--canvas), 0 0 16px var(--accent-bloom);
 }
 .g-subject { font-size: 13.5px; font-weight: 550; }
 .g-meta {
@@ -1710,10 +1802,83 @@ a.g-oid:hover { color: var(--ink); text-decoration: none; border-color: var(--li
 .readme-bar .ref { margin-left: auto; font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; }
 .readme-card .md-body { padding: 16px 20px 18px; }
 
+/* ---- the texture and motion layer (the v3 mockup's 3.1 round) -------------
+   Surface only, no interaction changes: the popovers are glass, the brand
+   carries the degree the site's wordmark wears, a shooting star crosses
+   the login sky, the blocks of a page rise into place, and the small
+   print — scrollbars, selection, the figures in a column — settles into
+   the same material. */
+
+/* the popovers are glass: the paper shows through a blur */
+.user-menu-pop, .new-menu-pop, .palette {
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+}
+header .brand .brand-dot { font-style: normal; color: var(--brand-dot); margin-left: 1px; }
+
+/* the native widgets take no inset */
+input:where([type="checkbox"], [type="radio"], [type="file"]) { box-shadow: none; }
+input:where([type="checkbox"], [type="radio"], [type="file"]):focus { box-shadow: 0 0 0 3px var(--accent-ring); }
+
+/* the hero glow breathes, slowly: the same light, never quite still */
+.repo-hero::before, .mr-hero::before { animation: glow-breathe 9s ease-in-out infinite alternate; }
+@keyframes glow-breathe { from { opacity: 0.7; } to { opacity: 1; } }
+
+/* a shooting star crosses the login sky every eleven seconds: a bright head
+   leading a fading tail, down and to the left */
+.login-hero .shoot {
+  position: absolute;
+  top: 12%;
+  left: 72%;
+  width: 120px;
+  height: 1px;
+  z-index: 0;
+  border-radius: 1px;
+  opacity: 0;
+  background: linear-gradient(90deg, rgba(245, 240, 226, 0.9), rgba(245, 240, 226, 0));
+  transform: rotate(-32deg);
+  animation: shoot 11s linear infinite 3s;
+}
+@keyframes shoot {
+  0% { opacity: 0; transform: rotate(-32deg) translateX(0); }
+  3% { opacity: 0.9; }
+  9% { opacity: 0; transform: rotate(-32deg) translateX(-260px); }
+  100% { opacity: 0; transform: rotate(-32deg) translateX(-260px); }
+}
+
+/* entrance: the blocks of a page rise into place, the first three in a
+   short cascade. Time-driven on purpose — a page's blocks arrive at any
+   scroll position, and each must finish rising wherever it landed. The
+   fill is backwards only: once risen, a block is back to its plain self. */
+.content-inner > * { animation: rise-in 0.42s var(--ease-out) backwards; }
+.content-inner > :nth-child(2) { animation-delay: 50ms; }
+.content-inner > :nth-child(3) { animation-delay: 100ms; }
+.content-inner > :nth-child(n + 4) { animation-delay: 150ms; }
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* thin scrollbars, a selection in the brand tint, figures that keep their
+   columns */
+html { scrollbar-width: thin; scrollbar-color: var(--line-control) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb {
+  background: var(--line-control);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+::selection { background: var(--select); }
+table, .rc-meta, .g-meta, .tl-meta { font-variant-numeric: tabular-nums; }
+
 /* motion steps down when the OS asks for stillness */
 @media (prefers-reduced-motion: reduce) {
   body { transition: none; }
   .btn, form.ghost-row { transition: none; }
-  .btn:hover { transform: none; }
-  .login-hero::before, .login-hero::after { animation: none; }
+  .btn:hover, .btn:active { transform: none; }
+  .login-hero::before, .login-hero::after, .login-hero .shoot { animation: none; }
+  .repo-hero::before, .mr-hero::before, .content-inner > * { animation: none; }
+  .repo-card::after { transition: none; }
 }
