@@ -10,6 +10,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, qs } from "../api/client";
 import type { LogResponse } from "../api/types";
 import { ErrorBox, Spinner, shortOid, whenStr } from "../components/ui";
+import { Avatar } from "../components/Avatar";
 import { useRepoBase, useRepoId, useSub } from "../repo";
 import { useT } from "../i18n";
 
@@ -67,21 +68,20 @@ export function HistoryPage(): ReactNode {
         </p>
       )}
       {entries.length > 0 && (
-        <table>
-          <tbody>
-            {entries.map((e) => (
-              <tr key={e.oid}>
-                <td>
-                  <Link to={`${base}/commit/${e.oid}`}>{e.subject}</Link>
-                  <div className="muted">
-                    {e.author} · {whenStr(e.when)} · {shortOid(e.oid)}
-                    {e.parents > 1 ? ` · ${t("merge")}` : ""}
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="graph-tl">
+          {entries.map((e) => (
+            <div key={e.oid} className={"g-item" + (e.parents > 1 ? " merge" : "")}>
+              <Link className="g-subject" to={`${base}/commit/${e.oid}`}>{e.subject}</Link>
+              <div className="g-meta">
+                <Avatar name={e.author} size={16} />
+                <span className="g-author">{e.author}</span>
+                <span>{whenStr(e.when)}</span>
+                {e.parents > 1 && <span>{t("merge")}</span>}
+                <Link className="g-oid" to={`${base}/commit/${e.oid}`}>{shortOid(e.oid)}</Link>
+              </div>
+            </div>
+          ))}
+        </div>
       )}
       {history.hasNextPage && (
         <p className="pad">
