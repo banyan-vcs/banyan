@@ -191,7 +191,10 @@ export function Layout(): ReactNode {
     <div className="shell">
       <header className="topbar">
         <Link to="/" className="brand">
-          <img src={`${BASE_URL}avatar.png`} alt="" width="24" height="24" /> banyan
+          <img src={`${BASE_URL}avatar.png`} alt="" width="24" height="24" />
+          <span className="brand-name">
+            banyan<i className="brand-dot">°</i>
+          </span>
         </Link>
         <span className="spacer" />
         <NewMenu />

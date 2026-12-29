@@ -95,6 +95,23 @@ describe("the fence in the router", () => {
     // the repo home rendered (refs stub answers {} → the empty-branch note)
     await waitFor(() => expect(screen.getByText(/no branches yet/i)).toBeTruthy());
   });
+
+  it("wears the site's wordmark on the shell and the door", async () => {
+    // the brand's degree, the one mark the wordmark carries on the site, is
+    // on the top bar's name and on the login door's; the door's sky carries
+    // the shooting star as its first layer, behind the text
+    stubAPI({ user: "alice", sso: false });
+    const shell = render(tree());
+    await waitFor(() => expect(screen.getByText(/no branches yet/i)).toBeTruthy());
+    expect(document.querySelector("header .brand .brand-dot")?.textContent).toBe("°");
+    expect(document.querySelector("header .brand")?.textContent).toBe("banyan°");
+    shell.unmount();
+    stubAPI(null);
+    render(tree("/login"));
+    await waitFor(() => expect(document.querySelector(".login-hero .shoot")).toBeTruthy());
+    expect(document.querySelector(".login-wordmark")?.textContent).toBe("banyan°");
+    expect(document.querySelector(".login-hero")?.firstElementChild?.classList.contains("shoot")).toBe(true);
+  });
 });
 
 // A directory's own pages (docs/design/subtree-parity.md §6): under

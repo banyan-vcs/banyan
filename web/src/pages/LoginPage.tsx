@@ -54,7 +54,9 @@ export function LoginPage(): ReactNode {
     <div className="login-page">
       <div className="login-split">
         <div className="login-hero">
-          {/* the site's constant-dark sky: stars and nebula live in CSS */}
+          {/* the site's constant-dark sky: stars and nebula live in CSS, and
+              a shooting star crosses it now and then */}
+          <i className="shoot" aria-hidden="true" />
           <p className="login-wordmark">banyan<i>°</i></p>
           <p className="login-tag">{t("one tree, a forest of timelines — every directory owns its commit history.")}</p>
           <div className="login-keys">
