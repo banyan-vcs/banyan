@@ -1,33 +1,40 @@
-// styles.less — the console's design language. Light mode is the
-// monochrome (black / gray / white; primary buttons black,
-// secondary white); dark mode arrives automatically with the OS scheme and
+// styles.less — the console's design language. Light mode is warm paper
+// (stone ink on #faf9f6; primary buttons ink-black, marks in the daylight
+// gold #a16207); dark mode arrives automatically with the OS scheme and
 // the primary turns the brand yellow (#fcd854 family) on warm-dark surfaces.
 // The v2 language (docs side: the 2026-11 mockup round) rides a canvas —
 // the page dips to --canvas, cards and tables stay on --bg and lift with a
 // hairline shadow; heroes wear a dot-grid texture; merge nodes carry the
-// one yellow a light-mode non-control may show.
+// one yellow a light-mode non-control may show. The front door (login)
+// wears the site's constant-dark sky (--sky family, theme-invariant).
+// The v3 material round (the 2026-12 mockup) gives each scheme a signature:
+// day is paper and light — a grain under two washes, a lit top edge on every
+// sheet, a gold halo on a hovering control; night is current and deep space —
+// the site's nebula washes on the canvas, yellow on controls and nowhere else.
 //
-// Color budget (binding): ① UI chroma = none beyond the two grayscale
-// schemes ② syntax palette only inside code containers ③ status = green /
-// red (+ the yellow family on dark controls and merge nodes) ④ titles,
-// body, links always --ink / --control / --muted. Class names are the
-// console's stable API; the tokens below are its whole personality.
+// Color budget (binding): ① UI chroma = the two warm schemes + the daylight
+// gold on marks (kickers, glyphs, stat underlines — never on body text)
+// ② syntax palette only inside code containers ③ status = green / red
+// (+ the yellow family on dark controls and merge nodes) ④ titles, body,
+// links always --ink / --control / --muted. Class names are the console's
+// stable API; the tokens below are its whole personality.
 
 // ---- palette ramps (Less vars keep the two schemes one source) --------
 
-// light: cool zinc surfaces, ink text
-@z-ink: #18181b;
-@z-control: #52525b;
-@z-muted: #71717a;
-@z-placeholder: #a1a1aa;
+// light: warm paper surfaces, stone ink (same family as the static sites)
+@z-ink: #1c1917;
+@z-control: #57534e;
+@z-muted: #78716c;
+@z-placeholder: #a8a29e;
 @z-bg: #ffffff;
-@z-bg-subtle: #f9fafb;
-@z-bg-control: #f3f4f6;
-@z-bg-control-hi: #e5e7eb;
-@z-line: #e5e7eb;
-@z-line-control: #d1d5db;
-@z-soft: #f4f4f5;
-@z-soft-border: #d4d4d8;
+@z-bg-subtle: #f4f1ea;
+@z-bg-control: #f0ede4;
+@z-bg-control-hi: #e6e2d8;
+@z-line: #e6e2d8;
+@z-line-control: #d6d0c4;
+@z-soft: #f4f1ea;
+@z-soft-border: #d6d0c4;
+@z-mark: #a16207;          // daylight gold: kickers, glyphs, stat underlines
 
 // dark: warm-dark surfaces (cream-tinted neutrals, compressed)
 @d-bg: #121210;
@@ -42,6 +49,7 @@
 @d-line-control: #3a3a33;
 @d-soft: #1d1d20;          // neutral selection wash — yellow lives on controls only
 @d-soft-border: #3a3a33;
+@d-mark: #a1a1aa;          // night marks stay neutral — yellow is for controls
 
 // the yellow ramp : the light-mode brand stays black, dark mode
 // rides yellow-300/200; text on yellow is their warm near-black
@@ -68,8 +76,8 @@
 
 // ---- the two schemes as mixins ----------------------------------------
 // The console follows the OS scheme automatically; html[data-theme] (the
-// three-state toggle in the topbar) forces one and outranks the media
-// query by specificity.
+// three-state picker in Settings, and the palette's theme command) forces
+// one and outranks the media query by specificity.
 
 .light-tokens() {
   --ink: @z-ink;
@@ -87,13 +95,33 @@
   --on-accent: #ffffff;
   --accent-soft: @z-soft;
   --accent-border: @z-soft-border;
-  --accent-ring: rgba(24, 24, 27, 0.14);
+  --accent-ring: rgba(28, 25, 23, 0.14);
+  --dim: rgba(28, 25, 23, 0.42);
+  // passive marks ride the daylight gold; body text never does
+  --mark: @z-mark;
   // v2 surface language: the page dips, cards lift
-  --canvas: #f7f7f5;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-  --shadow-hi: 0 12px 32px rgba(0, 0, 0, 0.11);
-  --glow: none;
-  --grid: rgba(24, 24, 27, 0.05);
+  --canvas: #faf9f6;
+  // v3 material: the canvas is paper under a slant of light (a grain, a
+  // gold wash top-right, a stone wash bottom-left); cards are thin sheets
+  // — a lit top edge over a grounding shadow and a wider ambient one
+  --shadow: 0 1px 2px rgba(28, 25, 23, 0.05), 0 10px 28px rgba(28, 25, 23, 0.07);
+  --shadow-hi: 0 2px 6px rgba(28, 25, 23, 0.06), 0 18px 44px rgba(28, 25, 23, 0.13);
+  --edge: rgba(255, 255, 255, 0.75);
+  --wash-a: rgba(161, 98, 7, 0.085);
+  --wash-b: rgba(28, 25, 23, 0.055);
+  --paper: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .05 0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
+  --canvas-image: var(--paper), radial-gradient(1100px 520px at 85% -8%, var(--wash-a), transparent 62%), radial-gradient(900px 460px at -10% 108%, var(--wash-b), transparent 60%);
+  // the daylight glow: a control at hover wears a faint gold halo
+  --glow: 0 0 0 1px rgba(28, 25, 23, 0.06), 0 8px 26px rgba(161, 98, 7, 0.16);
+  --grid: rgba(28, 25, 23, 0.06);
+  --hero-glow: radial-gradient(ellipse at 82% 12%, rgba(161, 98, 7, 0.11), transparent 58%), radial-gradient(ellipse at 4% 100%, rgba(161, 98, 7, 0.05), transparent 55%);
+  // the active sidebar row: a gold bar down its left edge, the icon in gold
+  --side-active: inset 3px 0 0 var(--mark), 0 0 0 1px var(--line), var(--shadow);
+  --side-active-ink: var(--mark);
+  // ghost and icon buttons answer hover with the gold hairline
+  --ghost-hover-border: var(--mark);
+  // the sticky bar over the paper: mostly canvas, enough body to read over
+  --glass: rgba(250, 249, 246, 0.72);
   // the merge timeline node: ink ring, brand-yellow core
   --merge-border: @z-ink;
   --merge-core: @y-300;
@@ -135,12 +163,30 @@
   --accent-soft: @d-soft;
   --accent-border: @d-soft-border;
   --accent-ring: rgba(252, 216, 84, 0.22);
+  --dim: rgba(0, 0, 0, 0.58);
+  // night marks stay neutral — the yellow stays on controls
+  --mark: @d-mark;
   // v2 surface language: deeper canvas, yellow control glow on hover
   --canvas: #0c0c0e;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-hi: 0 12px 32px rgba(0, 0, 0, 0.55);
+  // v3 material: no paper grain at night — the canvas is the site's sky
+  // (a blue nebula top-right, a trace of amber bottom-left) and the sheets
+  // carry only a hairline of light on their top edge
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 28px rgba(0, 0, 0, 0.32);
+  --shadow-hi: 0 2px 6px rgba(0, 0, 0, 0.4), 0 18px 44px rgba(0, 0, 0, 0.5);
+  --edge: rgba(255, 255, 255, 0.045);
+  --wash-a: rgba(30, 38, 96, 0.15);
+  --wash-b: rgba(70, 42, 18, 0.10);
+  --paper: none;
+  --canvas-image: radial-gradient(1100px 520px at 85% -8%, var(--wash-a), transparent 62%), radial-gradient(900px 460px at -10% 108%, var(--wash-b), transparent 60%);
   --glow: 0 0 0 1px rgba(252, 216, 84, 0.3), 0 6px 28px rgba(252, 216, 84, 0.15);
   --grid: rgba(252, 216, 84, 0.05);
+  --hero-glow: radial-gradient(ellipse at 82% 12%, rgba(252, 216, 84, 0.09), transparent 58%), radial-gradient(ellipse at 4% 100%, rgba(30, 38, 96, 0.18), transparent 55%);
+  // the active sidebar row: a yellow bar would be a second control — the
+  // icon alone takes the yellow; the row keeps its ring and grounding
+  --side-active: 0 0 0 1px var(--line), var(--shadow);
+  --side-active-ink: var(--accent);
+  --ghost-hover-border: var(--control);
+  --glass: rgba(12, 12, 14, 0.72);
   // the merge node in dark: yellow ring, quiet core
   --merge-border: @y-300;
   --merge-core: @d-bg;
@@ -168,6 +214,13 @@
 
 :root {
   .light-tokens();
+  // the brand sky: the site's constant-dark intro band, shared verbatim.
+  // Theme-invariant — the front door reads the same day and night.
+  --sky: #05060a;
+  --sky-ink: #f5f0e2;
+  --sky-dim: rgba(245, 240, 226, 0.6);
+  --sky-gold: #fcd854;
+  --sky-line: rgba(245, 240, 226, 0.24);
 }
 
 /* ---- automatic dark mode: warm-dark surfaces, yellow primary --------- */
@@ -208,13 +261,16 @@ body {
   font-family: ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
   font-size: 14px;
   line-height: 1.5;
-  background: var(--canvas);
+  background-color: var(--canvas);
+  background-image: var(--canvas-image);
+  background-attachment: fixed;
   color: var(--ink);
   -webkit-font-smoothing: antialiased;
   transition: background-color 0.25s ease, color 0.25s ease;
 }
 
-/* ---- shell: white top bar + gray sidebar + scrolling content ---------- */
+/* ---- shell: a glass bar over the paper, a rail that lets the wash
+   through, and the scrolling content ---- */
 
 .shell { display: flex; flex-direction: column; min-height: 100vh; }
 
@@ -227,7 +283,9 @@ header.topbar {
   align-items: center;
   gap: 14px;
   padding: 0 16px;
-  background: var(--bg);
+  background: var(--glass);
+  backdrop-filter: blur(12px) saturate(1.3);
+  -webkit-backdrop-filter: blur(12px) saturate(1.3);
   border-bottom: 1px solid var(--line);
 }
 header .brand {
@@ -254,7 +312,7 @@ header .brand {
   background: var(--bg);
   cursor: pointer;
 }
-.avatar-btn:hover { border-color: var(--control); }
+.avatar-btn:hover { border-color: var(--ghost-hover-border); }
 .user-menu-pop {
   position: absolute;
   right: 0;
@@ -295,13 +353,13 @@ header .brand {
 .shell-body { display: flex; flex: 1; min-height: 0; }
 
 .sidebar {
-  width: 216px;
+  width: 236px;
   flex-shrink: 0;
   position: sticky;
   top: 48px;
   height: calc(100vh - 48px);
   overflow-y: auto;
-  background: var(--canvas);
+  background: transparent;
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
@@ -332,12 +390,12 @@ header .brand {
 }
 .side-collapse:hover { color: var(--ink); background: var(--bg-control-hi); }
 .side-title {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
   text-transform: uppercase;
-  color: var(--muted);
-  padding: 0 18px 4px;
+  color: var(--placeholder);
+  padding: 0 20px 4px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -345,25 +403,25 @@ header .brand {
 .side-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 1px 8px;
-  padding: 5px 10px;
-  border-radius: 4px;
+  gap: 9px;
+  margin: 1px 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
   color: var(--control);
   font-size: 13px;
   text-decoration: none;
   white-space: nowrap;
   overflow: hidden;
 }
-.side-item svg { flex-shrink: 0; opacity: 0.75; }
-.side-item:hover { background: var(--bg-control-hi); color: var(--ink); text-decoration: none; }
+.side-item svg { flex-shrink: 0; opacity: 0.8; }
+.side-item:hover { background: var(--bg-subtle); color: var(--ink); text-decoration: none; }
 .side-item.active {
   background: var(--bg);
   color: var(--ink);
-  font-weight: 500;
-  box-shadow: 0 0 0 1px var(--line);
+  font-weight: 550;
+  box-shadow: var(--side-active);
 }
-.side-item.active svg { opacity: 1; color: var(--ink); }
+.side-item.active svg { opacity: 1; color: var(--side-active-ink); }
 /* the one-key shortcut hint, right-aligned in the row */
 .side-item .kbd {
   margin-left: auto;
@@ -458,7 +516,7 @@ table {
   width: 100%;
   background: var(--bg);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 14px;
   overflow: hidden;
   box-shadow: var(--shadow);
 }
@@ -512,7 +570,7 @@ th:hover, tbody tr:hover th { background: var(--bg-subtle); }
 }
 /* the secondary button is white with a gray hairline and full-strength text */
 .btn.ghost { background: var(--bg); color: var(--ink); border-color: var(--line-control); }
-.btn.ghost:hover { background: var(--bg-control); }
+.btn.ghost:hover { background: var(--bg-control); border-color: var(--ghost-hover-border); }
 .btn.danger { background: var(--error); color: #ffffff; }
 .btn.danger:hover { background: var(--error-hi); }
 .btn.ghost.danger { background: var(--bg); color: var(--error); border-color: var(--error-border); }
@@ -530,16 +588,16 @@ th:hover, tbody tr:hover th { background: var(--bg-subtle); }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   border: 1px solid var(--line-control);
-  border-radius: 4px;
+  border-radius: 8px;
   background: var(--bg);
   color: var(--control);
   cursor: pointer;
   padding: 0;
 }
-.new-menu-btn:hover, .new-menu-btn.open { color: var(--ink); background: var(--bg-control); }
+.new-menu-btn:hover, .new-menu-btn.open { color: var(--ink); background: var(--bg-subtle); border-color: var(--ghost-hover-border); }
 .new-menu-pop {
   position: absolute;
   right: 0;
@@ -777,22 +835,303 @@ input:focus, select:focus {
 }
 input.days { width: 70px; }
 
-/* ---- login ------------------------------------------------------------ */
+/* ---- login: the front door wears the site's night sky ------------------ */
 
-.login-page { min-height: 100vh; display: grid; place-items: center; background: var(--bg-control); padding: 24px; }
-.login-card {
+.login-page { min-height: 100vh; display: grid; place-items: center; background: transparent; padding: 24px; }
+.login-split {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
   width: 100%;
-  max-width: 400px;
+  max-width: 880px;
   background: var(--bg);
   border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 28px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: var(--shadow-hi);
 }
-.login-logo { display: block; margin-bottom: 12px; }
-.login-card h1 { margin-top: 0; }
-.login-card form { display: flex; flex-direction: column; gap: 10px; margin: 16px 0; }
-.login-card .sso { text-align: center; display: flex; width: 100%; }
+/* left panel: the site's constant-dark sky (stars + nebula, verbatim from
+   the site hero) — theme-invariant, the door reads the same day and night */
+.login-hero {
+  position: relative;
+  overflow: hidden;
+  background: var(--sky);
+  color: var(--sky-ink);
+  padding: 44px 40px;
+  display: flex;
+  flex-direction: column;
+  min-height: 480px;
+}
+.login-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(480px 320px at 78% 12%, rgba(30, 38, 96, 0.32), transparent 70%),
+    radial-gradient(380px 260px at 8% 88%, rgba(70, 42, 18, 0.20), transparent 70%),
+    radial-gradient(340px 280px at 46% 52%, rgba(46, 26, 80, 0.16), transparent 70%);
+}
+.login-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle at 84% 10%, rgba(245, 240, 226, 0.95) 1.2px, transparent 2px),
+    radial-gradient(circle at 14% 22%, rgba(245, 240, 226, 0.70) 1px, transparent 1.7px),
+    radial-gradient(circle at 68% 74%, rgba(245, 240, 226, 0.60) 1px, transparent 1.7px),
+    radial-gradient(circle at 88% 56%, rgba(252, 216, 84, 0.65) 1.2px, transparent 2px),
+    radial-gradient(circle at 28% 62%, rgba(245, 240, 226, 0.50) 1px, transparent 1.7px),
+    radial-gradient(circle at 26px 34px, rgba(245, 240, 226, 0.38) 1px, transparent 1.7px),
+    radial-gradient(circle at 148px 112px, rgba(245, 240, 226, 0.20) 1px, transparent 1.7px),
+    radial-gradient(circle at 96px 166px, rgba(252, 216, 84, 0.30) 1px, transparent 1.7px);
+  background-size: auto, auto, auto, auto, auto, 236px 196px, 236px 196px, 236px 196px;
+  background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat, repeat, repeat;
+}
+.login-hero > * { position: relative; z-index: 1; }
+/* the sky is alive, slowly: the nebula breathes, the star field drifts —
+   the site intro's stillness-in-motion, at the door */
+@keyframes sky-breathe { from { opacity: 0.8; } to { opacity: 1; } }
+@keyframes sky-drift {
+  from { background-position: 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0; }
+  to { background-position: 0 -16px, 0 -12px, 0 -20px, 0 -14px, 0 -18px, 0 -28px, 0 -34px, 0 -24px; }
+}
+.login-hero::before { animation: sky-breathe 12s ease-in-out infinite alternate; }
+.login-hero::after { animation: sky-drift 90s linear infinite alternate; }
+.login-wordmark {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  margin: 0;
+  color: var(--sky-ink);
+}
+.login-wordmark i { font-style: normal; color: var(--sky-gold); }
+.login-tag { margin: 10px 0 0; font-size: 13.5px; color: var(--sky-dim); max-width: 30em; }
+.login-keys {
+  margin-top: auto;
+  padding-top: 24px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  line-height: 2;
+  color: var(--sky-dim);
+}
+.login-keys b { color: var(--sky-gold); font-weight: 600; }
+.login-form { padding: 44px 40px; display: flex; flex-direction: column; justify-content: center; }
+.login-form h1 { margin: 0 0 2px; }
+.login-form > p { margin: 0 0 14px; }
+.login-form form { display: flex; flex-direction: column; gap: 10px; margin: 14px 0; }
+.login-form .sso { text-align: center; display: flex; width: 100%; }
+@media (max-width: 820px) {
+  .login-split { grid-template-columns: 1fr; }
+  .login-hero { min-height: 0; padding: 26px 24px; }
+  .login-keys { display: none; }
+  .login-form { padding: 26px 24px 30px; }
+}
+
+/* ---- section kicker ----------------------------------------------------- */
+
+.sec-label { display: flex; align-items: baseline; gap: 12px; margin: 4px 0 18px; flex-wrap: wrap; }
+.sec-label .no {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  color: var(--mark);
+}
+/* the kicker's number carries a short gold rule ahead of it */
+.sec-label .no::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  height: 2px;
+  background: var(--mark);
+  margin-right: 8px;
+  vertical-align: 4px;
+}
+.sec-label .name { font-size: 18px; font-weight: 700; letter-spacing: -0.015em; }
+.sec-label .tagline { margin-left: auto; font-size: 12.5px; color: var(--muted); }
+
+/* ---- workbench: stats strip, filters, repo cards ----------------------- */
+
+/* the strip is one sheet: its top edge catches the light, the numbers
+   stand large in mono over a short gold rule each */
+.stats {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  background: linear-gradient(180deg, var(--edge), transparent 46%), var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: var(--shadow);
+  margin: 0 0 22px;
+}
+.stat { padding: 18px 22px 16px; border-left: 1px solid var(--line); min-width: 0; }
+.stat:first-child { border-left: 0; }
+.stat .v {
+  display: block;
+  width: fit-content;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+}
+.stat .v::after { content: ""; display: block; width: 34px; height: 2px; margin-top: 6px; background: var(--mark); }
+.stat .k { display: block; margin-top: 1px; font-size: 11.5px; color: var(--muted); }
+.stat .d { display: block; font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; color: var(--placeholder); margin-top: 2px; }
+
+.filters { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; flex-wrap: wrap; }
+.input-search { position: relative; flex: 1; min-width: 180px; max-width: 360px; }
+.input-search svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--placeholder); pointer-events: none; }
+.input-search input { width: 100%; padding-left: 30px; }
+.seg { display: inline-flex; border: 1px solid var(--line-control); border-radius: 9px; overflow: hidden; background: var(--bg); }
+.seg button { border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--control); padding: 6px 12px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--bg-control); color: var(--ink); font-weight: 600; }
+
+.repo-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 900px) { .repo-cards { grid-template-columns: 1fr; } }
+.repo-card {
+  display: block;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px 18px 14px;
+  box-shadow: inset 0 1px 0 var(--edge), var(--shadow);
+  color: var(--ink);
+  transition: transform 0.12s ease-out, box-shadow 0.12s ease-out, border-color 0.12s ease-out;
+}
+.repo-card:hover { text-decoration: none; transform: translateY(-2px); box-shadow: var(--shadow-hi); border-color: var(--line-control); }
+.rc-top { display: flex; align-items: center; gap: 8px; }
+.rc-name { font-family: ui-monospace, Consolas, monospace; font-size: 14.5px; font-weight: 650; }
+.rc-name .grp { color: var(--placeholder); font-weight: 500; }
+.rc-desc {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: var(--control);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rc-desc.rc-none { color: var(--placeholder); font-style: italic; }
+.rc-meta { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 11.5px; color: var(--muted); flex-wrap: wrap; }
+
+/* ---- command palette (cmd+k) -------------------------------------------- */
+
+.cmdk {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 1px solid var(--line-control);
+  background: var(--bg);
+  border-radius: 9px;
+  padding: 7px 10px;
+  font-size: 12.5px;
+  color: var(--placeholder);
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+}
+.cmdk:hover { border-color: var(--muted); box-shadow: var(--shadow); color: var(--muted); }
+.cmdk svg { flex: none; }
+.cmdk span { flex: 1; }
+.cmdk.cmdk-compact { padding: 7px; justify-content: center; }
+.cmdk.cmdk-compact span, .cmdk.cmdk-compact kbd { display: none; }
+.cmdk kbd, .p-in kbd {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--muted);
+  border: 1px solid var(--line-control);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.dim-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: var(--dim);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  animation: dim-in 0.2s ease;
+}
+.palette {
+  position: fixed;
+  top: 90px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 91;
+  width: min(620px, calc(100vw - 32px));
+  background: var(--bg);
+  border: 1px solid var(--line-control);
+  border-radius: 16px;
+  box-shadow: var(--shadow-hi), var(--glow);
+  overflow: hidden;
+  animation: palette-in 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes dim-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes palette-in {
+  from { opacity: 0; transform: translateX(-50%) scale(0.98); }
+  to { opacity: 1; transform: translateX(-50%) scale(1); }
+}
+.p-in { display: flex; align-items: center; gap: 10px; padding: 13px 16px; border-bottom: 1px solid var(--line); }
+.p-in svg { color: var(--placeholder); flex: none; }
+.p-in input { border: 0; padding: 0; font-size: 15px; background: none; flex: 1; border-radius: 0; font-family: inherit; color: var(--ink); }
+.p-in input::placeholder { color: var(--placeholder); }
+.p-in input:focus { outline: none; box-shadow: none; }
+.p-scroll { max-height: 320px; overflow-y: auto; padding: 6px; }
+.g-title {
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--placeholder);
+  padding: 10px 10px 4px;
+}
+.p-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+  position: relative;
+}
+.p-item .p-ico { color: var(--muted); display: inline-flex; flex: none; }
+.p-item .p-grp { color: var(--placeholder); font-weight: 400; }
+.p-item .p-sub { margin-left: auto; font-size: 11px; color: var(--placeholder); font-family: ui-monospace, Consolas, monospace; }
+.p-item.sel { background: var(--bg-control); box-shadow: inset 0 0 0 1px var(--line-control); }
+.p-item.sel::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.p-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 9px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--placeholder);
+}
+.p-foot .p-keys { display: flex; gap: 12px; }
+.p-empty { padding: 24px 16px; text-align: center; color: var(--placeholder); font-size: 12.5px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .dim-layer, .palette { animation: none; }
+}
 
 /* ---- misc cards ------------------------------------------------------- */
 
@@ -806,8 +1145,8 @@ input.days { width: 70px; }
 }
 .minted-box pre { margin: 8px 0; font-size: 13px; }
 
-.commit-meta { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; margin: 8px 0 14px; }
-.commit-subject { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+.commit-meta { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; margin: 8px 0 16px; }
+.commit-subject { font-size: 16px; font-weight: 650; letter-spacing: -0.01em; margin-bottom: 4px; }
 
 .rule-box { display: flex; align-items: center; gap: 12px; margin: 8px 0; }
 
@@ -1178,8 +1517,8 @@ button.link {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background-image: radial-gradient(var(--grid) 1px, transparent 1px);
-  background-size: 20px 20px;
+  background-image: radial-gradient(var(--grid) 1px, transparent 1px), var(--hero-glow);
+  background-size: 20px 20px, 100% 100%;
 }
 .repo-hero > * { position: relative; }
 .repo-hero h1 { margin: 0; font-size: 24px; }
@@ -1264,4 +1603,5 @@ a.tl-oid:hover { color: var(--ink); text-decoration: none; border-color: var(--l
   body { transition: none; }
   .btn, form.ghost-row { transition: none; }
   .btn:hover { transform: none; }
+  .login-hero::before, .login-hero::after { animation: none; }
 }

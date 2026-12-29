@@ -24,6 +24,7 @@ import { parseSubtreeSplat, subtreeBase } from "../subtree";
 import { BranchesIcon, CodeIcon, GroupsIcon, HistoryIcon, KeyIcon, MembersIcon, MergeIcon, OverviewIcon, RepositoriesIcon, SettingsIcon, SubtreesIcon, TokensIcon, UserIcon } from "./icons";
 import { NewMenu } from "./NewMenu";
 import { UserMenu } from "./UserMenu";
+import { CommandPalette } from "./CommandPalette";
 
 const SIDEBAR_KEY = "banyan.sidebar";
 
@@ -61,6 +62,7 @@ export function Layout(): ReactNode {
   }, [info?.provider?.kind]);
   const nav = useNavigate();
   const loc = useLocation();
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   useEffect(() => {
     try {
@@ -143,6 +145,13 @@ export function Layout(): ReactNode {
   // capability shouldn't stop working because the page changed.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      // ⌘K / Ctrl+K toggles the palette — ahead of the plain-key guard,
+      // which bails on any modifier (browser shortcuts stay the browser's)
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.repeat && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
@@ -191,6 +200,19 @@ export function Layout(): ReactNode {
       <div className="shell-body">
         <aside className={"sidebar" + (collapsed ? " collapsed" : "")}>
           <nav className="side-nav">
+            <button
+              className={"cmdk" + (collapsed ? " cmdk-compact" : "")}
+              onClick={() => setPaletteOpen(true)}
+              title={t("Search or jump to… (⌘K)")}
+              aria-label={t("Search or jump to…")}
+            >
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.5" />
+                <path d="m10.5 10.5 3.5 3.5" />
+              </svg>
+              {!collapsed && <span>{t("Search or jump to…")}</span>}
+              {!collapsed && <kbd>⌘K</kbd>}
+            </button>
             {inSettings ? (
               <div className="side-group">
                 {!collapsed && <div className="side-title">{t("Settings")}</div>}
@@ -288,6 +310,7 @@ export function Layout(): ReactNode {
           </div>
         </main>
       </div>
+      {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} />}
     </div>
   );
 }

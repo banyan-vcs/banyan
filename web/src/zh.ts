@@ -488,4 +488,42 @@ export const zh: Record<string, string> = {
   "Comment": "备注",
   "Added": "添加时间",
   "delete key {0}?": "删除密钥 {0}？",
+
+  // CommandPalette.tsx + Layout 的 ⌘K 触发钮
+  "Search or jump to…": "搜索或跳转…",
+  "Search or jump to… (⌘K)": "搜索或跳转…（⌘K）",
+  "go to": "跳转",
+  "commands": "命令",
+  "new repository": "新建仓库",
+  "switch the theme ({0})": "切换主题（{0}）",
+  "switch the theme": "切换主题",
+  "{0} results": "{0} 条结果",
+  "nothing matches": "没有匹配",
+
+  // LoginPage.tsx — 前门星空屏
+  "log in to banyan": "登录 banyan",
+  "one tree, a forest of timelines — every directory owns its commit history.":
+    "独木成林——每个目录都有自己的提交历史。",
+  "groups": "分组",
+  "merge requests": "合并请求",
+  "jump to anything": "万物跳转",
+  "fold the sidebar": "折叠侧栏",
+
+  // 工作台（ReposPage）、页头眉题与相对时间（time.ts）
+  "workspace": "工作区",
+  "collaboration": "协作",
+  "settings": "设置",
+  "open merge requests": "开放合并请求",
+  "filter repositories…": "过滤仓库…",
+  "sort": "排序",
+  "recently updated": "最近更新",
+  "by name": "按名称",
+  "no description": "暂无描述",
+  "just now": "刚刚",
+  "{0}m": "{0} 分",
+  "{0}h": "{0} 时",
+  "{0}d": "{0} 天",
+  "{0}w": "{0} 周",
+  "{0}mo": "{0} 个月",
+  "{0}y": "{0} 年",
 };

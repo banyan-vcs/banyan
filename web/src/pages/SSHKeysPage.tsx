@@ -42,7 +42,10 @@ export function SSHKeysPage(): ReactNode {
 
   return (
     <>
-      <h1>{t("SSH Keys")}</h1>
+      <div className="sec-label">
+        <span className="no">{t("settings")}</span>
+        <span className="name">{t("SSH Keys")}</span>
+      </div>
       <p className="muted">{t("keys here authenticate the git-over-SSH transport — clone as ssh://git@<host>/<repo>.git; a key only ever names its owner.")}</p>
       {error && <ErrorBox error={error} raw />}
       <form
