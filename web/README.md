@@ -71,7 +71,7 @@ go run ./cmd/banyand web -listen :3000 -gateway http://127.0.0.1:8080 \
 | Route | What it shows |
 |---|---|
 | `/login` | a split door: the site's constant-dark sky on the left (brand, the one-key shortcuts), the local form + one button per OAuth provider on the right |
-| `/` | the repository list, GitHub-shaped: name (group prefix), description (truncated), latest update |
+| `/` | the workbench: a stats strip (repositories, open merge requests, groups — what the list endpoints can answer), a search with a recently-updated / by-name sort, and one card per repository (name with its group prefix, description, default branch, relative freshness) |
 | `/groups` | every group with its member repositories and deletion |
 | `/groups/:name` | one group: the member table (what labeled repositories inherit — viewer/developer/owner) and the group's repositories |
 | `/merge_requests` | the workspace-wide request list (state filter; rows link into the repository's page) |
