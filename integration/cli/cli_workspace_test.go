@@ -224,12 +224,29 @@ func TestFetchTreesBinary(t *testing.T) {
 	assert.Less(t, binzLen, binLen, "v2 zlib 帧应小于 v1 裸帧（%d vs %d）", binzLen, binLen)
 
 	// Semantics: parse the v2 framing, compare against the JSON object sets.
+	// The header announces what the frame carries — the client's progress
+	// line is built on it — so it is checked against what the frame delivers.
 	resp, err := http.Post(s.URL+"/api/v1/fetch-trees", "application/json",
 		strings.NewReader(`{"repo":"t33","format":"binz"}`))
 	require.NoError(t, err)
 	defer resp.Body.Close()
-	fr, perr := cliproto.Parse(resp.Body)
+	var announced struct {
+		trees, blobs, deltas, pending int
+		bytes, seen                   int64
+	}
+	fr, perr := cliproto.ParseProgress(resp.Body, &cliproto.Progress{
+		Header: func(trees, blobs, deltas, pending int, bytes int64) {
+			announced.trees, announced.blobs, announced.deltas, announced.pending, announced.bytes = trees, blobs, deltas, pending, bytes
+		},
+		Record: func(_ byte, size int) { announced.seen += int64(size) },
+	})
 	require.NoError(t, perr)
+	assert.Equal(t, len(fr.Trees), announced.trees, "帧头宣布的树数")
+	assert.Equal(t, len(fr.Blobs), announced.blobs, "帧头宣布的 blob 数")
+	assert.Equal(t, len(fr.Deltas), announced.deltas, "帧头宣布的 delta 数")
+	assert.Equal(t, len(fr.Pending), announced.pending, "帧头宣布的待回填数")
+	assert.Equal(t, announced.bytes, announced.seen, "帧头宣布的字节数应等于各记录解压后之和")
+	assert.Positive(t, announced.bytes)
 
 	var jr struct {
 		Branch  string            `json:"branch"`

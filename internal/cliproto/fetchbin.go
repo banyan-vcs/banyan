@@ -88,6 +88,8 @@ func WriteV2(w io.Writer, res *FetchResult, algo model.HashAlgo) error {
 
 func writeFrame(w io.Writer, res *FetchResult, algo model.HashAlgo, magic string, v2 bool) error {
 	bw := bufio.NewWriterSize(w, 64*1024)
+	width := algo.RawWidth()
+	counts, inflated := frameTotals(res, width, v2)
 	hdr := map[string]any{
 		"branch":  res.Branch,
 		"head":    res.Head,
@@ -95,6 +97,11 @@ func writeFrame(w io.Writer, res *FetchResult, algo model.HashAlgo, magic string
 		"full":    res.Full,
 		"pending": res.Pending,
 		"algo":    AlgoName(algo),
+		// What the frame carries, up front, so a client can say how far it
+		// got instead of only what it has seen. Optional on both sides: an
+		// older client ignores the two, an older server sends neither.
+		"counts": counts,
+		"bytes":  inflated,
 	}
 	if v2 {
 		hdr["z"] = 2
@@ -106,7 +113,6 @@ func writeFrame(w io.Writer, res *FetchResult, algo model.HashAlgo, magic string
 	if _, err := fmt.Fprintf(bw, "%s\n%s\n", magic, hdrRaw); err != nil {
 		return err
 	}
-	width := algo.RawWidth()
 	zw := zlib.NewWriter(io.Discard)
 	var zbuf bytes.Buffer
 	compress := func(content []byte) ([]byte, error) {
@@ -170,11 +176,48 @@ func writeFrame(w io.Writer, res *FetchResult, algo model.HashAlgo, magic string
 	return bw.Flush()
 }
 
+// frameTotals is what the frame will carry: the records per kind, and the
+// bytes after inflation — what a client reads out of each record, a delta's
+// being its whole frame (base oid, result size, program). A v1 frame carries
+// no deltas whatever the result holds.
+func frameTotals(res *FetchResult, width int, v2 bool) (map[string]int, int64) {
+	var inflated int64
+	for _, raw := range res.Trees {
+		inflated += int64(len(raw))
+	}
+	for _, raw := range res.Blobs {
+		inflated += int64(len(raw))
+	}
+	deltas := 0
+	if v2 {
+		deltas = len(res.Deltas)
+		for _, d := range res.Deltas {
+			inflated += int64(width + len(binary.AppendUvarint(nil, uint64(d.Size))) + len(d.Delta))
+		}
+	}
+	return map[string]int{"trees": len(res.Trees), "blobs": len(res.Blobs), "deltas": deltas}, inflated
+}
+
+// Progress watches a frame as it is parsed. Header fires once the frame's
+// header line is in, with the totals the server announced and the pending
+// list's length; an older server announces none and they come back zero,
+// which a caller reads as unknown, not as empty. Record fires after every
+// record, with its kind and inflated size.
+type Progress struct {
+	Header func(trees, blobs, deltas, pending int, bytes int64)
+	Record func(kind byte, size int)
+}
+
 // Parse decodes a fetch-trees body, sniffing the magic line for the
 // version — the client accepts whatever the server negotiated (v2, v1)
 // and fails loudly on anything else. JSON bodies are the caller's
-// fallback (the Content-Type said so before we got here).
+// fallback (the Content-Type said so before we got here). The progress
+// hook may be nil.
 func Parse(r io.Reader) (*FetchResult, error) {
+	return ParseProgress(r, nil)
+}
+
+func ParseProgress(r io.Reader, p *Progress) (*FetchResult, error) {
 	br := bufio.NewReaderSize(r, 64*1024)
 	magic, err := br.ReadString('\n')
 	if err != nil {
@@ -182,15 +225,15 @@ func Parse(r io.Reader) (*FetchResult, error) {
 	}
 	switch line := magic[:len(magic)-1]; line {
 	case MagicV2:
-		return parseRecords(br, true)
+		return parseRecords(br, true, p)
 	case MagicV1:
-		return parseRecords(br, false)
+		return parseRecords(br, false, p)
 	default:
 		return nil, fmt.Errorf("fetch frame: bad magic %q", line)
 	}
 }
 
-func parseRecords(br *bufio.Reader, v2 bool) (*FetchResult, error) {
+func parseRecords(br *bufio.Reader, v2 bool, p *Progress) (*FetchResult, error) {
 	hdrLine, err := br.ReadString('\n')
 	if err != nil {
 		return nil, err
@@ -202,6 +245,12 @@ func parseRecords(br *bufio.Reader, v2 bool) (*FetchResult, error) {
 		Full    bool     `json:"full"`
 		Pending []string `json:"pending"`
 		Algo    string   `json:"algo"`
+		Counts  struct {
+			Trees  int `json:"trees"`
+			Blobs  int `json:"blobs"`
+			Deltas int `json:"deltas"`
+		} `json:"counts"`
+		Bytes int64 `json:"bytes"`
 	}
 	if err := json.Unmarshal([]byte(hdrLine), &hdr); err != nil {
 		return nil, fmt.Errorf("fetch frame: header: %w", err)
@@ -216,6 +265,9 @@ func parseRecords(br *bufio.Reader, v2 bool) (*FetchResult, error) {
 	}
 	if v2 {
 		out.Deltas = map[string]Delta{}
+	}
+	if p != nil && p.Header != nil {
+		p.Header(hdr.Counts.Trees, hdr.Counts.Blobs, hdr.Counts.Deltas, len(hdr.Pending), hdr.Bytes)
 	}
 	oidBuf := make([]byte, oidWidth)
 	for {
@@ -249,6 +301,9 @@ func parseRecords(br *bufio.Reader, v2 bool) (*FetchResult, error) {
 			if err != nil {
 				return nil, fmt.Errorf("fetch frame: record %s: inflate: %w", oid, err)
 			}
+		}
+		if p != nil && p.Record != nil {
+			p.Record(kind, len(content))
 		}
 		switch kind {
 		case KindTree:
