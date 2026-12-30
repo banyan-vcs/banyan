@@ -123,6 +123,10 @@ func (c *client) reauth() bool {
 	if cred == nil || cred.Token == "" {
 		return false
 	}
+	// The retry is silent by design; the line alone says why the request
+	// goes out again.
+	renew := prog.startWait("renewing the session", "over SSH", 0)
+	defer renew.done()
 	minted, err := sshMint(c.refreshSSH, cred.User)
 	if err != nil {
 		return false
@@ -146,8 +150,13 @@ func (c *client) do(method, path string, body io.Reader, contentType string) (*h
 // sendOn executes one HTTP request on hc with a single silent 401 reauth
 // retry. Callers pass bodyBytes so the retry can replay the body whole.
 // sent, when given, receives the body's bytes as the transport takes them.
+// Every request is a wait on the line — method, path and the client's
+// limit — until its headers arrive; a phase that already owns the line
+// (an upload, a frame being received) keeps it.
 func (c *client) sendOn(hc *http.Client, method, path string, bodyBytes []byte, contentType string, hdr http.Header, sent func(int64)) (*http.Response, error) {
 	send := func() (*http.Response, error) {
+		wait := prog.request(method, path, hc.Timeout)
+		defer wait.done()
 		var r io.Reader
 		if bodyBytes != nil {
 			r = bytes.NewReader(bodyBytes)

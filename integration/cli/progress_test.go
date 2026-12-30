@@ -8,11 +8,15 @@ package cli
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -46,18 +50,27 @@ func stderrLines(stderr string) []string {
 	return out
 }
 
-// oneLine requires exactly one line matching the pattern.
-func oneLine(t *testing.T, lines []string, pattern string) string {
-	t.Helper()
-	re := regexp.MustCompile(pattern)
-	var hits []string
+// splitLines parts the request waits — a request slow enough to have the
+// line to itself — from the phases. In always mode every request that
+// finds no phase owning the line says so at once.
+func splitLines(lines []string) (phases, waits []string) {
 	for _, l := range lines {
-		if re.MatchString(l) {
-			hits = append(hits, l)
+		if strings.Contains(l, ": waiting for the server · ") {
+			waits = append(waits, l)
+		} else {
+			phases = append(phases, l)
 		}
 	}
-	require.Len(t, hits, 1, "want one line matching %q in %q", pattern, lines)
-	return hits[0]
+	return phases, waits
+}
+
+// inOrder requires the lines to match the patterns one for one, in order.
+func inOrder(t *testing.T, lines []string, patterns ...string) {
+	t.Helper()
+	require.Len(t, lines, len(patterns), "lines: %q", lines)
+	for i, p := range patterns {
+		assert.Regexp(t, "^"+p+"$", lines[i])
+	}
 }
 
 func TestCLIProgressCloneAndPull(t *testing.T) {
@@ -76,20 +89,23 @@ func TestCLIProgressCloneAndPull(t *testing.T) {
 	ws := filepath.Join(t.TempDir(), "ws")
 	stdout, stderr, code := runCLI(t, "clone", s.RepoURL("prog"), ws)
 	require.Zero(t, code, "clone failed: %s %s", stdout, stderr)
-	lines := stderrLines(stderr)
 	// The line opens before the server answers, with no total yet; every
-	// phase is a start line and a closing one, and nothing else leaks.
-	oneLine(t, lines, `^clone: receiving objects 0 objects · 0s$`)
-	oneLine(t, lines, fmt.Sprintf(`^clone: received %d objects · .+ in \d+s$`, objects))
-	oneLine(t, lines, `^clone: walking tree 0 trees · 0s$`)
-	oneLine(t, lines, fmt.Sprintf(`^clone: walked %d trees in \d+s$`, trees))
+	// phase is a start line and a closing one, and nothing else leaks —
+	// the one request that had the line to itself is the protocol
+	// discovery a fresh workspace does at the end.
 	files := regexp.MustCompile(`^cloned prog \(branch main, (\d+) files, head [0-9a-f]{8}\) — .+ in \d+s$`)
 	result := strings.TrimSuffix(stdout, "\n")
 	m := files.FindStringSubmatch(result)
 	require.NotNil(t, m, "stdout: %q", stdout)
-	oneLine(t, lines, fmt.Sprintf(`^clone: writing files 0 of %s files \(0%%\) · 0s$`, m[1]))
-	oneLine(t, lines, fmt.Sprintf(`^clone: wrote %s files in \d+s$`, m[1]))
-	assert.Len(t, lines, 6, "stderr: %q", lines)
+	phases, waits := splitLines(stderrLines(stderr))
+	inOrder(t, phases,
+		`clone: receiving objects 0 objects · 0s`,
+		fmt.Sprintf(`clone: received %d objects · .+ in \d+s`, objects),
+		`clone: walking tree 0 trees · 0s`,
+		fmt.Sprintf(`clone: walked %d trees in \d+s`, trees),
+		fmt.Sprintf(`clone: writing files 0 of %s files \(0%%\) · 0s`, m[1]),
+		fmt.Sprintf(`clone: wrote %s files in \d+s`, m[1]))
+	assert.Equal(t, []string{"clone: waiting for the server · GET /api/v1/proto · 0s of 1:00"}, waits)
 
 	// A pull receives the delta and writes the one changed file.
 	support.Write(t, filepath.Join(src, "big.txt"), big+"one more line\n")
@@ -97,35 +113,35 @@ func TestCLIProgressCloneAndPull(t *testing.T) {
 	support.Git(t, src, "push", "-q", s.RepoURL("prog"), "main")
 	stdout, stderr, code = runCLI(t, "-C", ws, "pull")
 	require.Zero(t, code, "pull failed: %s %s", stdout, stderr)
-	lines = stderrLines(stderr)
-	oneLine(t, lines, `^pull: resolving deltas 0 of 1 delta \(0%\) · 0s$`)
-	oneLine(t, lines, `^pull: resolved 1 delta in \d+s$`)
-	oneLine(t, lines, `^pull: writing files 0 of 1 file \(0%\) · 0s$`)
-	oneLine(t, lines, `^pull: wrote 1 file in \d+s$`)
-	oneLine(t, lines, `^pull: walked \d+ trees in \d+s$`)
-	oneLine(t, lines, `^pull: received \d+ objects · .+ in \d+s$`)
-	assert.Len(t, lines, 8, "stderr: %q", lines)
+	phases, waits = splitLines(stderrLines(stderr))
+	inOrder(t, phases,
+		`pull: receiving objects 0 objects · 0s`,
+		`pull: received \d+ objects · .+ in \d+s`,
+		`pull: resolving deltas 0 of 1 delta \(0%\) · 0s`,
+		`pull: resolved 1 delta in \d+s`,
+		`pull: walking tree 0 trees · 0s`,
+		`pull: walked \d+ trees in \d+s`,
+		`pull: writing files 0 of 1 file \(0%\) · 0s`,
+		`pull: wrote 1 file in \d+s`)
+	assert.Empty(t, waits, "every pull request rides under a phase: %q", waits)
 	assert.Regexp(t, `^updated to [0-9a-f]{8} \(1 changed, 0 added, 0 deleted\) — .+ in \d+s$`, strings.TrimSuffix(stdout, "\n"))
 
 	// Nothing to receive: the result line is the old one, byte for byte.
 	stdout, stderr, code = runCLI(t, "-C", ws, "pull")
 	require.Zero(t, code, "pull failed: %s %s", stdout, stderr)
 	assert.Equal(t, "Already up to date.", strings.TrimSuffix(stdout, "\n"))
-	for _, l := range stderrLines(stderr) {
-		assert.Regexp(t, `^pull: (receiving objects 0 objects|received 0 objects|walked \d+ trees)`, l)
-	}
+	inOrder(t, stderrLines(stderr),
+		`pull: receiving objects 0 objects · 0s`,
+		`pull: received 0 objects in \d+s`)
 
 	// fetch-objects counts what it was asked for.
 	head := strings.TrimSpace(support.Git(t, src, "rev-parse", "HEAD:big.txt"))
 	tree := strings.TrimSpace(support.Git(t, src, "rev-parse", "HEAD^{tree}"))
 	stdout, stderr, code = runCLI(t, "-C", ws, "fetch-objects", head, tree)
 	require.Zero(t, code, "fetch-objects failed: %s %s", stdout, stderr)
-	lines = stderrLines(stderr)
-	assert.Equal(t, []string{
-		"fetch-objects: fetching objects 0 of 2 objects (0%) · 0s",
-	}, lines[:1], "stderr: %q", lines)
-	oneLine(t, lines, `^fetch-objects: fetched 2 objects · .+ in \d+s$`)
-	assert.Len(t, lines, 2, "stderr: %q", lines)
+	inOrder(t, stderrLines(stderr),
+		`fetch-objects: fetching objects 0 of 2 objects \(0%\) · 0s`,
+		`fetch-objects: fetched 2 objects · .+ in \d+s`)
 	assert.Regexp(t, `^fetched 2 objects — .+ in \d+s$`, strings.TrimSuffix(stdout, "\n"))
 }
 
@@ -139,30 +155,37 @@ func TestCLIProgressCommit(t *testing.T) {
 	_, _, code := runCLI(t, "clone", s.RepoURL("commits"), ws)
 	require.Zero(t, code)
 
-	// A new file and an edited one: read whole, then uploaded as one frame.
+	// A new file and an edited one: read whole, then uploaded as one frame;
+	// the commit itself is the one request that has the line to itself.
 	support.Write(t, filepath.Join(ws, "notes.txt"), strings.Repeat("a line of notes\n", 300))
 	support.Write(t, filepath.Join(ws, "README.md"), "edited\n")
 	stdout, stderr, code := runCLI(t, "-C", ws, "commit", "-m", "two files")
 	require.Zero(t, code, "commit failed: %s %s", stdout, stderr)
-	lines := stderrLines(stderr)
-	oneLine(t, lines, `^commit: reading changes 0 of 2 files \(0%\) · 0s$`)
-	oneLine(t, lines, `^commit: read 2 files · .+ in 0s$`)
-	oneLine(t, lines, `^commit: uploading 0 B · 0s$`)
-	uploaded := regexp.MustCompile(`^commit: uploaded (.+) in 0s$`).FindStringSubmatch(oneLine(t, lines, `^commit: uploaded .+ in 0s$`))
-	require.NotNil(t, uploaded)
-	assert.Len(t, lines, 4, "stderr: %q", lines)
+	phases, waits := splitLines(stderrLines(stderr))
+	inOrder(t, phases,
+		`commit: reading changes 0 of 2 files \(0%\) · 0s`,
+		`commit: read 2 files · .+ in 0s`,
+		`commit: uploading 0 B · 0s`,
+		`commit: uploaded .+ in 0s`)
+	assert.Equal(t, []string{"commit: waiting for the server · POST /api/v1/commit · 0s of 1:00"}, waits)
 	// The result line ends with what left the process — the same figure.
+	uploaded := regexp.MustCompile(`^commit: uploaded (.+) in 0s$`).FindStringSubmatch(phases[3])
+	require.NotNil(t, uploaded)
 	assert.Regexp(t, fmt.Sprintf(`^committed [0-9a-f]{8} \(2 changes\) — %s in \d+s$`, regexp.QuoteMeta(uploaded[1])),
 		strings.TrimSuffix(stdout, "\n"))
 
-	// A commit of removes sends nothing: no phase, no suffix.
+	// A commit of removes sends nothing: no phase, no suffix — only the
+	// request it always made.
 	require.NoError(t, os.Remove(filepath.Join(ws, "notes.txt")))
 	stdout, stderr, code = runCLI(t, "-C", ws, "commit", "-m", "remove")
 	require.Zero(t, code, "commit failed: %s %s", stdout, stderr)
 	assert.Regexp(t, `^committed [0-9a-f]{8} \(1 changes\)$`, strings.TrimSuffix(stdout, "\n"))
-	assert.Empty(t, stderrLines(stderr), "stderr: %q", stderr)
+	phases, waits = splitLines(stderrLines(stderr))
+	assert.Empty(t, phases, "phases: %q", phases)
+	assert.Equal(t, []string{"commit: waiting for the server · POST /api/v1/commit · 0s of 1:00"}, waits)
 
-	// Over the API lane, file commit reads what it was told to put.
+	// Over the API lane, file commit reads what it was told to put, and
+	// each lookup it makes on the way has the line to itself.
 	t.Setenv("BANYAN_CONFIG", filepath.Join(t.TempDir(), "config.yaml"))
 	t.Setenv("BANYAN_HOME", t.TempDir())
 	t.Setenv("BANYAN_SERVER", s.URL)
@@ -170,15 +193,53 @@ func TestCLIProgressCommit(t *testing.T) {
 	support.Write(t, note, strings.Repeat("over the API\n", 400))
 	stdout, stderr, code = runCLI(t, "-R", "commits", "file", "commit", "-m", "over the API", "--put", "api.txt="+note)
 	require.Zero(t, code, "file commit failed: %s %s", stdout, stderr)
-	lines = stderrLines(stderr)
-	oneLine(t, lines, `^file commit: reading files 0 of 1 file \(0%\) · 0s$`)
-	oneLine(t, lines, `^file commit: read 1 file · .+ in 0s$`)
-	oneLine(t, lines, `^file commit: uploading 0 B · 0s$`)
-	uploaded = regexp.MustCompile(`^file commit: uploaded (.+) in 0s$`).FindStringSubmatch(oneLine(t, lines, `^file commit: uploaded .+ in 0s$`))
+	phases, waits = splitLines(stderrLines(stderr))
+	inOrder(t, phases,
+		`file commit: reading files 0 of 1 file \(0%\) · 0s`,
+		`file commit: read 1 file · .+ in 0s`,
+		`file commit: uploading 0 B · 0s`,
+		`file commit: uploaded .+ in 0s`)
+	uploaded = regexp.MustCompile(`^file commit: uploaded (.+) in 0s$`).FindStringSubmatch(phases[3])
 	require.NotNil(t, uploaded)
-	assert.Len(t, lines, 4, "stderr: %q", lines)
+	assert.Equal(t, []string{
+		"file commit: waiting for the server · GET /api/v1/refs?repo=commits · 0s of 1:00",
+		"file commit: waiting for the server · GET /api/v1/repos · 0s of 1:00",
+		"file commit: waiting for the server · GET /api/v1/auth/whoami · 0s of 1:00",
+		"file commit: waiting for the server · POST /api/v1/commit · 0s of 1:00",
+	}, waits)
 	assert.Regexp(t, fmt.Sprintf(`^committed [0-9a-f]{8} on main \(1 change\(s\)\) — %s in \d+s$`, regexp.QuoteMeta(uploaded[1])),
 		strings.TrimSuffix(stdout, "\n"))
+}
+
+// A slow request on a real stack, seen through a proxy that holds the
+// listing: in auto mode the line shows once the request has outlasted its
+// grace, names the request and says how long the client will wait.
+func TestCLIProgressSlowServer(t *testing.T) {
+	s := support.NewServer(t)
+	target, err := url.Parse(s.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos" {
+			time.Sleep(4 * time.Second)
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(slow.Close)
+	t.Setenv("BANYAN_PROGRESS", "auto") // the user's default; the package's is never
+	t.Setenv("BANYAN_CONFIG", filepath.Join(t.TempDir(), "config.yaml"))
+	t.Setenv("BANYAN_HOME", t.TempDir())
+	t.Setenv("BANYAN_SERVER", slow.URL)
+	t.Setenv("BANYAN_TOKEN", "")
+	t.Setenv("BANYAN_USER", "")
+
+	stdout, stderr, code := runCLI(t, "repo", "ls")
+	require.Zero(t, code, "repo ls failed: %s %s", stdout, stderr)
+	lines := stderrLines(stderr)
+	assert.Len(t, lines, 1, "stderr: %q", lines)
+	if len(lines) == 1 {
+		assert.Regexp(t, `^repo ls: waiting for the server · GET /api/v1/repos · [23]s of 1:00$`, lines[0])
+	}
 }
 
 func TestCLIProgressQuietByDefault(t *testing.T) {

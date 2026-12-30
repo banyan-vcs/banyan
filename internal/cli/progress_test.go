@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -354,6 +355,103 @@ func TestProgressHeartbeatRunsOnItsOwn(t *testing.T) {
 	settled := strings.Count(w.text(), "\n")
 	time.Sleep(30 * time.Millisecond)
 	assert.Equal(t, settled, strings.Count(w.text(), "\n"), "nothing after the phase ends")
+}
+
+// A request in flight is a wait that names its method, path and the
+// client's limit; the raw client, which streams, has no limit to name.
+// The server holds each request until released, so the line is read while
+// the request is still out.
+func TestProgressRequestInFlight(t *testing.T) {
+	noTicker(t)
+	entered, release := make(chan struct{}, 1), make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		entered <- struct{}{}
+		<-release
+		_, _ = fmt.Fprint(w, `{"ok":true}`)
+	}))
+	defer srv.Close()
+	old := prog
+	t.Cleanup(func() { prog = old })
+	c := newClient(srv.URL)
+	done := make(chan error, 1)
+	get := func() {
+		go func() {
+			resp, err := c.do(http.MethodGet, "/api/v1/repos", nil, "")
+			if err == nil {
+				resp.Body.Close()
+			}
+			done <- err
+		}()
+	}
+
+	// Auto: quiet inside the request grace, a line once it has outlasted it.
+	w := &line{}
+	r, clk := newTestReporter(progressAuto, false, w)
+	prog = r
+	r.commandIs("banyan pull")
+	get()
+	<-entered
+	clk.after(requestGrace - time.Millisecond)
+	r.onTick()
+	assert.Empty(t, w.text())
+	clk.after(time.Millisecond)
+	r.onTick()
+	assert.Equal(t, "pull: waiting for the server · GET /api/v1/repos · 2s of 1:00\n", w.text())
+	release <- struct{}{}
+	require.NoError(t, <-done)
+	assert.Equal(t, 1, strings.Count(w.text(), "\n"), "a wait has no closing line")
+
+	// Always: the line opens with the request, whatever the clock.
+	w = &line{}
+	r, _ = newTestReporter(progressAlways, false, w)
+	prog = r
+	r.commandIs("banyan pull")
+	go func() {
+		resp, err := c.postRawOn(c.raw, "/api/v1/commit", map[string]any{"a": 1})
+		if err == nil {
+			resp.Body.Close()
+		}
+		done <- err
+	}()
+	<-entered
+	assert.Equal(t, "pull: waiting for the server · POST /api/v1/commit · 0s · no timeout\n", w.text())
+	release <- struct{}{}
+	require.NoError(t, <-done)
+	assert.Equal(t, 1, strings.Count(w.text(), "\n"))
+}
+
+// The retry after a 401 is silent by design; the line says the session is
+// being renewed, and over what.
+func TestProgressReauthSaysSo(t *testing.T) {
+	noTicker(t)
+	isolateConfig(t)
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"ok":true}`)
+	}))
+	defer srv.Close()
+	// A stored SSH session for a port nothing answers on: the mint fails
+	// at once and the 401 stands.
+	putCred(srv.URL, credential{User: "alice", Token: "banyan_old", Method: "ssh", SSHAddr: "127.0.0.1:1", Expires: time.Now().Add(time.Hour).Unix()})
+	c := newClient(srv.URL)
+	w := &line{}
+	r, _ := newTestReporter(progressAlways, false, w)
+	old := prog
+	prog = r
+	t.Cleanup(func() { prog = old })
+	r.commandIs("banyan pull")
+
+	resp, err := c.do(http.MethodGet, "/api/v1/repos", nil, "")
+	require.NoError(t, err)
+	resp.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	assert.Equal(t, int32(1), calls.Load(), "no key to mint with: no retry")
+	assert.Equal(t, "pull: waiting for the server · GET /api/v1/repos · 0s of 1:00\n"+
+		"pull: renewing the session · over SSH · 0s · no timeout\n", w.text())
 }
 
 // putObjects totals each chunk's frame as it is built and counts the bytes
