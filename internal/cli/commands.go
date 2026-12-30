@@ -18,6 +18,7 @@ import (
 
 // Exit codes (docs/client/cli.md §5): 0 ok / 1 conflict / 2 server or usage error / 3 network.
 func cmdErr(stderr io.Writer, err error) int {
+	prog.stopped(stderr) // the phase the command was in, when one had shown
 	switch e := err.(type) {
 	case *apiError:
 		fmt.Fprintln(stderr, "error:", err)

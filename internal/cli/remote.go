@@ -25,11 +25,12 @@ import (
 // apiFlags holds the root's persistent flags (cli.go). Run rebuilds the
 // command tree for every invocation; newRootCmd resets it there.
 type apiFlags struct {
-	repo   string // -R/--repo
-	server string // --server
-	sub    string // --subtree
-	json   bool   // --json
-	jq     string // --jq
+	repo     string // -R/--repo
+	server   string // --server
+	sub      string // --subtree
+	json     bool   // --json
+	jq       string // --jq
+	progress string // --progress
 }
 
 var flags apiFlags

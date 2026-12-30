@@ -291,6 +291,7 @@ CLI 这里是编译错误，不是悄悄发出空字段。传输层是
 | `--subtree` | 仓库的子树视图 |
 | `--json` | 打印服务端应答（缩进），不打人读文本 |
 | `--jq <expr>` | 用 jq 表达式过滤应答：字符串裸打印，每个结果一行 |
+| `--progress` | 慢命令的进度行写 stderr：`auto`、`always` 或 `never`（缺省 auto；未给时读 `BANYAN_PROGRESS`），见 §5c |
 
 解析链：`--server` → `-R` URL 自带的服务器 → 所在工作区 → `BANYAN_SERVER`
 → 配置默认主机。仓库与子树只在工作区属于解析出的那台服务器时才跟随
@@ -443,6 +444,27 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
 带 `[repo]` 的子命令把仓库名放位置参数；不带时取 `-R` 或所在工作区。
 `--json` 在命令恰好对应一次调用时打印服务端应答原样；做了筛选或拼接的
 （如 `branch ls`）打印由契约类型拼成的 JSON。
+
+### 5c. 过程展示：慢操作看得见（2026-12-31 落地）
+
+stdout 只放结果，进度一律写 stderr：`--json`、`--jq` 和读输出的脚本看到的
+与以前一样。模式是 `--progress=auto|always|never`，环境变量 `BANYAN_PROGRESS`
+同值、旗标优先，缺省 auto。
+
+- auto：stderr 是终端时一行实时刷新，阶段结束就清掉；是管道、CI 日志或
+  agent 时，阶段开始打一行，之后每 5 秒重复一行当心跳。
+- always：不论 stderr 去向，每个阶段一开始就打一行。never：静默。
+- 快操作安静：阶段不足 500 ms 不显示；等服务器应答的宽限是 2 s，因为
+  几乎每个请求都立刻返回。
+- 行格式 `<命令>: <阶段> <数字> · <已用时间>`，三种量：计数
+  （`receiving objects 456 of 1,234 objects (36%) · 4.5 MB · 921.6 KB/s · 5s`）、
+  字节（`uploading 1.0 MB of 4.0 MB (25%) · 2.1 MB/s · 6s`，总量未公布时
+  只报已传）、等待（`waiting for the server · POST /api/v1/commit · 3s of 1:00`；
+  没有超时写 `no timeout`；审批窗口倒计时 `4:32 left of 5:00`）。
+- 阶段结束：非终端补一行收尾（`clone: received 1,234 objects · 40.0 MB in 18s`），
+  终端不留行。
+- 出错：显示过的阶段失败时，错误前多一行 `note: stopped while <阶段>
+  (<当时的数字>)`；错误类型与退出码不变。
 
 ## 6. 与 git 客户端的关系（`--git` 姿态，保留原案）
 
