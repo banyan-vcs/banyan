@@ -145,11 +145,15 @@ func (c *client) do(method, path string, body io.Reader, contentType string) (*h
 
 // sendOn executes one HTTP request on hc with a single silent 401 reauth
 // retry. Callers pass bodyBytes so the retry can replay the body whole.
-func (c *client) sendOn(hc *http.Client, method, path string, bodyBytes []byte, contentType string, hdr http.Header) (*http.Response, error) {
+// sent, when given, receives the body's bytes as the transport takes them.
+func (c *client) sendOn(hc *http.Client, method, path string, bodyBytes []byte, contentType string, hdr http.Header, sent func(int64)) (*http.Response, error) {
 	send := func() (*http.Response, error) {
 		var r io.Reader
 		if bodyBytes != nil {
 			r = bytes.NewReader(bodyBytes)
+			if sent != nil {
+				r = &tallyReader{r: r, add: sent}
+			}
 		}
 		req, err := http.NewRequest(method, c.base+path, r)
 		if err != nil {
@@ -176,6 +180,21 @@ func (c *client) sendOn(hc *http.Client, method, path string, bodyBytes []byte, 
 	return resp, err
 }
 
+// tallyReader reports a body's bytes as the transport takes them: what
+// left the process, as close to the wire as the client can see.
+type tallyReader struct {
+	r   io.Reader
+	add func(int64)
+}
+
+func (t *tallyReader) Read(p []byte) (int, error) {
+	n, err := t.r.Read(p)
+	if n > 0 {
+		t.add(int64(n))
+	}
+	return n, err
+}
+
 // doWith is do with extra request headers.
 func (c *client) doWith(method, path string, body io.Reader, contentType string, hdr http.Header) (*http.Response, error) {
 	// Snapshot the body: the 401 reauth retry must re-send it whole
@@ -184,7 +203,7 @@ func (c *client) doWith(method, path string, body io.Reader, contentType string,
 	if body != nil {
 		bodyBytes, _ = io.ReadAll(body)
 	}
-	return c.sendOn(c.http, method, path, bodyBytes, contentType, hdr)
+	return c.sendOn(c.http, method, path, bodyBytes, contentType, hdr, nil)
 }
 
 // hint401 decorates a final 401 with the re-login line when the stored
@@ -234,7 +253,7 @@ func (c *client) postRawOn(hc *http.Client, path string, in any) (*http.Response
 		}
 		bodyBytes = raw
 	}
-	resp, err := c.sendOn(hc, http.MethodPost, path, bodyBytes, "application/json", nil)
+	resp, err := c.sendOn(hc, http.MethodPost, path, bodyBytes, "application/json", nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -326,7 +345,7 @@ func (c *client) getBytes(path string) ([]byte, error) {
 // rawGet issues a GET on the no-wall-clock client — object bytes may be
 // arbitrarily large on arbitrarily slow links.
 func (c *client) rawGet(path string) (*http.Response, error) {
-	return c.sendOn(c.raw, http.MethodGet, path, nil, "", nil)
+	return c.sendOn(c.raw, http.MethodGet, path, nil, "", nil, nil)
 }
 
 // getObjectsBatch fetches a chunk of objects over ONE connection as the
@@ -470,16 +489,20 @@ func (c *client) fetchTrees(repo, sub, rev, haveTree string, paths []string) (re
 // binary frames with per-record zlib (§9 A2); an older server that
 // answers 400 on the unknown Content-Type gets the JSON body once — the
 // multi-version ladder, cheap because it only ever fires on old servers.
+// The line totals each chunk as its frame is built — the wire size is
+// known before the request — and counts the bytes the transport takes.
 var putChunkBytes = 64 << 20 // var: the chunking test shrinks it
 
-func (c *client) putObjects(repo string, objs []cliproto.ObjectRecord) error {
+func (c *client) putObjects(repo string, objs []cliproto.ObjectRecord) (err error) {
+	ph := prog.startBytes("uploading", "uploaded", -1)
+	defer ph.end(&err)
 	var chunk []cliproto.ObjectRecord
 	var carried int
 	flush := func() error {
 		if len(chunk) == 0 {
 			return nil
 		}
-		err := c.putObjectsOnce(repo, chunk)
+		err := c.putObjectsOnce(repo, chunk, ph)
 		chunk = chunk[:0]
 		carried = 0
 		return err
@@ -496,16 +519,18 @@ func (c *client) putObjects(repo string, objs []cliproto.ObjectRecord) error {
 	return flush()
 }
 
-func (c *client) putObjectsOnce(repo string, objs []cliproto.ObjectRecord) error {
+func (c *client) putObjectsOnce(repo string, objs []cliproto.ObjectRecord, ph *phase) error {
 	if !c.caps.has("objects-frame") {
-		// The cache knows: JSON only (no trial POST to burn).
+		// The cache knows: JSON only (no trial POST to burn). That body is
+		// marshaled inside the call, so its bytes ride uncounted.
 		return c.putObjectsJSON(repo, objs)
 	}
 	var buf bytes.Buffer
 	if err := cliproto.WriteObjectsFrame(&buf, repo, "sha1", objs); err != nil {
 		return err
 	}
-	resp, err := c.do(http.MethodPost, "/api/v1/objects/content", &buf, cliproto.ContentTypeObjects)
+	ph.growTotal(int64(buf.Len()))
+	resp, err := c.sendOn(c.http, http.MethodPost, "/api/v1/objects/content", buf.Bytes(), cliproto.ContentTypeObjects, nil, ph.add)
 	if err != nil {
 		return err
 	}

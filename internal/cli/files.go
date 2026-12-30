@@ -338,7 +338,7 @@ func commitFiles(r *remote, out output, stderr io.Writer, opt fileCommitOptions,
 		return err
 	}
 	// The count is what was asked for: a move is two entries on the wire.
-	fmt.Fprintf(out.stdout, "committed %s on %s (%d change(s))\n", short(landed.Head), branch, len(changes))
+	fmt.Fprintf(out.stdout, "committed %s on %s (%d change(s))%s\n", short(landed.Head), branch, len(changes), prog.suffix())
 	return nil
 }
 
@@ -346,14 +346,24 @@ func commitFiles(r *remote, out output, stderr io.Writer, opt fileCommitOptions,
 // the blobs to upload beside them. A move is the entry again at the new
 // path and a delete at the old one, so only a file moves: a directory is
 // a tree object, and the commit operation takes blobs.
-func buildChanges(r *remote, branch string, opt fileCommitOptions, changes []fileChange) ([]apitypes.Change, []cliproto.ObjectRecord, error) {
-	var out []apitypes.Change
-	var uploads []cliproto.ObjectRecord
+func buildChanges(r *remote, branch string, opt fileCommitOptions, changes []fileChange) (out []apitypes.Change, uploads []cliproto.ObjectRecord, err error) {
+	// The files named by --put are read whole; the phase counts them and
+	// the bytes read on this machine.
+	puts := 0
+	for _, ch := range changes {
+		if ch.kind == "put" {
+			puts++
+		}
+	}
+	reads := noPhase
+	if puts > 0 { // a commit of removes and moves reads nothing
+		reads = prog.startCount("reading files", "read", "files", int64(puts))
+	}
+	defer reads.end(&err)
 	for _, ch := range changes {
 		switch ch.kind {
 		case "put":
 			var data []byte
-			var err error
 			if ch.local == "-" {
 				data, err = io.ReadAll(os.Stdin)
 			} else {
@@ -362,6 +372,8 @@ func buildChanges(r *remote, branch string, opt fileCommitOptions, changes []fil
 			if err != nil {
 				return nil, nil, err
 			}
+			reads.add(1)
+			reads.seeBytes(int64(len(data)))
 			// Asked once an invocation: the registry's answer is kept.
 			algo, err := r.algorithm()
 			if err != nil {
