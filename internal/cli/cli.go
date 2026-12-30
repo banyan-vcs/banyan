@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/spf13/cobra"
 
@@ -34,6 +35,7 @@ func Run(argv []string, stdout, stderr io.Writer) int {
 	root.SetOut(stdout)
 	root.SetErr(stderr)
 	root.SetArgs(legacyflag.Normalize(argv))
+	prog = newReporter(stderr)
 	if err := root.Execute(); err != nil {
 		var ec *exitError
 		if errors.As(err, &ec) {
@@ -123,6 +125,20 @@ Exit codes: 0 ok · 1 conflict · 2 server/usage error · 3 network`,
 	pf.StringVar(&flags.sub, "subtree", "", "subtree view of the repository (default: the workspace's, or the -R URL's)")
 	pf.BoolVar(&flags.json, "json", false, "print the server's answer as JSON instead of text")
 	pf.StringVar(&flags.jq, "jq", "", "filter the answer with a jq expression (a string prints raw, one result per line)")
+	pf.StringVar(&flags.progress, "progress", "", "progress lines on stderr while a command works: auto, always or never (default auto; BANYAN_PROGRESS when unset)")
+
+	// Settled here rather than in a command body: every command shares the
+	// progress line, a bad mode is a usage error before anything runs, and
+	// the executed command is at hand to name the lines after.
+	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		mode, err := resolveProgressMode(flags.progress, os.Getenv("BANYAN_PROGRESS"))
+		if err != nil {
+			return &exitError{usageErr(stderr, "--progress: %v", err)}
+		}
+		prog.commandIs(cmd.CommandPath())
+		prog.setMode(mode)
+		return nil
+	}
 
 	root.AddCommand(
 		newCloneCmd(&wsRoot, stdout, stderr),

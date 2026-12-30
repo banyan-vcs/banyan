@@ -126,6 +126,11 @@ are in `references/recipes.md`.
   both occur. Look once with `--json` before writing a filter.
 - `diff`, `cat`, `file cat`, `blame --raw` and `merge-request diff` are
   bytes: `--jq` sees the whole body as one string.
+- A slow command reports on stderr while it works, named after itself:
+  `clone: receiving objects 456 of 1,234 objects (36%) · 5s`, repeated as a
+  heartbeat, and `note: stopped while …` before the error when it fails
+  there. stdout is unaffected. `BANYAN_PROGRESS=never` silences it;
+  `always` shows every step at once.
 
 Exit codes: `0` ok, `1` conflict, `2` usage or server error, `3` network.
 A failure prints `error: <CODE>: <message>`. The codes and what to do about

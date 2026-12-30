@@ -11,6 +11,7 @@ Source of truth: `banyan --help` and each command's `--help`. A command's flags 
 | `--config` | string |  | credential/config store (default ~/conf/banyan.yaml) |
 | `--jq` | string |  | filter the answer with a jq expression (a string prints raw, one result per line) |
 | `--json` | bool |  | print the server's answer as JSON instead of text |
+| `--progress` | string |  | progress lines on stderr while a command works: auto, always or never (default auto; BANYAN_PROGRESS when unset) |
 | `-R, --repo` | string |  | repository: a name, or a clone URL that also names the server (default: the workspace's) |
 | `--server` | string |  | server URL (default: the workspace's, BANYAN_SERVER, or the default host) |
 | `--subtree` | string |  | subtree view of the repository (default: the workspace's, or the -R URL's) |
