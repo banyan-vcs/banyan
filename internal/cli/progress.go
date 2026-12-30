@@ -452,6 +452,30 @@ func (p *phase) addBytes(n int64) {
 	})
 }
 
+// seeBytes adds to a count phase's second figure only: bytes read on this
+// machine, which crossed no wire and stay out of the tally.
+func (p *phase) seeBytes(n int64) {
+	if n == 0 {
+		return
+	}
+	p.update(false, func() { p.bytes += n })
+}
+
+// growTotal adds to a bytes phase's total: the next chunk's frame was
+// built, so its wire size is known before it is sent. The total opens
+// unknown, and the first chunk makes it known.
+func (p *phase) growTotal(n int64) {
+	if n == 0 {
+		return
+	}
+	p.update(false, func() {
+		if p.total < 0 {
+			p.total = 0
+		}
+		p.total += n
+	})
+}
+
 func (p *phase) move(n int64, absolute bool) {
 	if n == 0 && !absolute {
 		return

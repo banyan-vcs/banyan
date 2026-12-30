@@ -8,7 +8,10 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +19,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/banyan-vcs/banyan/internal/cliproto"
 )
 
 // line is a buffer the ticker goroutine may write to: reads lock too.
@@ -349,6 +354,50 @@ func TestProgressHeartbeatRunsOnItsOwn(t *testing.T) {
 	settled := strings.Count(w.text(), "\n")
 	time.Sleep(30 * time.Millisecond)
 	assert.Equal(t, settled, strings.Count(w.text(), "\n"), "nothing after the phase ends")
+}
+
+// putObjects totals each chunk's frame as it is built and counts the bytes
+// the transport takes, so the line and the result's suffix are the wire's
+// own measure — two chunks here, shrunk to force the split. The server
+// photographs the phase as each chunk arrives, body read whole: the total
+// must already hold that chunk, the count every byte sent so far.
+func TestProgressPutObjectsCountsTheWire(t *testing.T) {
+	noTicker(t)
+	w := &line{}
+	r, _ := newTestReporter(progressAlways, false, w)
+	oldProg, oldChunk := prog, putChunkBytes
+	prog = r
+	putChunkBytes = 3000
+	t.Cleanup(func() { prog, putChunkBytes = oldProg, oldChunk })
+	r.commandIs("banyan commit")
+
+	type seen struct{ total, count int64 }
+	var atRequest []seen
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, _ = io.Copy(io.Discard, req.Body)
+		r.mu.Lock()
+		atRequest = append(atRequest, seen{r.cur.total, r.cur.count})
+		r.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"ok":true}`)
+	}))
+	defer srv.Close()
+
+	objs := []cliproto.ObjectRecord{
+		{OID: strings.Repeat("a", 40), Type: "blob", Data: bytes.Repeat([]byte("alpha "), 400)},
+		{OID: strings.Repeat("b", 40), Type: "blob", Data: bytes.Repeat([]byte("beta "), 300)},
+	}
+	var first, second bytes.Buffer
+	require.NoError(t, cliproto.WriteObjectsFrame(&first, "r", "sha1", objs[:1]))
+	require.NoError(t, cliproto.WriteObjectsFrame(&second, "r", "sha1", objs[1:]))
+	wire := int64(first.Len() + second.Len())
+
+	c := newClient(srv.URL)
+	c.caps = &serverCaps{Features: []string{"objects-frame"}}
+	require.NoError(t, c.putObjects("r", objs))
+	assert.Equal(t, []seen{{int64(first.Len()), int64(first.Len())}, {wire, wire}}, atRequest)
+	assert.Equal(t, fmt.Sprintf("commit: uploading 0 B · 0s\ncommit: uploaded %s in 0s\n", humanBytes(wire)), w.text())
+	assert.Equal(t, fmt.Sprintf(" — %s in 0s", humanBytes(wire)), prog.suffix())
 }
 
 func TestProgressFormatting(t *testing.T) {

@@ -8,6 +8,7 @@ package cli
 import (
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -126,6 +127,58 @@ func TestCLIProgressCloneAndPull(t *testing.T) {
 	oneLine(t, lines, `^fetch-objects: fetched 2 objects · .+ in \d+s$`)
 	assert.Len(t, lines, 2, "stderr: %q", lines)
 	assert.Regexp(t, `^fetched 2 objects — .+ in \d+s$`, strings.TrimSuffix(stdout, "\n"))
+}
+
+func TestCLIProgressCommit(t *testing.T) {
+	support.NeedGit(t)
+	t.Setenv("BANYAN_PROGRESS", "always")
+	s := support.NewServer(t)
+	src := support.SeedRepo(t, s, "commits")
+	support.Git(t, src, "push", "-q", s.RepoURL("commits"), "main")
+	ws := filepath.Join(t.TempDir(), "ws")
+	_, _, code := runCLI(t, "clone", s.RepoURL("commits"), ws)
+	require.Zero(t, code)
+
+	// A new file and an edited one: read whole, then uploaded as one frame.
+	support.Write(t, filepath.Join(ws, "notes.txt"), strings.Repeat("a line of notes\n", 300))
+	support.Write(t, filepath.Join(ws, "README.md"), "edited\n")
+	stdout, stderr, code := runCLI(t, "-C", ws, "commit", "-m", "two files")
+	require.Zero(t, code, "commit failed: %s %s", stdout, stderr)
+	lines := stderrLines(stderr)
+	oneLine(t, lines, `^commit: reading changes 0 of 2 files \(0%\) · 0s$`)
+	oneLine(t, lines, `^commit: read 2 files · .+ in 0s$`)
+	oneLine(t, lines, `^commit: uploading 0 B · 0s$`)
+	uploaded := regexp.MustCompile(`^commit: uploaded (.+) in 0s$`).FindStringSubmatch(oneLine(t, lines, `^commit: uploaded .+ in 0s$`))
+	require.NotNil(t, uploaded)
+	assert.Len(t, lines, 4, "stderr: %q", lines)
+	// The result line ends with what left the process — the same figure.
+	assert.Regexp(t, fmt.Sprintf(`^committed [0-9a-f]{8} \(2 changes\) — %s in \d+s$`, regexp.QuoteMeta(uploaded[1])),
+		strings.TrimSuffix(stdout, "\n"))
+
+	// A commit of removes sends nothing: no phase, no suffix.
+	require.NoError(t, os.Remove(filepath.Join(ws, "notes.txt")))
+	stdout, stderr, code = runCLI(t, "-C", ws, "commit", "-m", "remove")
+	require.Zero(t, code, "commit failed: %s %s", stdout, stderr)
+	assert.Regexp(t, `^committed [0-9a-f]{8} \(1 changes\)$`, strings.TrimSuffix(stdout, "\n"))
+	assert.Empty(t, stderrLines(stderr), "stderr: %q", stderr)
+
+	// Over the API lane, file commit reads what it was told to put.
+	t.Setenv("BANYAN_CONFIG", filepath.Join(t.TempDir(), "config.yaml"))
+	t.Setenv("BANYAN_HOME", t.TempDir())
+	t.Setenv("BANYAN_SERVER", s.URL)
+	note := filepath.Join(t.TempDir(), "api.txt")
+	support.Write(t, note, strings.Repeat("over the API\n", 400))
+	stdout, stderr, code = runCLI(t, "-R", "commits", "file", "commit", "-m", "over the API", "--put", "api.txt="+note)
+	require.Zero(t, code, "file commit failed: %s %s", stdout, stderr)
+	lines = stderrLines(stderr)
+	oneLine(t, lines, `^file commit: reading files 0 of 1 file \(0%\) · 0s$`)
+	oneLine(t, lines, `^file commit: read 1 file · .+ in 0s$`)
+	oneLine(t, lines, `^file commit: uploading 0 B · 0s$`)
+	uploaded = regexp.MustCompile(`^file commit: uploaded (.+) in 0s$`).FindStringSubmatch(oneLine(t, lines, `^file commit: uploaded .+ in 0s$`))
+	require.NotNil(t, uploaded)
+	assert.Len(t, lines, 4, "stderr: %q", lines)
+	assert.Regexp(t, fmt.Sprintf(`^committed [0-9a-f]{8} on main \(1 change\(s\)\) — %s in \d+s$`, regexp.QuoteMeta(uploaded[1])),
+		strings.TrimSuffix(stdout, "\n"))
 }
 
 func TestCLIProgressQuietByDefault(t *testing.T) {

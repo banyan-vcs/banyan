@@ -248,11 +248,21 @@ func runCommit(wsRoot, message, name, email string, stdout, stderr io.Writer) in
 			uploads = append(uploads, cliproto.ObjectRecord{OID: oid, Type: "blob", Data: data})
 		}
 	}
+	// The changed files are read whole before anything is sent; the phase
+	// counts them and the bytes read on this machine. A commit of removes
+	// only reads nothing, so it opens no phase.
+	reads := noPhase
+	if toRead := int64(len(st.Modified) + len(st.Untracked)); toRead > 0 {
+		reads = prog.startCount("reading changes", "read", "files", toRead)
+	}
 	for _, p := range st.Modified {
 		data, err := os.ReadFile(filepath.Join(ws.root, filepath.FromSlash(p)))
 		if err != nil {
+			reads.done()
 			return cmdErr(stderr, err)
 		}
+		reads.add(1)
+		reads.seeBytes(int64(len(data)))
 		mode := ws.man.Files[p].Mode
 		if mode == "" {
 			mode = "100644"
@@ -263,14 +273,18 @@ func runCommit(wsRoot, message, name, email string, stdout, stderr io.Writer) in
 		full := filepath.Join(ws.root, filepath.FromSlash(p))
 		data, err := os.ReadFile(full)
 		if err != nil {
+			reads.done()
 			return cmdErr(stderr, err)
 		}
+		reads.add(1)
+		reads.seeBytes(int64(len(data)))
 		mode := "100644"
 		if info, serr := os.Stat(full); serr == nil && info.Mode().Perm()&0o111 != 0 {
 			mode = "100755"
 		}
 		upload(p, data, mode)
 	}
+	reads.done()
 	for _, p := range st.Deleted {
 		changes = append(changes, map[string]any{"path": p, "delete": true})
 	}
@@ -319,7 +333,7 @@ func runCommit(wsRoot, message, name, email string, stdout, stderr io.Writer) in
 	if err := ws.save(); err != nil {
 		return cmdErr(stderr, err)
 	}
-	fmt.Fprintf(stdout, "committed %s (%d changes)\n", short(res.Head), len(changes))
+	fmt.Fprintf(stdout, "committed %s (%d changes)%s\n", short(res.Head), len(changes), prog.suffix())
 	return 0
 }
 
