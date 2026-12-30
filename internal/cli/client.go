@@ -408,7 +408,11 @@ func (c *client) fetchFormat() string {
 	return "binz"
 }
 
-func (c *client) fetchTrees(repo, sub, rev, haveTree string, paths []string) (*fetchTreesResponse, error) {
+// fetchTrees fetches one view. The line opens before the request — the wait
+// for the server to start is part of receiving — and the frame's header
+// turns it into a count once the server says how much it holds; a server
+// that announces nothing leaves it counting what arrives.
+func (c *client) fetchTrees(repo, sub, rev, haveTree string, paths []string) (res *fetchTreesResponse, err error) {
 	req := map[string]any{"repo": repo, "format": c.fetchFormat()}
 	if sub != "" {
 		req["sub"] = sub
@@ -422,6 +426,8 @@ func (c *client) fetchTrees(repo, sub, rev, haveTree string, paths []string) (*f
 	if len(paths) > 0 {
 		req["paths"] = paths
 	}
+	ph := prog.startCount("receiving objects", "received", "objects", -1)
+	defer ph.end(&err)
 	resp, err := c.postRaw("/api/v1/fetch-trees", req)
 	if err != nil {
 		return nil, err
@@ -429,12 +435,31 @@ func (c *client) fetchTrees(repo, sub, rev, haveTree string, paths []string) (*f
 	defer resp.Body.Close()
 	switch ct := resp.Header.Get("Content-Type"); {
 	case strings.HasPrefix(ct, cliproto.ContentTypeV2), strings.HasPrefix(ct, cliproto.ContentTypeV1):
-		return cliproto.Parse(resp.Body) // magic sniff picks v1/v2 — older servers degrade silently
+		return cliproto.ParseProgress(resp.Body, &cliproto.Progress{
+			Header: func(trees, blobs, deltas, pending int, _ int64) {
+				if n := trees + blobs + deltas; n > 0 {
+					ph.setTotal(int64(n))
+				}
+			},
+			Record: func(_ byte, size int) {
+				ph.add(1)
+				ph.addBytes(int64(size))
+			},
+		}) // magic sniff picks v1/v2 — older servers degrade silently
 	}
-	// Oldest server: JSON response (content negotiation by response type).
+	// Oldest server: JSON response (content negotiation by response type) —
+	// one document, counted as it is decoded.
 	var out fetchTreesResponse
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return nil, err
+	}
+	for _, raw := range out.Trees {
+		ph.add(1)
+		ph.addBytes(int64(len(raw)))
+	}
+	for _, raw := range out.Blobs {
+		ph.add(1)
+		ph.addBytes(int64(len(raw)))
 	}
 	return &out, nil
 }

@@ -470,6 +470,14 @@ stdout 只放结果，进度一律写 stderr：`--json`、`--jq` 和读输出的
 - 出错：显示过的阶段失败时，错误前多一行 `note: stopped while <阶段>
   (<当时的数字>)`；错误类型与退出码不变。
 
+`clone` 与 `pull` 报五个阶段：`receiving objects`（帧头到达后带总量——记录数与
+解压后字节数，老服务器不带字段时只报已收）、`resolving deltas`（只有 pull 收到
+差量时）、`fetching large blobs`（有待回填的大 blob 时）、`walking tree`、
+`writing files`；`fetch-objects` 报 `fetching objects`。阶段挂在干活的地方——帧
+解析器、目录遍历、写盘的 worker 池——所以凡是物化一棵树的命令都按同一套报。
+结果行只在行尾追加 `— <收到的字节> in <全程用时>`；`pull` 没有可收时仍是
+`Already up to date.`，`--progress=never` 时结果行也一字不追加。
+
 ## 6. 与 git 客户端的关系（`--git` 姿态，保留原案）
 
 ```
