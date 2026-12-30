@@ -162,7 +162,7 @@ func runClone(wsRoot, rawurl, dir, sparseCSV, branch string, stdout, stderr io.W
 	if removed := ws.pruneCache(defaultCacheMaxBytes); removed > 0 {
 		fmt.Fprintf(stderr, "cache pruned %.1f MiB (cap 1 GiB)\n", float64(removed)/(1<<20))
 	}
-	fmt.Fprintf(stdout, "cloned %s%s (branch %s, %d files, head %s)\n", repo, sub, res.Branch, len(files), short(res.Head))
+	fmt.Fprintf(stdout, "cloned %s%s (branch %s, %d files, head %s)%s\n", repo, sub, res.Branch, len(files), short(res.Head), prog.suffix())
 	return 0
 }
 
@@ -435,7 +435,7 @@ func pullCore(ws *workspace, st *status, c *client, stdout, stderr io.Writer) in
 	if err := ws.save(); err != nil {
 		return cmdErr(stderr, err)
 	}
-	fmt.Fprintf(stdout, "updated to %s (%d changed, %d added, %d deleted)\n", short(res.Head), len(changed), len(added), len(deleted))
+	fmt.Fprintf(stdout, "updated to %s (%d changed, %d added, %d deleted)%s\n", short(res.Head), len(changed), len(added), len(deleted), prog.suffix())
 	return 0
 }
 
@@ -461,11 +461,15 @@ func runFetchObjects(wsRoot string, oids []string, stdout, stderr io.Writer) int
 		return cmdErr(stderr, err)
 	}
 	c := wsClient(ws)
+	ph := prog.startCount("fetching objects", "fetched", "objects", int64(len(oids)))
+	defer ph.done()
 	fetched := 0
 	if got, err := c.getObjectsBatch(ws.cfg.Repo, oids); err == nil {
 		for oid, data := range got {
 			ws.cachePut(oid, data)
 			fetched++
+			ph.add(1)
+			ph.addBytes(int64(len(data)))
 		}
 	}
 	for _, oid := range oids { // whatever the batch missed (or an old server)
@@ -478,8 +482,10 @@ func runFetchObjects(wsRoot string, oids []string, stdout, stderr io.Writer) int
 		}
 		ws.cachePut(oid, data)
 		fetched++
+		ph.add(1)
+		ph.addBytes(int64(len(data)))
 	}
-	fmt.Fprintf(stdout, "fetched %d objects\n", fetched)
+	fmt.Fprintf(stdout, "fetched %d objects%s\n", fetched, prog.suffix())
 	return 0
 }
 
@@ -532,6 +538,8 @@ func backfillPending(ws *workspace, c *client, repo string, pending []string) {
 	if len(pending) == 0 || (c.caps != nil && !c.caps.has("objects-batch")) {
 		return // a known-old server: skip straight to the per-oid path
 	}
+	ph := prog.startCount("fetching large blobs", "fetched large blobs", "objects", int64(len(pending)))
+	defer ph.done()
 	var wg sync.WaitGroup
 	for i := 0; i < len(pending); i += chunk * workers {
 		for w := 0; w < workers && i+w*chunk < len(pending); w++ {
@@ -549,6 +557,8 @@ func backfillPending(ws *workspace, c *client, repo string, pending []string) {
 				}
 				for oid, data := range got {
 					ws.cachePut(oid, data)
+					ph.add(1)
+					ph.addBytes(int64(len(data)))
 				}
 			}(pending[lo:hi])
 		}
@@ -560,10 +570,17 @@ func backfillPending(ws *workspace, c *client, repo string, pending []string) {
 // consumer reads res: the base comes from the response itself or the
 // workspace cache (the client provably held it — that's why the server
 // deltified), the result is hash-verified against the target oid, and any
-// miss falls back to fetching the whole blob. Content addressing stays
-// the contract; the delta is purely a transfer optimization.
+// miss falls back to fetching the whole blob. Content addressing stays the
+// contract; the delta is purely a transfer optimization.
 func resolveDeltas(ws *workspace, c *client, repo string, res *fetchTreesResponse) {
+	if len(res.Deltas) == 0 {
+		res.Deltas = nil
+		return
+	}
+	ph := prog.startCount("resolving deltas", "resolved", "deltas", int64(len(res.Deltas)))
+	defer ph.done()
 	for oid, d := range res.Deltas {
+		ph.add(1)
 		base, ok := res.Blobs[d.Base]
 		if !ok {
 			base, ok = ws.cacheGet(d.Base)

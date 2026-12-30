@@ -727,5 +727,9 @@ fsck 净）+ T33 扩 binz 断言。
 
 **仍登记**：①服务端 fetch-trees 边走查边写帧（现在 O(inline 检出集) 每请求
 驻留后写帧——需要 v3 帧把 pending 尾部化，与 §8.2 预算线合流）；②untracked
-扫描无 .gitignore（噪音+范围）；③大 clone 进度输出；④CLI 哈希仅 SHA-1
-（SHA-256 仓需对齐）；⑤blobHash 流式化（超大文件 commit 内存 O(文件)）。
+扫描无 .gitignore（噪音+范围）；④CLI 哈希仅 SHA-1（SHA-256 仓需对齐）；
+⑤blobHash 流式化（超大文件 commit 内存 O(文件)）。
+
+③大 clone 进度输出已于 2026-12-31 落地在 CLI 侧：clone/pull 的阶段行、心跳，
+结果行尾的字节与用时（docs/client/cli.md §5c，T262–T264）；git 兼容面
+（`git clone` 经 banyan）的 side-band 进度不在其中，见 docs/gateway/git-compat.md。

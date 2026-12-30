@@ -367,6 +367,9 @@ func TestProgressFormatting(t *testing.T) {
 	assert.Equal(t, "1:00", fmtDuration(60*time.Second))
 	assert.Equal(t, "4:32", fmtDuration(272*time.Second))
 	assert.Equal(t, "1:02:03", fmtDuration(time.Hour+2*time.Minute+3*time.Second))
+	assert.Equal(t, "file", nounFor(1, "files"))
+	assert.Equal(t, "files", nounFor(0, "files"))
+	assert.Equal(t, "objects", nounFor(2, "objects"))
 }
 
 func lastLines(l *line, n int) string {

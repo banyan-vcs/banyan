@@ -383,8 +383,10 @@ func (t *treeSource) blob(oid string) ([]byte, error) {
 // no disk writes, no blob fetches (pull diffs the maps first; blob bytes
 // are only fetched for files actually written). scope semantics: root-level
 // files always, directories only when listed (cone, docs/client/cli.md clone --sparse).
-func (w *workspace) collectFiles(t *treeSource, treeOID string, sparse []string) (map[string]fileState, error) {
-	files := map[string]fileState{}
+func (w *workspace) collectFiles(t *treeSource, treeOID string, sparse []string) (files map[string]fileState, err error) {
+	ph := prog.startCount("walking tree", "walked", "trees", -1)
+	defer ph.end(&err)
+	files = map[string]fileState{}
 	inScope := func(name string, isDir bool) bool {
 		if len(sparse) == 0 {
 			return true
@@ -401,6 +403,7 @@ func (w *workspace) collectFiles(t *treeSource, treeOID string, sparse []string)
 	}
 	var walk func(oid, prefix string) error
 	walk = func(oid, prefix string) error {
+		ph.add(1)
 		tree, err := t.tree(oid)
 		if err != nil {
 			return err
@@ -475,6 +478,8 @@ func (w *workspace) materializeAll(t *treeSource, files map[string]fileState) er
 // cacheGet is a file read, and the HTTP client is a connection pool.
 // First error wins; the pool drains before returning.
 func (w *workspace) writeParallel(t *treeSource, names []string, files map[string]fileState) error {
+	ph := prog.startCount("writing files", "wrote", "files", int64(len(names)))
+	defer ph.done()
 	workers := runtime.NumCPU()
 	if workers > 8 {
 		workers = 8
@@ -498,6 +503,7 @@ func (w *workspace) writeParallel(t *treeSource, names []string, files map[strin
 					continue
 				}
 				fs, err := w.writeTracked(t, rel, files[rel])
+				ph.add(1)
 				mu.Lock()
 				if err != nil {
 					if firstErr == nil {

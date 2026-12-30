@@ -112,12 +112,14 @@ type reporter struct {
 	ticking bool
 	halt    chan struct{}
 	failed  *phase // the phase an error ended, for cmdErr's note
+	moved   int64  // bytes the phases carried: a result line ends with it
+	began   time.Time
 }
 
 // newReporter reads the terminal behind w: only a terminal gets the live
 // line, and only as wide as it is.
 func newReporter(w io.Writer) *reporter {
-	r := &reporter{w: w, mode: progressAuto, now: time.Now}
+	r := &reporter{w: w, mode: progressAuto, now: time.Now, began: time.Now()}
 	if f, ok := w.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
 		r.live = true
 		if cols, _, err := term.GetSize(int(f.Fd())); err == nil && cols > 1 {
@@ -321,9 +323,9 @@ func (p *phase) parts(now time.Time) []string {
 	case unitCount:
 		head := fmt.Sprintf("%s %s", p.name, group(p.count))
 		if p.total > 0 {
-			head += fmt.Sprintf(" of %s %s (%s)", group(p.total), p.noun, percent(p.count, p.total))
+			head += fmt.Sprintf(" of %s %s (%s)", group(p.total), nounFor(p.total, p.noun), percent(p.count, p.total))
 		} else {
-			head += " " + p.noun
+			head += " " + nounFor(p.count, p.noun)
 		}
 		out = append(out, head)
 		if p.bytes > 0 {
@@ -386,7 +388,7 @@ func (p *phase) done() {
 		elapsed := r.now().Sub(p.began)
 		summary := p.past + " "
 		if p.unit == unitCount {
-			summary += group(p.count) + " " + p.noun
+			summary += group(p.count) + " " + nounFor(p.count, p.noun)
 			if p.bytes > 0 {
 				summary += " · " + humanBytes(p.bytes)
 			}
@@ -438,11 +440,16 @@ func (p *phase) setTotal(n int64) { p.update(false, func() { p.total = n }) }
 func (p *phase) set(n int64)      { p.move(n, true) }
 func (p *phase) add(n int64)      { p.move(n, false) }
 
+// addBytes adds to a count phase's second figure and to the invocation's
+// tally, which a result line ends with.
 func (p *phase) addBytes(n int64) {
 	if n == 0 {
 		return
 	}
-	p.update(false, func() { p.bytes += n })
+	p.update(false, func() {
+		p.bytes += n
+		p.r.moved += n
+	})
 }
 
 func (p *phase) move(n int64, absolute bool) {
@@ -450,12 +457,32 @@ func (p *phase) move(n int64, absolute bool) {
 		return
 	}
 	p.update(false, func() {
+		if p.unit == unitBytes {
+			if absolute {
+				n -= p.count
+			}
+			p.r.moved += n
+		}
 		if absolute {
 			p.count = n
 		} else {
 			p.count += n
 		}
 	})
+}
+
+// suffix closes a result line with what the command moved and how long the
+// whole invocation took: " — 12.3 MB in 4s". Empty when nothing was counted.
+func (r *reporter) suffix() string {
+	if r == nil {
+		return ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.moved <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(" — %s in %s", humanBytes(r.moved), fmtDuration(r.now().Sub(r.began)))
 }
 
 // say is the wait's second figure: what it is waiting on, or why it is
@@ -546,6 +573,15 @@ func percent(n, total int64) string {
 		return "0%"
 	}
 	return fmt.Sprintf("%d%%", n*100/total)
+}
+
+// nounFor is the count's noun in its number: one file, two files. Every
+// noun the phases use is a regular one ending in s.
+func nounFor(n int64, noun string) string {
+	if n == 1 && strings.HasSuffix(noun, "s") {
+		return noun[:len(noun)-1]
+	}
+	return noun
 }
 
 // fmtDuration is a wall-clock span at second resolution: 5s, 4:32, 1:02:03.
