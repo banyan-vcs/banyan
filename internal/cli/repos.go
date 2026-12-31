@@ -31,7 +31,7 @@ func newRepoCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 	}
 	parent := &cobra.Command{
 		Use:   "repo",
-		Short: "repositories: ls (bare) | create | show | edit | delete | rename | members | member",
+		Short: "repositories: ls (bare) | create | show | edit | delete | rename | members | member | force-push | placement",
 		Long: `The repository registry over the REST contract. Bare, or as repo ls, it
 lists every repository the server holds as a tree. repo delete removes a
 repository for good, with everything keyed by its name; it takes an
@@ -51,6 +51,8 @@ one it is -R's, or the enclosing workspace's.`,
 		newRepoRenameCmd(wsRoot, stdout, stderr),
 		newRepoMembersCmd(wsRoot, stdout, stderr),
 		newRepoMemberCmd(wsRoot, stdout, stderr),
+		newRepoForcePushCmd(wsRoot, stdout, stderr),
+		newRepoPlacementCmd(wsRoot, stdout, stderr),
 	)
 	return parent
 }

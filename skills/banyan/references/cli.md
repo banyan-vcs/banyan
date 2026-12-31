@@ -676,7 +676,7 @@ server tree-diff increment
 
 `banyan repo`
 
-repositories: ls (bare) | create | show | edit | delete | rename | members | member
+repositories: ls (bare) | create | show | edit | delete | rename | members | member | force-push | placement
 
 The repository registry over the REST contract. Bare, or as repo ls, it
 lists every repository the server holds as a tree. repo delete removes a
@@ -686,7 +686,7 @@ administrator and there is no undo.
 A subcommand about one repository takes its name as a positional; without
 one it is -R's, or the enclosing workspace's.
 
-Subcommands: create, delete, edit, ls, member, members, rename, show.
+Subcommands: create, delete, edit, force-push, ls, member, members, placement, rename, show.
 
 ## banyan repo create
 
@@ -731,6 +731,27 @@ Flags:
 | `--owner` | string |  | make this user the repository owner |
 | `--parent` | string |  | move it under this repository |
 
+## banyan repo force-push
+
+`banyan repo force-push [repo] [--on | --off]`
+
+the repository's force-push switch, turned by --on or --off
+
+Off — the default — keeps the subtree rollback guard: a push that
+would rewind a directory timeline is refused. On lets it through and
+rebuilds the woven views (docs/gateway/git-compat.md §6a). It takes
+effect at once. A branch rule's --force-push is one branch's setting;
+this one is the repository's.
+
+Without a flag the switch is printed as it stands.
+
+Flags:
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `--off` | bool |  | keep the rollback guard (the default) |
+| `--on` | bool |  | let rewind-shaped subtree pushes through |
+
 ## banyan repo ls
 
 `banyan repo ls`
@@ -772,6 +793,26 @@ remove the direct grant
 `banyan repo members [repo]`
 
 the repository's membership: direct rows, then inherited ones
+
+## banyan repo placement
+
+`banyan repo placement [repo] [--replicas <n>]`
+
+on how many storage nodes the repository's packs are kept
+
+The replica target of one repository (docs/storage/ha.md §6): on
+how many storage nodes its packs are kept. It is a target — a cluster
+with fewer nodes than the target keeps as many as it has. 0 is the
+cluster's default, and where every repository starts. Changing it takes
+a service administrator.
+
+Without --replicas the target is printed as it stands.
+
+Flags:
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `--replicas` | int |  | keep the repository's packs on this many storage nodes; 0 is the cluster's default |
 
 ## banyan repo rename
 
