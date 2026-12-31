@@ -113,7 +113,8 @@ message DeleteSubtreeRuleRequest {
 
 message RepackRequest {
   string repo = 1 [(google.api.field_behavior) = REQUIRED];
-  // Merge packs below this many bytes; 0 is the server default.
+  // Leave the repository alone while it has fewer mergeable packs than
+  // this; 0 is the server default.
   int32 threshold = 2 [(google.api.field_behavior) = REQUIRED];
 }
 
