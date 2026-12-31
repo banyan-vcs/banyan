@@ -490,6 +490,13 @@ x/y，行上的字节是本机读到的量）、`uploading`（对象分块上传
 阶段占着行时（收帧、上传）它不另起。401 后的静默续签是一个自己的等待：
 `renewing the session · over SSH`。
 
+`login` 的两个长等待也在行上。SSH 交换是 `connecting over SSH · <地址> · <已用> of 15s`：
+连接、握手、`banyan-auth` 合用一个 15 秒的期限（`ssh.Dial` 自己的超时只管 TCP 连接，
+此前一个接过连接却不说话的服务器能让登录无限挂）。网页审批打印 URL 后报
+`waiting for approval · 4:32 left of 5:00`；轮询失败写在行上
+（`server unreachable — retrying`、`server answered 503 … — retrying`）并继续轮询，
+同一句只写一次；超时的错误带窗口时长（`approval window timed out after 5m0s`）。
+
 ## 6. 与 git 客户端的关系（`--git` 姿态，保留原案）
 
 ```
