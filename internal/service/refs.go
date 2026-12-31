@@ -168,6 +168,44 @@ func (e *ErrSharedBranch) Error() string {
 	return fmt.Sprintf("%s in %s%s is a branch of the whole repository", e.Ref, e.Repo, e.Sub)
 }
 
+// branchNameProblem is why a branch name cannot be one, "" when it can:
+// git's rules for a branch (git check-ref-format --branch), slashes allowed
+// between the components. A git client refuses these names before the wire;
+// the JSON ref write and the gitaly faces have no such client in front, so
+// they ask here.
+func branchNameProblem(name string) string {
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return "a control character in it"
+		}
+	}
+	switch {
+	case name == "":
+		return "empty"
+	case strings.HasPrefix(name, "-"):
+		return "begins with a dash"
+	case name == "@" || strings.Contains(name, "@{"):
+		return "@ on its own and @{ are git's own"
+	case strings.Contains(name, ".."):
+		return "two dots in a row"
+	case strings.ContainsAny(name, " ~^:?*[\\"):
+		return "a space or one of ~^:?*[\\ in it"
+	case strings.HasPrefix(name, "/") || strings.HasSuffix(name, "/") || strings.Contains(name, "//"):
+		return "an empty path component"
+	case strings.HasSuffix(name, "."):
+		return "ends with a dot"
+	}
+	for _, seg := range strings.Split(name, "/") {
+		if strings.HasPrefix(seg, ".") {
+			return "a component beginning with a dot"
+		}
+		if strings.HasSuffix(seg, ".lock") {
+			return "a component ending in .lock"
+		}
+	}
+	return ""
+}
+
 // UpdateRef moves a ref unconditionally: an existing timeline is rewritten
 // whatever Old says. It is the system write — the in-process callers (gitaly
 // forks, snapshot restores, imports, the demo seed) already hold the
@@ -222,8 +260,13 @@ func (s *Service) updateRef(ctx context.Context, req RefUpdate, checked bool) er
 	branch := ""
 	if strings.HasPrefix(req.Name, "refs/heads/") {
 		name := strings.TrimPrefix(req.Name, "refs/heads/")
-		if name == "" || strings.Contains(name, "/") {
-			return invalid("branch name %q invalid in this context", req.Name)
+		// A branch name may hold slashes, as on the git wire: a pushed
+		// feature/x is a root timeline of that name, and every caller of
+		// this write — a server-side import, a restore — lands such a
+		// branch as git would. Each component keeps git's rules, so the
+		// doors no git client stands in front of let in the same names.
+		if why := branchNameProblem(name); why != "" {
+			return invalid("branch name %q: %s", req.Name, why)
 		}
 		tl.Name = name
 		branch = name

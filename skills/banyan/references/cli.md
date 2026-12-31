@@ -178,8 +178,8 @@ Lists the repository's branch refs — bare, or as branch ls.
 
 create and delete go through the ref CAS: the head a listing showed is
 the one the server compares against, so a head that moved in between is
-a 409 (exit 1), never a silent overwrite. Names are one segment: the
-timeline model has no slashes under refs/heads or refs/tags.
+a 409 (exit 1), never a silent overwrite. A name may hold slashes, as on
+the git wire: feature/x, release/v2.
 
 With --subtree /dir — or inside a subtree workspace — ls, create, delete
 and rename act on that directory's branches: each root branch's view at
@@ -1164,8 +1164,8 @@ Lists the repository's tag refs — bare, or as tag ls.
 
 create and delete go through the ref CAS: the head a listing showed is
 the one the server compares against, so a head that moved in between is
-a 409 (exit 1), never a silent overwrite. Names are one segment: the
-timeline model has no slashes under refs/heads or refs/tags.
+a 409 (exit 1), never a silent overwrite. A name may hold slashes, as on
+the git wire: feature/x, release/v2.
 
 With --subtree /dir — or inside a subtree workspace — ls, create, delete
 and rename act on that directory's branches: each root branch's view at

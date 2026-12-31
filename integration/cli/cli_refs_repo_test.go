@@ -85,15 +85,15 @@ func TestCLIRefsReposGroups(t *testing.T) {
 	assert.Contains(t, errb, "error: CONFLICT_REF_CAS:")
 	assert.Equal(t, head, lsRemote()["refs/heads/feat"], "the existing branch did not move")
 
-	// Usage errors go no further than the client: slashes, an unknown
+	// Usage errors go no further than the client: a blank name, an unknown
 	// revision, the same name twice.
 	for _, tc := range []struct {
 		args []string
 		want string
 	}{
-		{[]string{"branch", "create", "a/b"}, "one segment"},
+		{[]string{"branch", "create", "a b"}, "not a name"},
 		{[]string{"branch", "create", "x", "--from", "nope"}, "unknown revision"},
-		{[]string{"branch", "rename", "a/b", "c"}, "one segment"},
+		{[]string{"branch", "rename", "a\tb", "c"}, "not a name"},
 		{[]string{"branch", "rename", "feat", "feat"}, "the same"},
 		{[]string{"branch", "delete", "never-existed"}, "does not exist"},
 	} {
@@ -101,6 +101,26 @@ func TestCLIRefsReposGroups(t *testing.T) {
 		assert.Equal(t, 2, code, "%v: stderr:%s", tc.args, errb)
 		assert.Contains(t, errb, tc.want)
 	}
+
+	// A name with slashes is a branch like any other (T275): created at
+	// main's head, advertised under its full name, renamed and deleted.
+	_, errb, code = onDemo("branch", "create", "feature/x", "--from", "main")
+	require.Zero(t, code, errb)
+	assert.Equal(t, head, lsRemote()["refs/heads/feature/x"], "git's advertisement shows it")
+	out, errb, code = onDemo("branch", "rename", "feature/x", "feature/y")
+	require.Zero(t, code, errb)
+	assert.Equal(t, "renamed refs/heads/feature/x -> refs/heads/feature/y ("+head[:8]+")\n", out)
+	_, errb, code = onDemo("branch", "delete", "feature/y")
+	require.Zero(t, code, errb)
+	_, errb, code = onDemo("tag", "create", "release/v2", "--at", "main")
+	require.Zero(t, code, errb)
+	assert.Equal(t, head, lsRemote()["refs/tags/release/v2"])
+	_, errb, code = onDemo("tag", "delete", "release/v2")
+	require.Zero(t, code, errb)
+	// What git would not let through is refused by the server.
+	_, errb, code = onDemo("branch", "create", "a//b", "--from", "main")
+	assert.Equal(t, 2, code, errb)
+	assert.Contains(t, errb, "INVALID_ARG")
 
 	// Rename is two writes; a target that exists is the server's 409.
 	out, errb, code = onDemo("branch", "rename", "feat", "feat2")

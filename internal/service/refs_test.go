@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/banyan-vcs/banyan/internal/meta"
@@ -91,6 +92,55 @@ func TestUpdateRefCheckedHonoursTheAdvertisedHead(t *testing.T) {
 	require.NoError(t, s.UpdateRef(ctx, RefUpdate{Repo: "r", Name: "refs/heads/main"}))
 	_, has = refsOf(t, s, "r")["refs/heads/main"]
 	require.False(t, has)
+}
+
+// TestBranchNamesMayHoldSlashes: the root ref write takes a branch name
+// with slashes, as the git wire does — a pushed feature/x is a root
+// timeline of that name, and the import and the restore paths land such
+// branches through this write. Each component keeps git's rules: the JSON
+// and gitaly doors have no git client in front to refuse them.
+func TestBranchNamesMayHoldSlashes(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	h, _ := commitRoot(t, s, "r", map[string]string{"README": "one"})
+	for _, name := range []string{"feature/x", "release/v2", "a/b/c", "ünïcode/分支"} {
+		full := "refs/heads/" + name
+		require.NoError(t, s.UpdateRefChecked(ctx, RefUpdate{Repo: "r", Name: full, New: h}), name)
+		require.Equal(t, h, refsOf(t, s, "r")[full], "advertised under its full name")
+	}
+	// Moved and deleted like any other branch, and shared with a directory:
+	// the same name at a subtree is the root's.
+	require.NoError(t, s.UpdateRefChecked(ctx, RefUpdate{Repo: "r", Name: "refs/heads/feature/x", Old: h}))
+	_, has := refsOf(t, s, "r")["refs/heads/feature/x"]
+	require.False(t, has)
+	require.NoError(t, s.UpdateRef(ctx, RefUpdate{Repo: "r", Name: "refs/tags/release/v2", New: h}), "a tag with a slash was always a ref")
+
+	for name, why := range map[string]string{
+		"":        "empty",
+		"-x":      "dash",
+		"a//b":    "empty path component",
+		"/a":      "empty path component",
+		"a/":      "empty path component",
+		"a/./b":   "component beginning with a dot",
+		"a/../b":  "two dots in a row",
+		".hidden": "component beginning with a dot",
+		"x.lock":  ".lock",
+		"x.":      "ends with a dot",
+		"a b":     "space",
+		"a~b":     "~^:?*[\\",
+		"a:b":     "~^:?*[\\",
+		"@":       "git's own",
+		"a@{b":    "git's own",
+		"a\x01b":  "control character",
+	} {
+		err := s.UpdateRef(ctx, RefUpdate{Repo: "r", Name: "refs/heads/" + name, New: h})
+		require.Error(t, err, "%q", name)
+		code, _ := Translate(err)
+		require.Equal(t, "INVALID_ARG", code, "%q", name)
+		assert.Contains(t, err.Error(), why, "%q", name)
+	}
+	_, has = refsOf(t, s, "r")["refs/heads/a/b/c"]
+	require.True(t, has, "a refused name moved nothing")
 }
 
 // TestUpdateRefCheckedWeaves: a branch with subtree activity advertises its

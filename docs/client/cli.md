@@ -329,7 +329,8 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
 - `banyan branch`（裸=ls）| `ls` | `create <name> [--from <branch>]` |
   `delete <name> [--force]` | `rename <old> <new>`：读走引用列表，写走引用
   CAS——`old` 取刚列出的广告头，期间头动了是 409（退出码 1），不是静默覆盖。
-  `--from` 也接受 tag 名、对象 id 或至少 4 位的缩写 id；名字单段无斜杠（时间线模型）。`rename` 是
+  `--from` 也接受 tag 名、对象 id 或至少 4 位的缩写 id；名字可以带斜杠（`feature/x`、
+  `release/v2`，与 git 面一致，每一节按 git 的 ref 规则判）。`rename` 是
   两笔写（先建新再删旧）；分支带规则时规则跟着走——先设到新名下、建好新分支，再从旧名
   下撤掉规则、删旧分支，缺省的禁删才不会把第二笔写拦下。带规则的分支因此只有库
   owner 和服务管理员能改名，CLI 在动手之前就判（开发者退出码 2，什么都没动）。哪一笔
