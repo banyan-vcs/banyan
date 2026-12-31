@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cobra"
 )
@@ -89,11 +90,16 @@ func runImport(wsRoot, src, dst, branch, segmentBytesRaw string, dryRun bool, st
 		return 0
 	}
 
-	segs, err := planSegments(src, remoteTip, commits, segmentBytes)
+	// Planning measures the range with git, probe after probe: on a large
+	// history it is a wait of its own, counted in the commits covered.
+	plan := prog.startCount("planning segments", "planned", "commits", int64(len(commits)))
+	segs, err := planSegments(src, remoteTip, commits, segmentBytes, plan)
 	if err != nil {
+		plan.done()
 		return usageErr(stderr, "import: planning: %v", err)
 	}
 	total, _ := rangeObjectsBytes(src, remoteTip, tip)
+	plan.done()
 	fmt.Fprintf(stdout, "import %s → %s/%s: %d commits, %d segments, ~%.1f MiB\n",
 		short(tip), dst, branch, len(commits), len(segs), float64(total)/(1<<20))
 	if dryRun {
@@ -105,10 +111,15 @@ func runImport(wsRoot, src, dst, branch, segmentBytesRaw string, dryRun bool, st
 
 	for i, segTip := range segs {
 		fmt.Fprintf(stdout, "  segment %d/%d → %s: pushing…\n", i+1, len(segs), short(segTip))
-		if out, err := gitOut(src, "-c", "core.autocrlf=false", "push", dst, segTip+":refs/heads/"+branch); err != nil {
+		// The push is git's; its own progress rides the line's detail.
+		push := prog.startStep(fmt.Sprintf("pushing segment %d of %d", i+1, len(segs)),
+			fmt.Sprintf("pushed segment %d of %d", i+1, len(segs)))
+		if out, err := gitProgress(src, push, "-c", "core.autocrlf=false", "push", "--progress", dst, segTip+":refs/heads/"+branch); err != nil {
+			push.done()
 			fmt.Fprintf(stderr, "error: import: segment %d push failed:\n%s", i+1, out)
 			return 3
 		}
+		push.done()
 	}
 
 	finalTip, err := lsRemoteTip(dst, branch)
@@ -119,7 +130,7 @@ func runImport(wsRoot, src, dst, branch, segmentBytesRaw string, dryRun bool, st
 		fmt.Fprintf(stderr, "error: import: final verification failed: %v\n", err)
 		return 3
 	}
-	fmt.Fprintf(stdout, "imported: %s/%s → %s (%d segments)\n", dst, branch, short(tip), len(segs))
+	fmt.Fprintf(stdout, "imported: %s/%s → %s (%d segments)%s\n", dst, branch, short(tip), len(segs), prog.took())
 	return 0
 }
 
@@ -129,8 +140,9 @@ func runImport(wsRoot, src, dst, branch, segmentBytesRaw string, dryRun bool, st
 // bounded multiple of its size; an overflowing probe ends the segment at
 // the last good candidate (segments may land well under budget — they are
 // upper bounds, never overruns). A single commit larger than the budget
-// becomes its own segment rather than an error.
-func planSegments(src, base string, commits []string, budget int64) ([]string, error) {
+// becomes its own segment rather than an error. Each segment decided moves
+// ph — the commits covered so far, and how many segments that made.
+func planSegments(src, base string, commits []string, budget int64, ph *phase) ([]string, error) {
 	var segs []string
 	prev := base
 	start := 0
@@ -161,6 +173,8 @@ func planSegments(src, base string, commits []string, budget int64) ([]string, e
 		segs = append(segs, commits[end-1])
 		prev = commits[end-1]
 		start = end
+		ph.set(int64(end))
+		ph.say(fmt.Sprintf("%d %s so far", len(segs), nounFor(int64(len(segs)), "segments")))
 	}
 	return segs, nil
 }
@@ -241,6 +255,88 @@ func gitOut(dir string, args ...string) (string, error) {
 		return string(out), fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
 	return string(out), nil
+}
+
+// gitProgress runs git like gitOut, keeping its whole output for a failure
+// dump, while the last word of its progress goes on the phase's detail as
+// it arrives: git's progress ends in carriage returns, its messages in
+// newlines, and a piece is either.
+func gitProgress(dir string, ph *phase, args ...string) (string, error) {
+	full := append([]string{"-C", dir}, args...)
+	cmd := exec.Command("git", full...)
+	var out syncBuffer // stderr is copied here by our goroutine, stdout by exec's
+	cmd.Stdout = &out
+	pipe, err := cmd.StderrPipe()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
+	if err := cmd.Start(); err != nil {
+		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
+	// Every read from the pipe completes before Wait: it closes the pipe.
+	if err := linePieces(pipe, &out, ph.say); err != nil {
+		_ = cmd.Wait()
+		return out.String(), fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
+	if err := cmd.Wait(); err != nil {
+		return out.String(), fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
+	return out.String(), nil
+}
+
+// linePieces copies r to sink whole and, as it arrives, cuts it into the
+// pieces git calls lines — ended by a carriage return or a newline — and
+// passes each trimmed, non-empty one to emit.
+func linePieces(r io.Reader, sink io.Writer, emit func(string)) error {
+	buf := make([]byte, 8192)
+	var rest []byte
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			if _, werr := sink.Write(buf[:n]); werr != nil {
+				return werr
+			}
+			rest = append(rest, buf[:n]...)
+			for {
+				i := bytes.IndexAny(rest, "\r\n")
+				if i < 0 {
+					break
+				}
+				if piece := strings.TrimSpace(string(rest[:i])); piece != "" {
+					emit(piece)
+				}
+				rest = rest[i+1:]
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if piece := strings.TrimSpace(string(rest)); piece != "" {
+		emit(piece)
+	}
+	return nil
+}
+
+// syncBuffer is a buffer two goroutines may write to.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 func gitRun(dir string, args ...string) error {

@@ -74,6 +74,7 @@ const (
 	unitCount unit = iota // n of total nouns, optionally with the bytes behind them
 	unitBytes             // n of total bytes, at a rate
 	unitWait              // an indeterminate wait, with its limit when it has one
+	unitStep              // a step with no measure but time, closed by a line of its own
 )
 
 // phase is one named step of a command. A nil *phase, and one made by a nil
@@ -167,6 +168,12 @@ func (r *reporter) startBytes(name, past string, total int64) *phase {
 // wait is bounded at all.
 func (r *reporter) startWait(name, detail string, limit time.Duration) *phase {
 	return r.begin(name, "", &phase{unit: unitWait, detail: detail, limit: limit})
+}
+
+// startStep begins a step that is work rather than a wait — a segment
+// pushed — which closes with its past tense and how long it took.
+func (r *reporter) startStep(name, past string) *phase {
+	return r.begin(name, past, &phase{unit: unitStep})
 }
 
 // startWindow begins a wait that ends at a fixed moment, counted down on
@@ -350,6 +357,17 @@ func (p *phase) parts(now time.Time) []string {
 			out = append(out, fmtDuration(elapsed)+" · no timeout")
 		}
 		return out
+	case unitStep:
+		out = append(out, p.name)
+		if p.detail != "" {
+			out = append(out, p.detail)
+		}
+		return append(out, fmtDuration(elapsed))
+	}
+	// A measured phase carries a detail too when it has one: the segments
+	// a planning has cut so far, behind the commits it has covered.
+	if p.detail != "" {
+		out = append(out, p.detail)
 	}
 	if p.unit == unitBytes || p.bytes > 0 {
 		if rate := p.rate(elapsed); rate != "" {
@@ -384,16 +402,17 @@ func (p *phase) done() {
 		return
 	}
 	r.lockedClear()
-	if !r.live && p.shown && p.past != "" && p.unit != unitWait {
+	if !r.live && p.shown && p.past != "" {
 		elapsed := r.now().Sub(p.began)
-		summary := p.past + " "
-		if p.unit == unitCount {
-			summary += group(p.count) + " " + nounFor(p.count, p.noun)
+		summary := p.past
+		switch p.unit {
+		case unitCount:
+			summary += " " + group(p.count) + " " + nounFor(p.count, p.noun)
 			if p.bytes > 0 {
 				summary += " · " + humanBytes(p.bytes)
 			}
-		} else {
-			summary += humanBytes(p.count)
+		case unitBytes:
+			summary += " " + humanBytes(p.count)
 		}
 		fmt.Fprintf(r.w, "%s: %s in %s\n", r.command, summary, fmtDuration(elapsed))
 	}
@@ -509,11 +528,23 @@ func (r *reporter) suffix() string {
 	return fmt.Sprintf(" — %s in %s", humanBytes(r.moved), fmtDuration(r.now().Sub(r.began)))
 }
 
-// say is the wait's second figure: what it is waiting on, or why it is
-// still waiting. Empty clears it.
-// say replaces the line's detail; a written line repeats only when the
-// detail really changed, so a poll that keeps failing the same way is said
-// once and the heartbeat carries the rest.
+// took is the result line's suffix for a command that moved nothing the
+// client measured but took time all the same — the bytes went over git's
+// own wire: " — 4:32". Silent, nothing.
+func (r *reporter) took() string {
+	if r == nil || r.silent() {
+		return ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return " — " + fmtDuration(r.now().Sub(r.began))
+}
+
+// say replaces the line's detail: what it is waiting on, why it is still
+// waiting, or the last word of a tool doing the work. Empty clears it.
+// A written line repeats only when the detail really changed, so a poll
+// that keeps failing the same way is said once and the heartbeat carries
+// the rest.
 func (p *phase) say(text string) {
 	if p == nil || p.r == nil {
 		return
