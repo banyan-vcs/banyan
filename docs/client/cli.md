@@ -373,6 +373,13 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   落地，被拒那次之前的已经生效。`member add|remove` 同样要库 owner（建仓的人，
   或 owner 档的成员）或服务管理员，`members` 任何成员都能读。`show` 列出仓库的
   owner；`--owner <user>` 转让库 owner，名字照单全收，不核对用户表。
+  `create --import <url> [name]` 换一条路建仓：服务端去取一个 http(s) 远端
+  （docs/gateway/authorization.md §8d），远端的 HEAD 成为默认分支；名字可省，取 URL 的
+  最后一段。`--authorization <header>` 是服务端带给远端的 Authorization 头，`-` 从 stdin
+  读一行，密钥不进命令行；它只用于这一次抓取，服务端不记。这条路上 `-d`、`--parent`、
+  `--group` 不收（用法错误，什么都没发），导入后用 `repo edit`。结果行回显的 URL 不带
+  userinfo。导入多久取决于远端，命令等着（没有超时的客户端）。本地仓库要搬上来走
+  `banyan import`（§3.6），不是这个。
   `create` 撞上已有的名字、`rename` 落到已被占用的名字，是服务端
   的 409 `CONFLICT_REPO_NAME`，退出码 1。`delete` 走 `DELETE /api/v1/repos/<repo>`，
   不可撤销——仓库连同它的 MR、分支规则、成员、钩子和存储对象一起删；管理员
@@ -573,6 +580,9 @@ banyan import <local-repo> <url> [--branch main] [--segment-bytes 3G] [--dry-run
 即全新导入（首推自动建仓）。段规划用 `rev-list --objects | cat-file
 --batch-check` 度量排他对象字节、指数探测扩张（实现细节：batch-check 不带
 `%(rest)` 时整行即对象名，树/blob 行须裁到首字段）。源仓只读不改。
+
+反向的一条路是服务端导入（`POST /api/v1/imports`，T95）：`banyan repo create --import <url>`
+让 banyan 自己去抓一个 http(s) 远端建仓，本机不必有仓库副本（§5b）。
 
 ### 3.7 快照 checkpoint/restore（2026-11-08 落地，T91）
 

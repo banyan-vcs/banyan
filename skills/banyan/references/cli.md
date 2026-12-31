@@ -863,16 +863,29 @@ Subcommands: create, delete, edit, force-push, ls, member, members, placement, r
 
 ## banyan repo create
 
-`banyan repo create <name> [-d <text>] [--parent <repo>] [--group <name>]`
+`banyan repo create <name> [-d <text>] [--parent <repo>] [--group <name>] | --import <url> [name]`
 
-create an empty repository, optionally nested and labelled
+create a repository, empty or imported from a remote by the server
+
+Create a repository. Empty, the name is the positional; -d, --parent
+and --group describe it. With --import the server fetches an http(s)
+remote and builds the repository from it (docs/gateway/authorization.md
+§8d): the remote's HEAD becomes the default branch, and the name may be
+left out when the URL's last segment names it. --authorization is the
+Authorization header the server sends the remote — a Basic header built
+from a token, for example; - reads it from stdin, so the secret stays
+out of the command line. It is used for the fetch and not recorded. A
+local repository goes up with banyan import instead; this one has the
+server fetch, and the command waits for as long as that takes.
 
 Flags:
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
+| `--authorization` | string |  | with --import: the Authorization header for the remote; - reads it from stdin |
 | `-d, --description` | string |  | the display one-liner |
 | `--group` | string |  | label it with this group |
+| `--import` | string |  | the server fetches this http(s) remote and builds the repository from it; the name may be left out |
 | `--parent` | string |  | nest under this repository |
 
 ## banyan repo delete

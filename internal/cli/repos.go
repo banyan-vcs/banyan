@@ -6,11 +6,13 @@
 package cli
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -58,36 +60,94 @@ one it is -R's, or the enclosing workspace's.`,
 }
 
 func newRepoCreateCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
-	var description, parent, group string
+	var description, parent, group, from, authorization string
 	cmd := &cobra.Command{
-		Use:   "create <name> [-d <text>] [--parent <repo>] [--group <name>]",
-		Short: "create an empty repository, optionally nested and labelled",
-		Args:  cobra.ExactArgs(1),
+		Use:   "create <name> [-d <text>] [--parent <repo>] [--group <name>] | --import <url> [name]",
+		Short: "create a repository, empty or imported from a remote by the server",
+		Long: `Create a repository. Empty, the name is the positional; -d, --parent
+and --group describe it. With --import the server fetches an http(s)
+remote and builds the repository from it (docs/gateway/authorization.md
+§8d): the remote's HEAD becomes the default branch, and the name may be
+left out when the URL's last segment names it. --authorization is the
+Authorization header the server sends the remote — a Basic header built
+from a token, for example; - reads it from stdin, so the secret stays
+out of the command line. It is used for the fetch and not recorded. A
+local repository goes up with banyan import instead; this one has the
+server fetch, and the command waits for as long as that takes.`,
+		Args: func(_ *cobra.Command, args []string) error {
+			if from != "" {
+				return cobra.MaximumNArgs(1)(nil, args)
+			}
+			return cobra.ExactArgs(1)(nil, args)
+		},
 		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
-			req := apitypes.CreateRepoRequest{Name: args[0]}
-			if description != "" {
-				req.Description = &description
-			}
-			if parent != "" {
-				req.Parent = &parent
-			}
-			if group != "" {
-				req.Group = &group
-			}
-			var created apitypes.CreateRepoResponse
-			return r.callJSON(out, http.MethodPost, "/api/v1/repos", req, &created, func() {
-				if created.Parent != "" {
-					fmt.Fprintf(out.stdout, "created %s under %s\n", created.Name, created.Parent)
-				} else {
-					fmt.Fprintf(out.stdout, "created %s\n", created.Name)
+			if from == "" {
+				if authorization != "" {
+					return &usageError{"repo create: --authorization goes with --import"}
 				}
+				req := apitypes.CreateRepoRequest{Name: args[0]}
+				if description != "" {
+					req.Description = &description
+				}
+				if parent != "" {
+					req.Parent = &parent
+				}
+				if group != "" {
+					req.Group = &group
+				}
+				var created apitypes.CreateRepoResponse
+				return r.callJSON(out, http.MethodPost, "/api/v1/repos", req, &created, func() {
+					if created.Parent != "" {
+						fmt.Fprintf(out.stdout, "created %s under %s\n", created.Name, created.Parent)
+					} else {
+						fmt.Fprintf(out.stdout, "created %s\n", created.Name)
+					}
+				})
+			}
+			if description != "" || parent != "" || group != "" {
+				return &usageError{"repo create: -d, --parent and --group describe an empty repository; set them with repo edit after the import"}
+			}
+			if !strings.HasPrefix(from, "http://") && !strings.HasPrefix(from, "https://") {
+				return &usageError{"repo create: --import wants an http(s) URL; SSH remotes are not served"}
+			}
+			if authorization == "-" {
+				line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+				if err != nil && line == "" {
+					return fmt.Errorf("stdin: %w", err)
+				}
+				authorization = strings.TrimSpace(line)
+			}
+			req := apitypes.ImportRepoRequest{Url: from}
+			if len(args) == 1 {
+				req.Name = &args[0]
+			}
+			if authorization != "" {
+				req.SourceAuthorization = &authorization
+			}
+			var imported apitypes.ImportRepoResponse
+			return r.callJSONLong(out, http.MethodPost, "/api/v1/imports", req, &imported, func() {
+				fmt.Fprintf(out.stdout, "imported %s from %s · %d refs · default branch %s\n",
+					imported.Repo, withoutUserInfo(imported.Url), imported.Refs, imported.DefaultBranch)
 			})
 		}),
 	}
 	cmd.Flags().StringVarP(&description, "description", "d", "", "the display one-liner")
 	cmd.Flags().StringVar(&parent, "parent", "", "nest under this repository")
 	cmd.Flags().StringVar(&group, "group", "", "label it with this group")
+	cmd.Flags().StringVar(&from, "import", "", "the server fetches this http(s) remote and builds the repository from it; the name may be left out")
+	cmd.Flags().StringVar(&authorization, "authorization", "", "with --import: the Authorization header for the remote; - reads it from stdin")
 	return cmd
+}
+
+// withoutUserInfo is a URL without the credential its userinfo carried:
+// a line that echoes a remote must not echo its secret.
+func withoutUserInfo(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	u.User = nil
+	return u.String()
 }
 
 func newRepoShowCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
