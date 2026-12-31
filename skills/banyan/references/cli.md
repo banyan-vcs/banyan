@@ -16,6 +16,50 @@ Source of truth: `banyan --help` and each command's `--help`. A command's flags 
 | `--server` | string |  | server URL (default: the workspace's, BANYAN_SERVER, or the default host) |
 | `--subtree` | string |  | subtree view of the repository (default: the workspace's, or the -R URL's) |
 
+## banyan access
+
+`banyan access`
+
+directory access rules: ls | set | delete
+
+An access rule restricts one directory of a repository — and everything
+below it — to the users it lists: only they fetch or push there
+(docs/gateway/authorization.md §8). The path is an anchor: / for the
+whole repository, /lib for a directory. A directory with no rule is open
+to everyone who may use the repository; delete a rule to open it again.
+
+Setting and removing a rule take the repository owner or a service
+administrator. The repository is the positional, or -R's, or the
+enclosing workspace's.
+
+Subcommands: delete, ls, set.
+
+## banyan access delete
+
+`banyan access delete [repo] <path>`
+
+remove the access rule of one directory: open again
+
+## banyan access ls
+
+`banyan access ls [repo]`
+
+the repository's directory access rules, one line each
+
+## banyan access set
+
+`banyan access set [repo] <path> <user> [<user>...]`
+
+let only these users fetch and push one directory
+
+Writes the rule of one anchor whole: the users named, and nobody
+else, fetch or push the directory and everything below it. Setting a
+path that already has a rule replaces its users. / is the whole
+repository.
+
+With one user the repository may be left to the flags or the workspace;
+with more, the first positional is the repository.
+
 ## banyan api
 
 `banyan api <endpoint> [-X <method>] [-f k=v] [-F k=v] [--input <file>|-]`
@@ -466,6 +510,67 @@ remove the member
 `banyan group members <name>`
 
 the group's member table
+
+## banyan hook
+
+`banyan hook`
+
+receive hooks: ls | set | delete
+
+A receive hook is an HTTP callback the serving gateway calls while it
+judges a push (docs/gateway/git-compat.md §7). pre-receive sees the whole
+push before anything lands and may refuse it; update judges one ref at a
+time; post-receive hears what landed. A hook scoped to a directory covers
+that subtree; one with no directory covers the whole repository. A 2xx
+answer allows the push; anything else, a timeout included, refuses it.
+The secret rides to the callback as X-Banyan-Hook-Secret, and is never
+printed here.
+
+Setting a known id replaces that hook. Setting and removing take the
+repository owner or a service administrator. The repository is the
+positional, or -R's, or the enclosing workspace's.
+
+Subcommands: delete, ls, set.
+
+## banyan hook delete
+
+`banyan hook delete [repo] <id>`
+
+remove a receive hook
+
+## banyan hook ls
+
+`banyan hook ls [repo]`
+
+the repository's receive hooks, one line each
+
+## banyan hook set
+
+`banyan hook set [repo] <id> --url <url> [--event <name>[,<name>]] [--dir <dir>] [--secret <s>] [--timeout-ms <n>]`
+
+register a receive hook, or replace the one with that id
+
+Registers the hook under its id; a known id is replaced whole.
+--event names the moments the hook is called at — pre-receive, update or
+post-receive, more than one by repeating the flag or with commas — and
+defaults to pre-receive alone. --dir scopes the hook to a directory of
+the repository; without it the hook covers the whole repository.
+--timeout-ms bounds each callback (0 and the server's default, 10
+seconds); --secret is sent to the callback as X-Banyan-Hook-Secret and is
+not printed back. The line printed is the hook as ls lists it.
+
+The callback has to answer 2xx for the push to land: a hook pointed at
+nothing refuses every push in its scope.
+
+Flags:
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `--dir` | string |  | scope it to this directory of the repository |
+| `--event` | stringArray |  | when to call it: pre-receive, update, post-receive (default pre-receive) |
+| `--secret` | string |  | sent to the callback as X-Banyan-Hook-Secret |
+| `--timeout-ms` | int |  | each callback's bound in milliseconds (0 is the server's default) |
+| `--url` | string |  | the callback's URL (2xx allows the push) |
 
 ## banyan host
 

@@ -388,6 +388,17 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   要组的创建者或服务管理员（403），`members` 任何成员都能读。`delete` 同门：它连带
   清掉成员表与标签，只靠这个组治理的仓库会就此失去治理，所以也只有组的创建者或
   服务管理员能调（T209）。它不问确认——非交互是本 CLI 的约定。
+- `banyan hook`（裸=报用法）| `ls [repo]` | `set [repo] <id> --url <url> [--event <名>[,<名>]]
+  [--dir <dir>] [--secret <s>] [--timeout-ms <n>]` | `delete [repo] <id>`：仓库的接收钩子
+  （docs/gateway/git-compat.md §7）。`set` 按 id 登记、同 id 整个替换；`--event` 取
+  pre-receive/update/post-receive，缺省只有 pre-receive；`--dir` 限到一个目录，不给就是
+  整个仓库。文本行是 `id、目录、事件、回调`，密钥不打（`--json` 是服务端的原样应答）。
+  id、URL、事件、目录在本地先判，不对就不发。`delete` 走 `?id=`。两个位置参数时第一个
+  是仓库，一个时仓库来自 `-R` 或工作区（同 `repo member add`）。
+- `banyan access`（裸=报用法）| `ls [repo]` | `set [repo] <path> <user> [<user>…]` |
+  `delete [repo] <path>`：目录访问规则（docs/gateway/authorization.md §8）——把一个目录及其
+  下层限定给列出的用户抓取与推送。path 是锚点形式 `/` 或 `/lib/nested`，裸目录名会被
+  补上斜杠；`set` 整条覆盖，用户重复或不空在本地就拒；`delete` 删掉规则即重新放开。
 - `banyan file ls [path] [--rev <branch>]` | `cat <path> [--rev <branch>]` |
   `put <path>=<local>... -m <message>` | `rm <path>... -m <message>` |
   `mv <from>=<to>... -m <message>` | `commit -m <message> [--put <path>=<local>]
