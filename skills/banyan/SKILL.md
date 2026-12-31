@@ -102,6 +102,8 @@ Repositories, groups, credentials:
 | Tokens | `banyan token ls [--all]`, `token create <name> [--scope read\|write\|admin] [--expires-days N]`, `token revoke <hash>` |
 | SSH keys | `banyan ssh-key ls`, `ssh-key add [key]`, `ssh-key rm <fingerprint>` |
 | Passwords | `banyan user password`, `user reset-password <name>` (an administrator's) |
+| Receive hooks | `banyan hook ls [repo]`, `hook set [repo] <id> --url <http(s) url> [--event pre-receive\|update\|post-receive] [--dir <dir>] [--secret <s>]`, `hook delete [repo] <id>` (the repository owner's or an administrator's) |
+| Directory access | `banyan access ls [repo]`, `access set [repo] </path> <user> [<user>…]`, `access delete [repo] </path>` (the repository owner's or an administrator's) |
 
 A member table is not any writer's to change. `repo member`,
 `repo edit --group` and `repo edit --owner` take the repository's owner —
