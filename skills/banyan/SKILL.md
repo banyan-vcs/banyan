@@ -102,6 +102,7 @@ Repositories, groups, credentials:
 | Tokens | `banyan token ls [--all]`, `token create <name> [--scope read\|write\|admin] [--expires-days N]`, `token revoke <hash>` |
 | SSH keys | `banyan ssh-key ls`, `ssh-key add [key]`, `ssh-key rm <fingerprint>` |
 | Passwords | `banyan user password`, `user reset-password <name>` (an administrator's) |
+| Avatars | `banyan user avatar [name]` (your own when no name), `user avatar set [url]` (no URL clears it; `-` reads the URL from stdin; only accounts in the account table have one) |
 | Receive hooks | `banyan hook ls [repo]`, `hook set [repo] <id> --url <http(s) url> [--event pre-receive\|update\|post-receive] [--dir <dir>] [--secret <s>]`, `hook delete [repo] <id>` (the repository owner's or an administrator's) |
 | Directory access | `banyan access ls [repo]`, `access set [repo] </path> <user> [<user>…]`, `access delete [repo] </path>` (the repository owner's or an administrator's) |
 | Operations | `banyan admin nodes`, `admin timelines [repo]`, `admin subtrees [repo]`, `admin repack [repo] [--min-packs N]`, `admin backup <path-on-the-server>` (`nodes`, `repack`, `backup` are an administrator's; `repack` and `backup` wait for the server without a timeout) |
