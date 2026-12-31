@@ -60,8 +60,8 @@ func newRefFamily(wsRoot *string, stdout, stderr io.Writer, f refFamily) *cobra.
 
 create and delete go through the ref CAS: the head a listing showed is
 the one the server compares against, so a head that moved in between is
-a 409 (exit 1), never a silent overwrite. Names are one segment: the
-timeline model has no slashes under refs/heads or refs/tags.
+a 409 (exit 1), never a silent overwrite. A name may hold slashes, as on
+the git wire: feature/x, release/v2.
 
 With --subtree /dir — or inside a subtree workspace — ls, create, delete
 and rename act on that directory's branches: each root branch's view at
@@ -156,13 +156,11 @@ func listRefFamily(r *remote, out output, f refFamily) error {
 }
 
 // checkRefName refuses what would only make a confusing request. The
-// server has the last word on names; this catches the typos.
+// server has the last word on names; this catches the typos. A name may
+// hold slashes, as on the git wire (feature/x, release/v2).
 func checkRefName(f refFamily, name string) error {
 	if name == "" || strings.ContainsAny(name, " \t\r\n") || strings.HasPrefix(name, "-") {
 		return &usageError{fmt.Sprintf("%s name %q: not a name", f.noun, name)}
-	}
-	if strings.Contains(name, "/") {
-		return &usageError{fmt.Sprintf("%s name %q: one segment, no slashes (the timeline model)", f.noun, name)}
 	}
 	return nil
 }

@@ -1518,7 +1518,7 @@ type UpdateRefRequest struct {
 	// Force Said for two writes: a deletion of the repository's default branch, and a rewrite or a deletion on a branch under a rule. Without it the first is refused whatever the caller's rank; the second is refused for everyone the rule lets through, administrators included.
 	Force *bool `json:"force,omitempty"`
 
-	// Name refs/heads/<branch>, refs/tags/<tag> or refs/<ns>/<name>. A branch name is a single segment: refs/heads/release/v2 is refused here. The refs/banyan/ namespace is reserved for the subtree projection.
+	// Name refs/heads/<branch>, refs/tags/<tag> or refs/<ns>/<name>. A branch name may hold slashes, as on the git wire (refs/heads/release/v2); each component keeps git's rules for a ref. The refs/banyan/ namespace is reserved for the subtree projection.
 	Name string `json:"name"`
 
 	// New The new head. The object must already exist in the repository. Zero deletes the ref.

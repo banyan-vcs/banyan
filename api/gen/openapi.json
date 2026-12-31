@@ -8806,7 +8806,7 @@
             "type": "boolean"
           },
           "name": {
-            "description": "refs/heads/\u003cbranch\u003e, refs/tags/\u003ctag\u003e or refs/\u003cns\u003e/\u003cname\u003e. A branch name is a single segment: refs/heads/release/v2 is refused here. The refs/banyan/ namespace is reserved for the subtree projection.",
+            "description": "refs/heads/\u003cbranch\u003e, refs/tags/\u003ctag\u003e or refs/\u003cns\u003e/\u003cname\u003e. A branch name may hold slashes, as on the git wire (refs/heads/release/v2); each component keeps git's rules for a ref. The refs/banyan/ namespace is reserved for the subtree projection.",
             "type": "string"
           },
           "new": {
