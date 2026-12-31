@@ -78,7 +78,7 @@ pack 协商留给 git 协议面（含 have 减除，docs/storage/indexing-packin
 |---|---|---|
 | `git branch` | `banyan branch`（裸=ls）· `create`/`delete`/`rename` | `/api/v1/refs`；写走引用 CAS（§5b） |
 | `git tag` | `banyan tag`（裸=ls）· `create [-m]`/`delete` | 同上；带 `-m` 是注释标签，对象经 `objects/content` 上传 |
-| 远端建仓 | `banyan repo`（裸=ls）· `create`/`show`/`edit`/`delete`/`rename`/`members` | `/api/v1/repos` 及子资源 |
+| 远端建仓 | `banyan repo`（裸=ls）· `create`/`show`/`edit`/`delete`/`rename`/`members`/`force-push`/`placement` | `/api/v1/repos` 及子资源 |
 | —— | `banyan group`· `ls`/`create`/`delete`/`members` | `/api/v1/groups` 及成员 |
 
 ### 3.5 工作流与运维（后续里程碑）
@@ -377,6 +377,12 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   的 409 `CONFLICT_REPO_NAME`，退出码 1。`delete` 走 `DELETE /api/v1/repos/<repo>`，
   不可撤销——仓库连同它的 MR、分支规则、成员、钩子和存储对象一起删；管理员
   才能调（403），不存在的名字答 404，和 `group delete` 一样不问确认。
+  `force-push [repo] [--on | --off]` 是仓库级的回滚开关（docs/gateway/git-compat.md
+  §6a）：缺省关，子树回滚守卫在；`--on` 放行回滚形态的子树推送并重建织入视图，
+  `--off` 收回，不带旗标只打印现状（`force push off`）。分支规则里的 `--force-push`
+  是一条分支的设置，这个是整个仓库的。`placement [repo] [--replicas <n>]` 是副本
+  目标（docs/storage/ha.md §6）：不带旗标打印现状，0 即集群缺省；`--replicas` 改
+  目标，要服务管理员。
 - `banyan group`（裸=ls）| `ls` | `create` | `delete` | `members` | `member add|remove`：组的成员表
   被打了该组标签的仓库继承（`repo members` 里标 `via group`）。`member add|remove`
   要组的创建者或服务管理员（403），`members` 任何成员都能读。`delete` 同门：它连带
