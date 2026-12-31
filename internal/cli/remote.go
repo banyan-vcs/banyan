@@ -100,6 +100,9 @@ func resolveRemote(wsRoot string, needRepo bool) (*remote, error) {
 		r.repo, r.sub = repo, "" // another repo: the workspace's subtree is not its
 	}
 	if flags.sub != "" {
+		if msysRewrote(flags.sub) {
+			return nil, msysRefusal("--subtree", flags.sub)
+		}
 		r.sub = normalizeSub(flags.sub)
 	}
 	if needRepo && r.repo == "" {

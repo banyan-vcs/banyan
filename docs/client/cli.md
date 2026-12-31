@@ -292,7 +292,7 @@ CLI 这里是编译错误，不是悄悄发出空字段。传输层是
 |---|---|
 | `-R, --repo` | 仓库名；或克隆 URL `http://[user:pass@]host/r/<repo>[/tree/<dir>]`——同时给出服务器、子树和凭证 |
 | `--server` | 服务器 URL |
-| `--subtree` | 仓库的子树视图 |
+| `--subtree` | 仓库的子树视图（Git Bash 下带 `MSYS_NO_PATHCONV=1`，否则 `/dir` 会被改写，见 §5b 访问规则一条） |
 | `--json` | 打印服务端应答（缩进），不打人读文本 |
 | `--jq <expr>` | 用 jq 表达式过滤应答：字符串裸打印，每个结果一行 |
 | `--progress` | 慢命令的进度行写 stderr：`auto`、`always` 或 `never`（缺省 auto；未给时读 `BANYAN_PROGRESS`），见 §5c |
@@ -406,6 +406,9 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   `delete [repo] <path>`：目录访问规则（docs/gateway/authorization.md §8）——把一个目录及其
   下层限定给列出的用户抓取与推送。path 是锚点形式 `/` 或 `/lib/nested`，裸目录名会被
   补上斜杠；`set` 整条覆盖，用户重复或不空在本地就拒；`delete` 删掉规则即重新放开。
+  Git Bash 会把 `/src` 这样的参数改写成 `C:/Program Files/Git/src` 再交给 banyan（MSYS
+  对原生程序的行为），以盘符开头的路径在本地就拒并说明原因——带上 `MSYS_NO_PATHCONV=1`
+  即可；`hook set --dir` 与 `--subtree` 是同一道门。
 - `banyan admin`（裸=报用法）| `nodes` | `timelines [repo]` | `subtrees [repo]` |
   `repack [repo] [--min-packs <n>]` | `backup <path>`：运维面。`nodes` 是存储节点的
   健康表（id、地址、状态），单机部署答一行 `single-node deployment: no storage nodes
