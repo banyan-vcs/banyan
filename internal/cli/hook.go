@@ -126,6 +126,9 @@ nothing refuses every push in its scope.`,
 		if !strings.HasPrefix(h.Url, "http://") && !strings.HasPrefix(h.Url, "https://") {
 			return &usageError{fmt.Sprintf("hook set: --url %q (want an http(s) URL)", h.Url)}
 		}
+		if msysRewrote(h.Dir) {
+			return msysRefusal("hook set: --dir", h.Dir)
+		}
 		dir := strings.Trim(h.Dir, "/")
 		for _, seg := range strings.Split(dir, "/") {
 			if seg == "." || seg == ".." {

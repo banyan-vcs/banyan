@@ -43,9 +43,13 @@ enclosing workspace's.`,
 }
 
 // accessPath is an anchor path as the API takes it: / or /a/b. A bare
-// directory name is accepted and anchored.
+// directory name is accepted and anchored; a path a Git Bash terminal
+// rewrote is refused as what it is.
 func accessPath(verb, p string) (string, error) {
 	p = strings.TrimSpace(p)
+	if msysRewrote(p) {
+		return "", msysRefusal("access "+verb+": path", p)
+	}
 	if p == "" || p == "." {
 		return "", &usageError{fmt.Sprintf("access %s: path %q (an anchor: / for the whole repository, /lib for a directory)", verb, p)}
 	}

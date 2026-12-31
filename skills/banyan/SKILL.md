@@ -104,7 +104,7 @@ Repositories, groups, credentials:
 | Passwords | `banyan user password`, `user reset-password <name>` (an administrator's) |
 | Avatars | `banyan user avatar [name]` (your own when no name), `user avatar set [url]` (no URL clears it; `-` reads the URL from stdin; only accounts in the account table have one) |
 | Receive hooks | `banyan hook ls [repo]`, `hook set [repo] <id> --url <http(s) url> [--event pre-receive\|update\|post-receive] [--dir <dir>] [--secret <s>]`, `hook delete [repo] <id>` (the repository owner's or an administrator's) |
-| Directory access | `banyan access ls [repo]`, `access set [repo] </path> <user> [<user>…]`, `access delete [repo] </path>` (the repository owner's or an administrator's) |
+| Directory access | `banyan access ls [repo]`, `access set [repo] </path> <user> [<user>…]`, `access delete [repo] </path>` (the repository owner's or an administrator's). In Git Bash set `MSYS_NO_PATHCONV=1`, or `/path` arrives rewritten and is refused |
 | Operations | `banyan admin nodes`, `admin timelines [repo]`, `admin subtrees [repo]`, `admin repack [repo] [--min-packs N]`, `admin backup <path-on-the-server>` (`nodes`, `repack`, `backup` are an administrator's; `repack` and `backup` wait for the server without a timeout) |
 
 A member table is not any writer's to change. `repo member`,
