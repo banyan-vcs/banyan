@@ -122,7 +122,12 @@ func (s *Server) handleRepoDelete(w http.ResponseWriter, r *http.Request, repo s
 type repoSubRoute struct {
 	minParts int
 	maxParts int // 0 = unbounded
+	// admin takes the administrator on every method. With readsToo the GET
+	// is anyone's with a stake in the repository instead: the switch itself
+	// is no secret, and a developer deciding whether a rollback push will
+	// land reads it; changing it stays management.
 	admin    bool
+	readsToo bool
 	handle   func(s *Server, w http.ResponseWriter, r *http.Request, parts []string)
 }
 
@@ -162,10 +167,10 @@ var repoSubRoutes = map[string]repoSubRoute{
 	"rename": {minParts: 2, maxParts: 2, admin: true, handle: func(s *Server, w http.ResponseWriter, r *http.Request, parts []string) {
 		s.handleRepoRename(w, r, parts[0])
 	}},
-	"force-push": {minParts: 2, maxParts: 2, admin: true, handle: func(s *Server, w http.ResponseWriter, r *http.Request, parts []string) {
+	"force-push": {minParts: 2, maxParts: 2, admin: true, readsToo: true, handle: func(s *Server, w http.ResponseWriter, r *http.Request, parts []string) {
 		s.handleRepoForcePush(w, r, parts[0])
 	}},
-	"placement": {minParts: 2, maxParts: 2, admin: true, handle: func(s *Server, w http.ResponseWriter, r *http.Request, parts []string) {
+	"placement": {minParts: 2, maxParts: 2, admin: true, readsToo: true, handle: func(s *Server, w http.ResponseWriter, r *http.Request, parts []string) {
 		s.handleRepoPlacement(w, r, parts[0])
 	}},
 }
@@ -183,13 +188,20 @@ func (s *Server) handleRepoSub(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "NOT_FOUND", "want /api/v1/repos/<repo>/(placement|rename|force-push|size|hooks|subtree-access|parent|group|description|owner|members|raw/<path>)")
 		return
 	}
-	if route.admin && !s.requireAdmin(w, r, parts[0]) {
+	// A route with readsToo answers its GET to anyone with a stake in the
+	// repository; its every other method, and every method of the other
+	// management routes, takes the administrator.
+	read := r.Method == http.MethodGet
+	if route.admin && !(read && route.readsToo) && !s.requireAdmin(w, r, parts[0]) {
+		return
+	}
+	if read && route.readsToo && !s.requireStake(w, r, parts[0]) {
 		return
 	}
 	// A non-management read under the repository takes a stake in it; the
 	// content routes (raw, merge requests) ask fetch permission themselves,
 	// at their own anchor.
-	if !route.admin && r.Method == http.MethodGet && parts[1] != "raw" && parts[1] != "merge-requests" {
+	if !route.admin && read && parts[1] != "raw" && parts[1] != "merge-requests" {
 		if !s.requireStake(w, r, parts[0]) {
 			return
 		}

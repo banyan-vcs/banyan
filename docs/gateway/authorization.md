@@ -405,6 +405,8 @@ upstream console 形态不包裹（console 自有 PAT 体系，网关验签名�
 StaticPolicy=管理员表；UpstreamPolicy=console 快照 Admins；
 TokenPolicy=admin scope 或内层管理员。内容写走 git wire 同一条
 CanPush（`/api/v1/commit` 按解析后的默认分支判定保护分支；`POST /api/v1/refs` 同）。
+其中 force-push 开关与 placement 的 GET 是例外：仓库的成员读得到（`requireStake`，
+与 size、members 等管理读同一道门），改仍是管理员的事（2027-01-01，T277）。
 建仓走**写权限级门**（认证 + scope≥write）：待建仓对 per-repo 策略
 天然未知，upstream 快照下 CanPush 会 fail-closed 整个 console 两跳
 建仓流——console 在自己侧做完产品级授权后以服务身份转发，网关的

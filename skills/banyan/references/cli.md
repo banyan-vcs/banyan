@@ -927,7 +927,8 @@ Off — the default — keeps the subtree rollback guard: a push that
 would rewind a directory timeline is refused. On lets it through and
 rebuilds the woven views (docs/gateway/git-compat.md §6a). It takes
 effect at once. A branch rule's --force-push is one branch's setting;
-this one is the repository's.
+this one is the repository's. Anyone who may read the repository sees it;
+turning it takes a service administrator.
 
 Without a flag the switch is printed as it stands.
 
@@ -989,8 +990,9 @@ on how many storage nodes the repository's packs are kept
 The replica target of one repository (docs/storage/ha.md §6): on
 how many storage nodes its packs are kept. It is a target — a cluster
 with fewer nodes than the target keeps as many as it has. 0 is the
-cluster's default, and where every repository starts. Changing it takes
-a service administrator.
+cluster's default, and where every repository starts. Anyone who may
+read the repository sees the target; changing it takes a service
+administrator.
 
 Without --replicas the target is printed as it stands.
 

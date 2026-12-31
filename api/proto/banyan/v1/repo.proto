@@ -353,11 +353,13 @@ service RepoService {
       }
     };
   }
-  // The repository's force-push switch.
+  // The repository's force-push switch. Anyone with a stake in the
+  // repository reads it; the write takes a service administrator.
   rpc GetForcePush(GetForcePushRequest) returns (ForcePushResponse) {
     option (google.api.http) = {get: "/api/v1/repos/{repo}/force-push"};
   }
   // Turn the force-push switch on or off. Takes effect without a restart.
+  // A service administrator's.
   rpc SetForcePush(SetForcePushRequest) returns (OkResponse) {
     option (google.api.http) = {
       put: "/api/v1/repos/{repo}/force-push"

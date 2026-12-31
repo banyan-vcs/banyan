@@ -65,7 +65,7 @@ Parameters: `repo`* (path). Answers: `200` → `RepoDescriptionResponse`, `401`,
 
 ### `GET /api/v1/repos/{repo}/force-push` — GetForcePush
 
-The repository's force-push switch.
+The repository's force-push switch. Anyone with a stake in the repository reads it; the write takes a service administrator.
 
 Parameters: `repo`* (path). Answers: `200` → `ForcePushResponse`, `401`, `default` → `ErrorResponse`.
 
@@ -119,7 +119,7 @@ Parameters: `repo`* (path). Body: `SetRepoDescriptionRequest`. Answers: `200` �
 
 ### `PUT /api/v1/repos/{repo}/force-push` — SetForcePush
 
-Turn the force-push switch on or off. Takes effect without a restart.
+Turn the force-push switch on or off. Takes effect without a restart. A service administrator's.
 
 Parameters: `repo`* (path). Body: `SetForcePushRequest`. Answers: `200` → `OkResponse`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
 
@@ -280,7 +280,7 @@ Parameters: `repo`* (path). Answers: `200` → `ListHooksResponse`, `401`, `defa
 
 ### `GET /api/v1/repos/{repo}/placement` — GetPlacement
 
-The repository's replica target.
+The repository's replica target. Anyone with a stake in the repository reads it; the write takes a service administrator.
 
 Parameters: `repo`* (path). Answers: `200` → `PlacementResponse`, `401`, `default` → `ErrorResponse`.
 
@@ -322,7 +322,7 @@ Parameters: `repo`* (path). Body: `SetHookRequest`. Answers: `200` → `OkRespon
 
 ### `PUT /api/v1/repos/{repo}/placement` — SetPlacement
 
-Set the replica target.
+Set the replica target. A service administrator's.
 
 Parameters: `repo`* (path). Body: `SetPlacementRequest`. Answers: `200` → `OkResponse`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
 

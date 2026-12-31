@@ -211,11 +211,12 @@ service AdminService {
     name: "Admin"
     description: "Operations: placement, hooks, access rules, repack, inventories, backup."
   };
-  // The repository's replica target.
+  // The repository's replica target. Anyone with a stake in the repository
+  // reads it; the write takes a service administrator.
   rpc GetPlacement(GetPlacementRequest) returns (PlacementResponse) {
     option (google.api.http) = {get: "/api/v1/repos/{repo}/placement"};
   }
-  // Set the replica target.
+  // Set the replica target. A service administrator's.
   rpc SetPlacement(SetPlacementRequest) returns (OkResponse) {
     option (google.api.http) = {
       put: "/api/v1/repos/{repo}/placement"

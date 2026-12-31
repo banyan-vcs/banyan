@@ -390,7 +390,7 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   `--off` 收回，不带旗标只打印现状（`force push off`）。分支规则里的 `--force-push`
   是一条分支的设置，这个是整个仓库的。`placement [repo] [--replicas <n>]` 是副本
   目标（docs/storage/ha.md §6）：不带旗标打印现状，0 即集群缺省；`--replicas` 改
-  目标，要服务管理员。
+  目标。两个开关的读只要仓库的读权限（仓库成员看得到），改要服务管理员。
 - `banyan group`（裸=ls）| `ls` | `create` | `delete` | `members` | `member add|remove`：组的成员表
   被打了该组标签的仓库继承（`repo members` 里标 `via group`）。`member add|remove`
   要组的创建者或服务管理员（403），`members` 任何成员都能读。`delete` 同门：它连带
