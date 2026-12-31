@@ -1255,9 +1255,23 @@ revoke one of your tokens (an admin: anyone's), by hash or its unique prefix
 
 `banyan user`
 
-accounts: your own password, or an admin's reset
+accounts: your own password and avatar, or an admin's reset
 
-Subcommands: password, reset-password.
+Subcommands: avatar, password, reset-password.
+
+## banyan user avatar
+
+`banyan user avatar [name]`
+
+an account's avatar URL; empty is the name-initial default
+
+Subcommands: set.
+
+## banyan user avatar set
+
+`banyan user avatar set [url]`
+
+set your own avatar; without a URL, back to the default
 
 ## banyan user password
 
