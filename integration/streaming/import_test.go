@@ -16,7 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-
+	"regexp"
 	"strings"
 	"testing"
 
@@ -26,9 +26,14 @@ import (
 	"github.com/banyan-vcs/banyan/internal/cli"
 )
 
+// importPlanLine is the import's own line on stderr, as against the detail
+// a slow push adds to it (docs/client/cli.md §5c).
+var importPlanLine = regexp.MustCompile(`^import: (planning segments 0 of 6 commits \(0%\) · 0s|planned 6 commits in 0s|pushing segment \d+ of \d+ · 0s|pushed segment \d+ of \d+ in 0s)$`)
+
 func TestImportSegmented(t *testing.T) {
 	support.NeedGit(t)
 	srv := support.NewServer(t)
+	t.Setenv("BANYAN_PROGRESS", "always") // the line on: planning and every push are on stderr
 
 	src := t.TempDir()
 	support.Git(t, src, "init", "-q", "-b", "main", ".")
@@ -45,6 +50,28 @@ func TestImportSegmented(t *testing.T) {
 	require.Equal(t, 0, code, "import exit code\nstdout:\n%s\nstderr:\n%s", out.String(), errb.String())
 	require.Contains(t, out.String(), "6 commits", "plan line: %s", out.String())
 	require.Contains(t, out.String(), "segment 2/", "the budget must force multiple segments: %s", out.String())
+	// Planning opens with no commit covered and closes with all six; each
+	// push opens and closes in step with the stdout plan; the result line
+	// ends with the command's own time. (A push slow enough to show git's
+	// word adds lines in between; the plan's own lines are these.)
+	pushes := strings.Count(out.String(), ": pushing…\n")
+	want := []string{
+		"import: planning segments 0 of 6 commits (0%) · 0s",
+		"import: planned 6 commits in 0s",
+	}
+	for i := 1; i <= pushes; i++ {
+		want = append(want,
+			fmt.Sprintf("import: pushing segment %d of %d · 0s", i, pushes),
+			fmt.Sprintf("import: pushed segment %d of %d in 0s", i, pushes))
+	}
+	var plan []string
+	for _, l := range strings.Split(errb.String(), "\n") {
+		if importPlanLine.MatchString(l) {
+			plan = append(plan, l)
+		}
+	}
+	require.Equal(t, want, plan, "stderr:\n%s", errb.String())
+	require.Regexp(t, `imported: \S+ → [0-9a-f]+ \(\d+ segments\) — \S+`, out.String())
 
 	// The imported history is byte-faithful and complete.
 	dst := t.TempDir()

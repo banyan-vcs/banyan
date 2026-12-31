@@ -497,6 +497,13 @@ x/y，行上的字节是本机读到的量）、`uploading`（对象分块上传
 （`server unreachable — retrying`、`server answered 503 … — retrying`）并继续轮询，
 同一句只写一次；超时的错误带窗口时长（`approval window timed out after 5m0s`）。
 
+`import` 的规划与逐段 push 也在行上。规划按已覆盖的提交计数，细节是已切出的段数
+（`planning segments 120 of 800 commits (15%) · 3 segments so far`）；每段 push 是一个步骤
+`pushing segment i of N`，细节是 git 自己的最后一行进度——push 带 `--progress`，stderr 按
+回车与换行切成件、边到边喂给细节，写行时每秒至多刷一次；段推完补一行
+`pushed segment i of N in <用时>`。失败的段落仍整段打印 git 的输出。结果行行尾追加
+`— <总用时>`：字节走的是 git 的线，客户端不计量。
+
 ## 6. 与 git 客户端的关系（`--git` 姿态，保留原案）
 
 ```
