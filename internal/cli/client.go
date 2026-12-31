@@ -206,13 +206,18 @@ func (t *tallyReader) Read(p []byte) (int, error) {
 
 // doWith is do with extra request headers.
 func (c *client) doWith(method, path string, body io.Reader, contentType string, hdr http.Header) (*http.Response, error) {
+	return c.doWithOn(c.http, method, path, body, contentType, hdr)
+}
+
+// doWithOn is doWith on a client of the caller's choosing.
+func (c *client) doWithOn(hc *http.Client, method, path string, body io.Reader, contentType string, hdr http.Header) (*http.Response, error) {
 	// Snapshot the body: the 401 reauth retry must re-send it whole
 	// (callers pass in-memory readers — uploads are pre-chunked).
 	var bodyBytes []byte
 	if body != nil {
 		bodyBytes, _ = io.ReadAll(body)
 	}
-	return c.sendOn(c.http, method, path, bodyBytes, contentType, hdr, nil)
+	return c.sendOn(hc, method, path, bodyBytes, contentType, hdr, nil)
 }
 
 // hint401 decorates a final 401 with the re-login line when the stored
@@ -296,6 +301,17 @@ func (r *response) decode(out any) error {
 // 2xx body. Every other status is an *apiError carrying the envelope's
 // code, so a 409 stays exit 1 and everything else exit 2 through cmdErr.
 func (c *client) call(method, path string, in, out any) (*response, error) {
+	return c.callOn(c.http, method, path, in, out)
+}
+
+// callLong is call for an operation the server answers when it is done —
+// a backup, a repack, an import that may run for minutes: the streaming
+// client, which has no timeout of its own.
+func (c *client) callLong(method, path string, in, out any) (*response, error) {
+	return c.callOn(c.raw, method, path, in, out)
+}
+
+func (c *client) callOn(hc *http.Client, method, path string, in, out any) (*response, error) {
 	var body io.Reader
 	var contentType string
 	if in != nil {
@@ -305,7 +321,7 @@ func (c *client) call(method, path string, in, out any) (*response, error) {
 		}
 		body, contentType = bytes.NewReader(raw), "application/json"
 	}
-	res, err := c.exchange(method, path, body, contentType, nil)
+	res, err := c.exchangeOn(hc, method, path, body, contentType, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +343,12 @@ func (r *response) ok() bool { return r.status >= 200 && r.status <= 299 }
 // status: `banyan api` prints failures as received. hdr adds or replaces
 // request headers (Content-Type included).
 func (c *client) exchange(method, path string, body io.Reader, contentType string, hdr http.Header) (*response, error) {
-	resp, err := c.doWith(method, path, body, contentType, hdr)
+	return c.exchangeOn(c.http, method, path, body, contentType, hdr)
+}
+
+// exchangeOn is exchange on a client of the caller's choosing.
+func (c *client) exchangeOn(hc *http.Client, method, path string, body io.Reader, contentType string, hdr http.Header) (*response, error) {
+	resp, err := c.doWithOn(hc, method, path, body, contentType, hdr)
 	if err != nil {
 		return nil, err
 	}

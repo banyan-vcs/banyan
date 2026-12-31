@@ -131,7 +131,17 @@ func (r *remote) at(rev string) string {
 // body ends with `if err != nil || done { return err }` and goes on to its
 // own text.
 func (r *remote) call(out output, method, path string, in, typed any) (res *response, done bool, err error) {
-	res, err = r.client.call(method, path, in, typed)
+	return r.callWith(r.client.call, out, method, path, in, typed)
+}
+
+// callLong is call for an operation the server answers when it is done,
+// minutes later perhaps: a backup, a repack, an import.
+func (r *remote) callLong(out output, method, path string, in, typed any) (res *response, done bool, err error) {
+	return r.callWith(r.client.callLong, out, method, path, in, typed)
+}
+
+func (r *remote) callWith(send func(string, string, any, any) (*response, error), out output, method, path string, in, typed any) (res *response, done bool, err error) {
+	res, err = send(method, path, in, typed)
 	if err != nil || !out.machine() {
 		return res, false, err
 	}
@@ -143,7 +153,16 @@ func (r *remote) call(out output, method, path string, in, typed any) (res *resp
 // output check, so a 2xx body that is not the JSON the contract declares is
 // an error under --json and --jq as well, named after the call.
 func (r *remote) callJSON(out output, method, path string, in, dst any, render func()) error {
-	_, done, err := r.call(out, method, path, in, dst)
+	return r.callJSONWith(r.call, out, method, path, in, dst, render)
+}
+
+// callJSONLong is callJSON on the client without a timeout.
+func (r *remote) callJSONLong(out output, method, path string, in, dst any, render func()) error {
+	return r.callJSONWith(r.callLong, out, method, path, in, dst, render)
+}
+
+func (r *remote) callJSONWith(call func(output, string, string, any, any) (*response, bool, error), out output, method, path string, in, dst any, render func()) error {
+	_, done, err := call(out, method, path, in, dst)
 	if err != nil || done {
 		return err
 	}
