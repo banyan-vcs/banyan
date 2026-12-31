@@ -1146,16 +1146,26 @@ func (s *SQLMetaStore) ListTimelineTips(ctx context.Context, repo string) ([]mod
 	return out, nil
 }
 
+// ErrBackupUnsupported is Backup's refusal on a backend other than
+// SQLite: its backups belong to the database's own tooling.
+var ErrBackupUnsupported = errors.New("meta backup: backend is not SQLite, use the database's own backup tooling")
+
+// ErrBackupExists is Backup's refusal to write over a path that is there
+// already: a snapshot is never overwritten.
+var ErrBackupExists = errors.New("meta backup: path already exists")
+
 // Backup writes a consistent snapshot of a SQLite metadata database to path
 // (VACUUM INTO — online, readers and the writer keep running). MySQL and
 // PostgreSQL deployments take their backups with the database ecosystem's
-// own tooling — that HA is theirs to provide (docs/storage/ha.md).
+// own tooling — that HA is theirs to provide (docs/storage/ha.md); Backup
+// says so with ErrBackupUnsupported. A path that exists is refused with
+// ErrBackupExists.
 func (s *SQLMetaStore) Backup(path string) error {
 	if s.d.name != "sqlite" {
-		return fmt.Errorf("meta backup: backend %s — use the database's own backup tooling", s.d.name)
+		return fmt.Errorf("%w (%s)", ErrBackupUnsupported, s.d.name)
 	}
 	if _, err := os.Stat(path); err == nil {
-		return fmt.Errorf("meta backup: %s already exists", path)
+		return fmt.Errorf("%w: %s", ErrBackupExists, path)
 	}
 	return s.orm.Exec("VACUUM INTO ?", path).Error
 }

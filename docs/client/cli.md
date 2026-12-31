@@ -419,8 +419,10 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   `refs/banyan/tree/` 投影服务的目录。`repack` 合并包分片（docs/storage/indexing-packing.md
   §3.2），答一行前后的包数、对象数与字节数；`--min-packs` 是包数下限，低于它的仓库
   不动，不给即服务端缺省（契约里这个字段叫 `threshold`，数的是包）。`backup` 把 SQLite
-  元数据面在线快照到服务端上的路径（docs/storage/ha.md §8.4），已存在的路径拒绝，
-  MySQL/PostgreSQL 部署答 409。`nodes`、`repack`、`backup` 要服务管理员，两个清单要
+  元数据面在线快照到服务端上的路径（docs/storage/ha.md 卷首的实施状态注）：已存在的
+  路径答 409 `CONFLICT_BACKUP_PATH`（退出码 1），快照从不覆盖；MySQL/PostgreSQL 部署与
+  集群网关同样答 409，备份归数据库自己的工具。`nodes`、`repack`、`backup` 要服务管理员，
+  两个清单要
   仓库的读权限。`repack` 与 `backup` 等服务端做完才回，大部署上是分钟级：两个都走
   没有超时的客户端，stderr 的等待行写明 `no timeout`。
 - `banyan file ls [path] [--rev <branch>]` | `cat <path> [--rev <branch>]` |

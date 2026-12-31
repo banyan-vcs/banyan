@@ -304,7 +304,7 @@ Parameters: `repo`* (query). Answers: `200` → `ListTimelinesResponse`, `401`, 
 
 ### `POST /api/v1/meta/backup` — BackupMeta
 
-Write an online snapshot of the SQLite metadata plane. Cluster backends answer 409: their backups belong to the database's own tooling.
+Write an online snapshot of the SQLite metadata plane. 409 when the metadata plane is not SQLite — a cluster gateway's remote one, or a MySQL or PostgreSQL deployment: its backups belong to the database's own tooling — and 409 CONFLICT_BACKUP_PATH when the path exists.
 
 Body: `BackupMetaRequest`. Answers: `200` → `BackupMetaResponse`, `401`, `403` → `ErrorResponse`, `409` → `ErrorResponse`, `default` → `ErrorResponse`.
 
