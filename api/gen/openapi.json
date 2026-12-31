@@ -8027,7 +8027,7 @@
             "type": "string"
           },
           "threshold": {
-            "description": "Merge packs below this many bytes; 0 is the server default.",
+            "description": "Leave the repository alone while it has fewer mergeable packs than this; 0 is the server default.",
             "format": "int32",
             "type": "integer"
           }

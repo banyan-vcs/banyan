@@ -1162,7 +1162,7 @@ type RenameRepoResponse struct {
 type RepackRequest struct {
 	Repo string `json:"repo"`
 
-	// Threshold Merge packs below this many bytes; 0 is the server default.
+	// Threshold Leave the repository alone while it has fewer mergeable packs than this; 0 is the server default.
 	Threshold int32 `json:"threshold"`
 }
 
