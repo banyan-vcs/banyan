@@ -69,7 +69,7 @@ operations: nodes | timelines | subtrees | repack | backup
 The operations surface: the storage nodes' health, the timelines
 and subtrees a repository stores, a repack of its pack fragments
 (docs/storage/indexing-packing.md §3.2), and an online snapshot of the
-SQLite metadata plane (docs/storage/ha.md §8.4). nodes, repack and
+SQLite metadata plane (docs/storage/ha.md, its status note). nodes, repack and
 backup answer a service administrator; timelines and subtrees answer
 anyone who may read the repository.
 
@@ -86,11 +86,11 @@ Subcommands: backup, nodes, repack, subtrees, timelines.
 write an online snapshot of the SQLite metadata plane
 
 Writes a snapshot of the metadata plane to a path on the server
-(docs/storage/ha.md §8.4): the SQLite database copied whole while
-readers and the writer keep running. A path that exists is refused. A
-deployment on MySQL or PostgreSQL answers 409: its backups belong to
-the database's own tooling. The path is the server's, not this
-machine's.
+(docs/storage/ha.md, its status note): the SQLite database copied whole while
+readers and the writer keep running. A path that exists answers 409
+CONFLICT_BACKUP_PATH: a snapshot is never overwritten. A deployment on
+MySQL or PostgreSQL answers 409 as well: its backups belong to the
+database's own tooling. The path is the server's, not this machine's.
 
 ## banyan admin nodes
 

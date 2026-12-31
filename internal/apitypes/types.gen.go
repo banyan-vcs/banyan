@@ -257,7 +257,7 @@ type AvatarResponse struct {
 
 // BackupMetaRequest defines model for BackupMetaRequest.
 type BackupMetaRequest struct {
-	// Path Where to write the SQLite snapshot. The path is the server's.
+	// Path Where to write the SQLite snapshot. The path is the server's; one that exists is refused: a snapshot is never overwritten.
 	Path string `json:"path"`
 }
 

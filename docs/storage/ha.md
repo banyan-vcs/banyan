@@ -7,7 +7,8 @@
 > 落地**（`-meta mysql|postgres -db <DSN>`，SQL 方言层共享一套 schema 与
 > conformance 矩阵，Docker mysql:8 / postgres:16 实测四后端全绿 + push →
 > 重启 → clone 持久化 e2e）+ **SQLite 在线备份**（`POST /api/v1/meta/backup`
-> → VACUUM INTO，读写不停；MySQL/PG 的备份回归数据库体系自身工具）。
+> → VACUUM INTO，读写不停；已存在的路径答 409 `CONFLICT_BACKUP_PATH`、从不覆盖；
+> MySQL/PG 部署与集群网关同样答 409，备份回归数据库体系自身工具）。
 > **剩余 v1 偏差**：①内嵌 raft 后端（自包含场景备选，MySQL/PG 已可用）；
 > ②CommitPush 单事务未实施——保持 PutPack+CASHead 两步，崩溃窗口=无害
 > 孤儿 pack；③reconciler 复制经 refs 进程转发（节点间直连扇出未做——

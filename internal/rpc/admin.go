@@ -1,6 +1,7 @@
 package rpc
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/banyan-vcs/banyan/internal/meta"
@@ -50,8 +51,10 @@ func (s *Server) handleClusterNodes(w http.ResponseWriter, r *http.Request) {
 
 // handleMetaBackup: POST /api/v1/meta/backup {"path": "..."} — online
 // snapshot of the SQLite metadata plane (VACUUM INTO: readers and the
-// single writer keep running; docs/storage/ha.md §8.4). Cluster backends answer 409:
-// their backups belong to the database ecosystem's own tooling.
+// single writer keep running; docs/storage/ha.md, its status note). Two
+// refusals answer 409, as the contract says: a metadata plane that is not
+// SQLite — a cluster gateway's remote one, or a MySQL/PostgreSQL store —
+// keeps no in-process backup, and a path that exists is never overwritten.
 func (s *Server) handleMetaBackup(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdmin(w, r, "") {
 		return
@@ -70,13 +73,21 @@ func (s *Server) handleMetaBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "INVALID_ARG", "path required")
 		return
 	}
+	const unsupported = "metadata backend does not support in-process backup; its backups belong to the database's own tooling"
 	sql, ok := s.Meta.(*meta.SQLMetaStore)
 	if !ok {
-		writeErr(w, http.StatusConflict, "CONFLICT", "metadata backend does not support in-process backup")
+		writeErr(w, http.StatusConflict, "CONFLICT", unsupported)
 		return
 	}
 	if err := sql.Backup(req.Path); err != nil {
-		writeInternalErr(w, err)
+		switch {
+		case errors.Is(err, meta.ErrBackupUnsupported):
+			writeErr(w, http.StatusConflict, "CONFLICT", unsupported)
+		case errors.Is(err, meta.ErrBackupExists):
+			writeErr(w, http.StatusConflict, "CONFLICT_BACKUP_PATH", "backup path already exists: a snapshot is never overwritten")
+		default:
+			writeInternalErr(w, err)
+		}
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "path": req.Path})

@@ -2176,7 +2176,7 @@
                 }
               }
             },
-            "description": "The metadata backend is not SQLite; it keeps no in-process backup."
+            "description": "CONFLICT: the metadata backend is not SQLite and keeps no in-process backup. CONFLICT_BACKUP_PATH: the path exists on the server; a snapshot is never overwritten."
           },
           "default": {
             "content": {
@@ -2194,7 +2194,7 @@
             "basic": []
           }
         ],
-        "summary": "Write an online snapshot of the SQLite metadata plane. Cluster backends answer 409: their backups belong to the database's own tooling.",
+        "summary": "Write an online snapshot of the SQLite metadata plane. 409 when the metadata plane is not SQLite — a cluster gateway's remote one, or a MySQL or PostgreSQL deployment: its backups belong to the database's own tooling — and 409 CONFLICT_BACKUP_PATH when the path exists.",
         "tags": [
           "Admin"
         ]
@@ -5934,7 +5934,7 @@
       "BackupMetaRequest": {
         "properties": {
           "path": {
-            "description": "Where to write the SQLite snapshot. The path is the server's.",
+            "description": "Where to write the SQLite snapshot. The path is the server's; one that exists is refused: a snapshot is never overwritten.",
             "type": "string"
           }
         },

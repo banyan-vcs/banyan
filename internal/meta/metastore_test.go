@@ -926,3 +926,37 @@ func runRepoHierarchy(t *testing.T, m MetaStore) {
 		t.Fatalf("orphan after delete = %+v, %v", info, err)
 	}
 }
+
+// TestBackupRefusals: Backup's two refusals are the sentinel errors the
+// gateway translates to 409 — ErrBackupUnsupported on a backend other than
+// SQLite (mysql and postgres join when their DSN is given), ErrBackupExists
+// on a path that is there already.
+func TestBackupRefusals(t *testing.T) {
+	for name, open := range metaOpeners() {
+		t.Run(name, func(t *testing.T) {
+			m, done := open(t)
+			defer done()
+			sql, ok := m.(*SQLMetaStore)
+			if !ok {
+				t.Skip("not a SQL store")
+			}
+			path := filepath.Join(t.TempDir(), "snap.db")
+			err := sql.Backup(path)
+			if name != "sqlite" {
+				if !errors.Is(err, ErrBackupUnsupported) {
+					t.Fatalf("%s: want ErrBackupUnsupported, got %v", name, err)
+				}
+				if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+					t.Fatalf("%s: a refused backup left a file", name)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("first backup: %v", err)
+			}
+			if err := sql.Backup(path); !errors.Is(err, ErrBackupExists) {
+				t.Fatalf("second backup: want ErrBackupExists, got %v", err)
+			}
+		})
+	}
+}

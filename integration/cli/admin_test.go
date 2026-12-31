@@ -91,6 +91,7 @@ func TestCLIAdmin(t *testing.T) {
 	require.NoError(t, err)
 	assert.Greater(t, info.Size(), int64(0))
 	_, stderr, code = runCLI(t, "admin", "backup", snap)
-	assert.NotZero(t, code, "a path that exists is refused")
+	assert.Equal(t, 1, code, "a path that exists is a conflict (409), not a fault: stderr:%s", stderr)
+	assert.Contains(t, stderr, "CONFLICT")
 	assert.Contains(t, stderr, "already exists")
 }
