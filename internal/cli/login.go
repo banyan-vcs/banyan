@@ -248,6 +248,9 @@ type mintedSession struct {
 
 // sshMint runs the banyan-auth exec over SSH: agent keys first, then the
 // default key files. The host key is TOFU-pinned; a change is fatal.
+// The whole exchange — connect, handshake, exec — runs under one deadline,
+// sshDialTimeout: ssh.Dial's own timeout covers the connect alone, and a
+// server that takes the line and falls silent would hold the login forever.
 func sshMint(addr, user string) (*mintedSession, error) {
 	authMethods, err := sshAuthMethods()
 	if err != nil || len(authMethods) == 0 {
@@ -258,12 +261,24 @@ func sshMint(addr, user string) (*mintedSession, error) {
 		User:            user,
 		Auth:            authMethods,
 		HostKeyCallback: tofuCallback(addr, &pinned),
-		Timeout:         15 * time.Second,
 	}
-	client, err := ssh.Dial("tcp", addr, cfg)
+	// The wait a user watches: the line names the address and the limit
+	// the exchange really has.
+	connect := prog.startWait("connecting over SSH", addr, sshDialTimeout)
+	defer connect.done()
+	deadline := time.Now().Add(sshDialTimeout)
+	dialer := net.Dialer{Deadline: deadline}
+	conn, err := dialer.Dial("tcp", addr)
 	if err != nil {
 		return nil, err
 	}
+	_ = conn.SetDeadline(deadline)
+	c, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	client := ssh.NewClient(c, chans, reqs)
 	defer client.Close()
 	if pinned != "" && hostKeyOf(addr) == "" {
 		pinHostKey(addr, pinned) // first use succeeded: remember the key
@@ -396,9 +411,18 @@ func loadSSHKey(path string) (ssh.Signer, error) {
 	return ssh.ParsePrivateKeyWithPassphrase(raw, pass)
 }
 
+// The approval window and its poll's cadence, and the SSH dial's limit:
+// variables so tests can shrink them.
+var (
+	webLoginWindow   = 5 * time.Minute
+	webLoginInterval = 2 * time.Second
+	sshDialTimeout   = 15 * time.Second
+)
+
 // webLogin drives the console approval flow: print the /cli-auth URL (and
 // open the default browser when one can be started — BANYAN_NO_BROWSER
-// disables), poll the one-shot grant (5 minutes).
+// disables), poll the one-shot grant (5 minutes). The window counts down
+// on the line; a poll that fails says so and the polling goes on.
 func webLogin(web string, stdout io.Writer) (*mintedSession, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
@@ -413,7 +437,9 @@ func webLogin(web string, stdout io.Writer) (*mintedSession, error) {
 	if openBrowser(url) {
 		fmt.Fprintln(stdout, "(opened in your default browser)")
 	}
-	deadline := time.Now().Add(5 * time.Minute)
+	wait := prog.startWindow("waiting for approval", webLoginWindow)
+	defer wait.done()
+	deadline := time.Now().Add(webLoginWindow)
 	hc := &http.Client{Timeout: 10 * time.Second}
 	for time.Now().Before(deadline) {
 		// The id IS the grant capability — it rides the request body, not
@@ -421,7 +447,9 @@ func webLogin(web string, stdout io.Writer) (*mintedSession, error) {
 		// logs, bodies do not.
 		resp, err := hc.Post(web+"/api/cli/poll", "application/json",
 			strings.NewReader(`{"id":"`+id+`"}`))
-		if err == nil {
+		if err != nil {
+			wait.say("server unreachable — retrying") // the line's detail; the loop decides
+		} else {
 			var out struct {
 				Status  string `json:"status"`
 				Token   string `json:"token"`
@@ -434,10 +462,15 @@ func webLogin(web string, stdout io.Writer) (*mintedSession, error) {
 			if out.Status == "granted" && out.Token != "" {
 				return &mintedSession{Token: out.Token, User: out.User, Expires: out.Expires}, nil
 			}
+			if resp.StatusCode != http.StatusOK {
+				wait.say(fmt.Sprintf("server answered %s — retrying", resp.Status))
+			} else {
+				wait.say("")
+			}
 		}
-		time.Sleep(2 * time.Second)
+		time.Sleep(webLoginInterval)
 	}
-	return nil, fmt.Errorf("login: approval window timed out")
+	return nil, fmt.Errorf("login: approval window timed out after %s", webLoginWindow)
 }
 
 // openBrowser starts the platform's default browser at url — best-effort:

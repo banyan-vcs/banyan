@@ -146,7 +146,17 @@ func TestCLILoginSSHSessions(t *testing.T) {
 	require.Zero(t, code, "%s %s", stdout, stderr)
 	assert.Contains(t, stdout, "default server: "+hs.URL)
 
-	// ⑤ logout drops the stored credential.
+	// ⑤ with the line on, the login's two waits are named: the protocol
+	// discovery, then the SSH exchange at the address the server gave.
+	t.Setenv("BANYAN_PROGRESS", "always")
+	stdout, stderr, code = runCLI(t, "login", hs.URL, "-u", "alice")
+	require.Zero(t, code, "%s %s", stdout, stderr)
+	assert.Equal(t, []string{
+		"login: waiting for the server · GET /api/v1/proto · 0s of 1:00",
+		"login: connecting over SSH · " + sshLn.Addr().String() + " · 0s of 15s",
+	}, strings.Split(strings.TrimSuffix(stderr, "\n"), "\n"))
+
+	// ⑥ logout drops the stored credential.
 	stdout, stderr, code = runCLI(t, "logout", hs.URL)
 	require.Zero(t, code, "%s %s", stdout, stderr)
 	stdout, _, code = runCLI(t, "login", hs.URL, "--status")

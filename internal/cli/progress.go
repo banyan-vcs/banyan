@@ -511,8 +511,19 @@ func (r *reporter) suffix() string {
 
 // say is the wait's second figure: what it is waiting on, or why it is
 // still waiting. Empty clears it.
+// say replaces the line's detail; a written line repeats only when the
+// detail really changed, so a poll that keeps failing the same way is said
+// once and the heartbeat carries the rest.
 func (p *phase) say(text string) {
-	p.update(true, func() { p.detail = text })
+	if p == nil || p.r == nil {
+		return
+	}
+	r := p.r
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	changed := p.detail != text
+	p.detail = text
+	r.touch(changed)
 }
 
 // until bounds a wait at an absolute moment (the approval window).

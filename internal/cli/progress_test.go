@@ -449,9 +449,19 @@ func TestProgressReauthSaysSo(t *testing.T) {
 	require.NoError(t, err)
 	resp.Body.Close()
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
-	assert.Equal(t, int32(1), calls.Load(), "no key to mint with: no retry")
-	assert.Equal(t, "pull: waiting for the server · GET /api/v1/repos · 0s of 1:00\n"+
-		"pull: renewing the session · over SSH · 0s · no timeout\n", w.text())
+	assert.Equal(t, int32(1), calls.Load(), "nothing to mint with: no retry")
+	// The SSH phase of the mint may follow when the machine has a key or
+	// an agent for it to try with; without either the mint gives up first.
+	lines := strings.Split(strings.TrimSuffix(w.text(), "\n"), "\n")
+	require.GreaterOrEqual(t, len(lines), 2)
+	assert.Equal(t, []string{
+		"pull: waiting for the server · GET /api/v1/repos · 0s of 1:00",
+		"pull: renewing the session · over SSH · 0s · no timeout",
+	}, lines[:2])
+	for _, l := range lines[2:] {
+		assert.Equal(t, "pull: connecting over SSH · 127.0.0.1:1 · 0s of 15s", l)
+	}
+	assert.LessOrEqual(t, len(lines), 3)
 }
 
 // putObjects totals each chunk's frame as it is built and counts the bytes
