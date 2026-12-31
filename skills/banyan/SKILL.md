@@ -97,7 +97,7 @@ Repositories, groups, credentials:
 
 | To | Run |
 |---|---|
-| Repositories | `banyan repo`, `repo create <name> [-d "<text>"] [--parent <repo>] [--group <name>]`, or from a remote the server fetches: `repo create [name] --import <http(s) url> [--authorization <header>]` (`-` reads the header from stdin), `repo show`, `repo edit`, `repo rename <old> <new>`, `repo members`, `repo member add\|remove [repo] <user>`, `repo force-push [repo] [--on\|--off]`, `repo placement [repo] [--replicas N]` |
+| Repositories | `banyan repo`, `repo create <name> [-d "<text>"] [--parent <repo>] [--group <name>]`, or from a remote the server fetches: `repo create [name] --import <http(s) url> [--authorization <header>]` (`-` reads the header from stdin), `repo show`, `repo edit`, `repo rename <old> <new>`, `repo members`, `repo member add\|remove [repo] <user>`, `repo force-push [repo] [--on\|--off]`, `repo placement [repo] [--replicas N]` (members read both; turning them is an administrator's) |
 | Groups | `banyan group ls\|create\|delete\|members`, `group member add\|remove <name> <user>` |
 | Tokens | `banyan token ls [--all]`, `token create <name> [--scope read\|write\|admin] [--expires-days N]`, `token revoke <hash>` |
 | SSH keys | `banyan ssh-key ls`, `ssh-key add [key]`, `ssh-key rm <fingerprint>` |

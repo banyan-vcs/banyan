@@ -1,6 +1,7 @@
 // repoadmin.go — `repo force-push` and `repo placement`: two settings of
-// one repository that an administrator reads and turns. Each prints the
-// setting as it stands; a flag changes it and prints what was kept.
+// one repository that anyone with a stake in it reads and an administrator
+// turns. Each prints the setting as it stands; a flag changes it and
+// prints what was kept.
 package cli
 
 import (
@@ -30,7 +31,8 @@ func newRepoForcePushCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Comman
 would rewind a directory timeline is refused. On lets it through and
 rebuilds the woven views (docs/gateway/git-compat.md §6a). It takes
 effect at once. A branch rule's --force-push is one branch's setting;
-this one is the repository's.
+this one is the repository's. Anyone who may read the repository sees it;
+turning it takes a service administrator.
 
 Without a flag the switch is printed as it stands.`,
 		Args: cobra.MaximumNArgs(1),
@@ -67,8 +69,9 @@ func newRepoPlacementCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Comman
 		Long: `The replica target of one repository (docs/storage/ha.md §6): on
 how many storage nodes its packs are kept. It is a target — a cluster
 with fewer nodes than the target keeps as many as it has. 0 is the
-cluster's default, and where every repository starts. Changing it takes
-a service administrator.
+cluster's default, and where every repository starts. Anyone who may
+read the repository sees the target; changing it takes a service
+administrator.
 
 Without --replicas the target is printed as it stands.`,
 		Args: cobra.MaximumNArgs(1),

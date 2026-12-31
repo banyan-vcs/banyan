@@ -3339,7 +3339,7 @@
             "basic": []
           }
         ],
-        "summary": "The repository's force-push switch.",
+        "summary": "The repository's force-push switch. Anyone with a stake in the repository reads it; the write takes a service administrator.",
         "tags": [
           "Repos"
         ]
@@ -3406,7 +3406,7 @@
             "basic": []
           }
         ],
-        "summary": "Turn the force-push switch on or off. Takes effect without a restart.",
+        "summary": "Turn the force-push switch on or off. Takes effect without a restart. A service administrator's.",
         "tags": [
           "Repos"
         ]
@@ -4963,7 +4963,7 @@
             "basic": []
           }
         ],
-        "summary": "The repository's replica target.",
+        "summary": "The repository's replica target. Anyone with a stake in the repository reads it; the write takes a service administrator.",
         "tags": [
           "Admin"
         ]
@@ -5030,7 +5030,7 @@
             "basic": []
           }
         ],
-        "summary": "Set the replica target.",
+        "summary": "Set the replica target. A service administrator's.",
         "tags": [
           "Admin"
         ]
