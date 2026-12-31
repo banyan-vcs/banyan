@@ -106,13 +106,12 @@ The credential store defaults to ~/conf/banyan.yaml (BANYAN_CONFIG
 overrides; --config wins) and holds every logged-in host plus the default.
 
 --server and -R pick the server and the repository for the commands that
-talk to the REST contract directly (branch, tag, repo, group, hook,
-access, file, merge-request, log, show, diff, blame, cat, token,
+talk to the REST contract directly (branch, tag, repo, group, admin,
+hook, access, file, merge-request, log, show, diff, blame, cat, token,
 ssh-key, user, api, whoami; the contract itself is served at
-/api/v1/openapi.json); without
-them the enclosing workspace answers. BANYAN_TOKEN is a credential
-without a login, and --json / --jq take the server's answer instead of
-prose.
+/api/v1/openapi.json); without them the enclosing workspace answers.
+BANYAN_TOKEN is a credential without a login, and --json / --jq take the
+server's answer instead of prose.
 
 Exit codes: 0 ok · 1 conflict · 2 server/usage error · 3 network`,
 		SilenceUsage:  true,
@@ -164,6 +163,7 @@ Exit codes: 0 ok · 1 conflict · 2 server/usage error · 3 network`,
 		newTagCmd(&wsRoot, stdout, stderr),
 		newRepoCmd(&wsRoot, stdout, stderr),
 		newGroupCmd(&wsRoot, stdout, stderr),
+		newAdminCmd(&wsRoot, stdout, stderr),
 		newHookCmd(&wsRoot, stdout, stderr),
 		newAccessCmd(&wsRoot, stdout, stderr),
 		newMergeRequestCmd(&wsRoot, stdout, stderr),

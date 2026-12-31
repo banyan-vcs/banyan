@@ -60,6 +60,74 @@ repository.
 With one user the repository may be left to the flags or the workspace;
 with more, the first positional is the repository.
 
+## banyan admin
+
+`banyan admin`
+
+operations: nodes | timelines | subtrees | repack | backup
+
+The operations surface: the storage nodes' health, the timelines
+and subtrees a repository stores, a repack of its pack fragments
+(docs/storage/indexing-packing.md §3.2), and an online snapshot of the
+SQLite metadata plane (docs/storage/ha.md §8.4). nodes, repack and
+backup answer a service administrator; timelines and subtrees answer
+anyone who may read the repository.
+
+repack and backup answer when the server is done — minutes on a large
+deployment — and wait without a timeout of their own; the line on
+stderr says so while they wait.
+
+Subcommands: backup, nodes, repack, subtrees, timelines.
+
+## banyan admin backup
+
+`banyan admin backup <path>`
+
+write an online snapshot of the SQLite metadata plane
+
+Writes a snapshot of the metadata plane to a path on the server
+(docs/storage/ha.md §8.4): the SQLite database copied whole while
+readers and the writer keep running. A path that exists is refused. A
+deployment on MySQL or PostgreSQL answers 409: its backups belong to
+the database's own tooling. The path is the server's, not this
+machine's.
+
+## banyan admin nodes
+
+`banyan admin nodes`
+
+the storage nodes as the health table sees them
+
+## banyan admin repack
+
+`banyan admin repack [repo] [--min-packs <n>]`
+
+merge the repository's pack fragments
+
+Merges the repository's pack fragments (docs/storage/indexing-packing.md
+§3.2). --min-packs leaves the repository alone while it has fewer packs
+than that; without it the server's default decides. The answer says what
+changed: the pack count and the bytes before and after. On a large
+repository this runs for minutes; the command waits.
+
+Flags:
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `--min-packs` | string |  | leave the repository alone while it has fewer packs than this; the server's default when left out |
+
+## banyan admin subtrees
+
+`banyan admin subtrees [repo]`
+
+the repository's directory timelines as a management listing
+
+## banyan admin timelines
+
+`banyan admin timelines [repo]`
+
+a diagnostic view: every timeline the repository stores
+
 ## banyan api
 
 `banyan api <endpoint> [-X <method>] [-f k=v] [-F k=v] [--input <file>|-]`

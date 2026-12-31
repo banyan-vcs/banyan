@@ -89,7 +89,7 @@ pack 协商留给 git 协议面（含 have 减除，docs/storage/indexing-packin
 | `banyan stack` | 栈式变更（stacked changes） | M4 ·**已落地**（§3.8，T92） |
 | `banyan sync` / `merge` / `rebase` | 服务端合并/重放（子树对根对齐） | sync **已落地**（§3.9，T93）；merge/rebase 待建 |
 | `banyan auth login` | token（PAT / CI job token） | M5 |
-| `banyan admin repack / mirror ...` | 运维面（拓扑 A/B 建立/巡检/对账） | M5 |
+| `banyan admin`· `nodes`/`timelines`/`subtrees`/`repack`/`backup` | 运维面（巡检/对账/快照；拓扑建立与镜像待建） | M5 ·**已落地**（§5b，T271） |
 
 不设 grep/search——搜索属派生索引范畴，随派生数据机制远期评估。
 
@@ -399,6 +399,19 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   `delete [repo] <path>`：目录访问规则（docs/gateway/authorization.md §8）——把一个目录及其
   下层限定给列出的用户抓取与推送。path 是锚点形式 `/` 或 `/lib/nested`，裸目录名会被
   补上斜杠；`set` 整条覆盖，用户重复或不空在本地就拒；`delete` 删掉规则即重新放开。
+- `banyan admin`（裸=报用法）| `nodes` | `timelines [repo]` | `subtrees [repo]` |
+  `repack [repo] [--min-packs <n>]` | `backup <path>`：运维面。`nodes` 是存储节点的
+  健康表（id、地址、状态），单机部署答一行 `single-node deployment: no storage nodes
+  to list`。`timelines` 是诊断视图：仓库存的每条时间线一行——锚点、名字、头、广告的
+  ref，目录的分支不背 ref。`subtrees` 是管理面的目录清单（docs/gateway/authorization.md
+  §8）：目录一行，其下每条分支的头、作者与最后一条提交，带 `(projected)` 的是
+  `refs/banyan/tree/` 投影服务的目录。`repack` 合并包分片（docs/storage/indexing-packing.md
+  §3.2），答一行前后的包数、对象数与字节数；`--min-packs` 是包数下限，低于它的仓库
+  不动，不给即服务端缺省（契约里这个字段叫 `threshold`，数的是包）。`backup` 把 SQLite
+  元数据面在线快照到服务端上的路径（docs/storage/ha.md §8.4），已存在的路径拒绝，
+  MySQL/PostgreSQL 部署答 409。`nodes`、`repack`、`backup` 要服务管理员，两个清单要
+  仓库的读权限。`repack` 与 `backup` 等服务端做完才回，大部署上是分钟级：两个都走
+  没有超时的客户端，stderr 的等待行写明 `no timeout`。
 - `banyan file ls [path] [--rev <branch>]` | `cat <path> [--rev <branch>]` |
   `put <path>=<local>... -m <message>` | `rm <path>... -m <message>` |
   `mv <from>=<to>... -m <message>` | `commit -m <message> [--put <path>=<local>]

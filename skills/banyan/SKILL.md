@@ -104,6 +104,7 @@ Repositories, groups, credentials:
 | Passwords | `banyan user password`, `user reset-password <name>` (an administrator's) |
 | Receive hooks | `banyan hook ls [repo]`, `hook set [repo] <id> --url <http(s) url> [--event pre-receive\|update\|post-receive] [--dir <dir>] [--secret <s>]`, `hook delete [repo] <id>` (the repository owner's or an administrator's) |
 | Directory access | `banyan access ls [repo]`, `access set [repo] </path> <user> [<user>…]`, `access delete [repo] </path>` (the repository owner's or an administrator's) |
+| Operations | `banyan admin nodes`, `admin timelines [repo]`, `admin subtrees [repo]`, `admin repack [repo] [--min-packs N]`, `admin backup <path-on-the-server>` (`nodes`, `repack`, `backup` are an administrator's; `repack` and `backup` wait for the server without a timeout) |
 
 A member table is not any writer's to change. `repo member`,
 `repo edit --group` and `repo edit --owner` take the repository's owner —
