@@ -843,9 +843,9 @@ unresolve a comment thread (its head's id)
 
 `banyan notify`
 
-merge-request notifications: a test message to yourself, the queue's recent rows
+merge-request notifications: a test message to yourself, the queue's recent rows, dead rows resent
 
-Subcommands: ls, test.
+Subcommands: ls, requeue, test.
 
 ## banyan notify ls
 
@@ -858,6 +858,18 @@ Flags:
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
 | `--limit` | int | 50 | the most rows to list, 1 to 500 |
+
+## banyan notify requeue
+
+`banyan notify requeue`
+
+send dead rows again, by id or every dead row with --all (administrators)
+
+Flags:
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `--all` | bool |  | every dead row goes back |
 
 ## banyan notify test
 

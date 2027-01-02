@@ -164,11 +164,11 @@ notify:
 | 回到登录页，说提供方没应答 | 出网被挡、`base_url` 填错 | 从服务器 `curl https://open.feishu.cn`；Lark 租户填 `https://open.larksuite.com` |
 | 回到登录页，说提供方拒了 | `app_secret` 不对、code 过期或被复用 | 核对 App Secret（后台重置过就要换新值并重启） |
 | 「关联账号」页说过期了 | 停留超过 10 分钟 | 重新登录一次 |
-| `notify ls` 里 `dead`，带 230013 | 收件人不在机器人的可用范围 | 后台把人加进可用范围，重发一条 |
-| `dead`，带 230027 或 99991672 | 应用缺 `im:message:send_as_bot` | 权限管理里开通并发布版本 |
+| `notify ls` 里 `dead`，带 230013 | 收件人不在机器人的可用范围 | 后台把人加进可用范围，`banyan notify requeue <id>` 把这行放回队列（`--all` 放回全部 dead 行） |
+| `dead`，带 230027 或 99991672 | 应用缺 `im:message:send_as_bot` | 权限管理里开通并发布版本，再 `requeue` |
 | `dead`，带 230029 | 收件人已离职 | 无需处理 |
-| `dead`，带 99991401 | 应用开了 IP 白名单，banyand 的出口 IP 不在其中 | 加白出口 IP |
-| 一直 `pending` | 飞书限频或网络不通 | 看 `last_error`；应用凭证被判作废（99991663、99991665）时客户端会自动换新重发一次，仍不行就核对 `app_secret` |
+| `dead`，带 99991401 | 应用开了 IP 白名单，banyand 的出口 IP 不在其中 | 加白出口 IP，再 `requeue` |
+| 一直 `pending` | 飞书限频或网络不通 | 看 `last_error`；应用凭证被判作废（99991663、99991665）时客户端会自动换新重发一次，仍不行就核对 `app_secret`。入队满一天还没送到的行转 `dead`，修好后 `requeue` |
 | 日志一直 `long link dropped; reconnecting` | 长连接拨不出去：出网被挡、应用凭据不对，或后台还没保存「长连接」 | SDK 每 2 分钟重试；核对凭据与出网；保存设置时服务要先在线 |
 | 点卡片上的按钮没反应 | `card_actions` 没开、长连接没起来，或后台的订阅方式不是长连接 | 看 §1 的「事件与回调」与启动日志 |
 | toast 说「先绑定账号再点」 | 点的人没绑这个应用 | `banyan user sso link feishu` |

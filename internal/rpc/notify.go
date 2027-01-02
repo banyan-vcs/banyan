@@ -176,3 +176,34 @@ func (s *Server) handleNotifyList(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"notifications": out})
 }
+
+// handleNotifyRequeue serves POST /api/v1/notify/requeue: dead rows go
+// back to the queue — the ones the body names, or every dead row when it
+// names none. Administrators only: a resend is the operator's decision,
+// and a row that died after a day of an outage is worth a second day once
+// the outage is over.
+func (s *Server) handleNotifyRequeue(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	queue := s.requireOutbox(w)
+	if queue == nil {
+		return
+	}
+	if !s.requireAdmin(w, r, "") {
+		return
+	}
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	n, err := queue.RequeueOutbox(r.Context(), req.IDs, time.Now().Unix())
+	if err != nil {
+		writeServiceErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"requeued": n})
+}

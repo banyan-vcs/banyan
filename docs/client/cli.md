@@ -501,13 +501,16 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   凭证，CLI 不代劳），`--json` 答 `{provider, url}`；未配置的 provider 在本地就拒
   （退出码 2，列出已配置的）。`unlink` 走 `DELETE /api/v1/auth/sso/identities/
   {provider}`，没绑过是 404（退出码 2）。
-- `banyan notify test | ls`（2027-01-02，docs/gateway/service-api.md §3.4）：合并
-  请求通知的 CLI 面。`test` 给自己排一条测试卡片——账号绑定过的每个应用机器人
+- `banyan notify test | ls | requeue`（2027-01-02，docs/gateway/service-api.md §3.4）：
+  合并请求通知的 CLI 面。`test` 给自己排一条测试卡片——账号绑定过的每个应用机器人
   一条，打「queued N」，投递是服务端 worker 的事，没绑定打「queued 0」并指路
   `user sso link`，`--json` 答 `{queued}`；`ls`（管理员）一行
   `id<TAB>event<TAB>sink<TAB>receiver<TAB>status`——新到旧，pending 带下次重试
   时间、sent 带送达时间、错误的行带上原因——`--limit 1..500` 缺省 50，`--json`
-  是列表原样。没配通知的服务端两个命令都是 501 `NO_NOTIFY`。
+  是列表原样。`requeue`（管理员）把 `ls` 里 `dead` 的行放回队列：点名行 id，或
+  `--all` 放回全部 dead 行，两者给一个；没 dead 的行不动，打「requeued N」，一个
+  都没有时说明没有 dead 行，`--json` 答 `{requeued}`。没配通知的服务端三个命令
+  都是 501 `NO_NOTIFY`。
 
 带 `[repo]` 的子命令把仓库名放位置参数；不带时取 `-R` 或所在工作区。
 `--json` 在命令恰好对应一次调用时打印服务端应答原样；做了筛选或拼接的

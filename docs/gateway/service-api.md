@@ -118,6 +118,7 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 | 解绑外部身份 | `DELETE /api/v1/auth/sso/identities/{provider}` | sso.Service.Unlink | **已落地**（2027-01-02，§8g：write 域；解掉自己全部该 provider 的绑定，没有 404 `NOT_FOUND`） |
 | 通知测试消息 | `POST /api/v1/notify/test` | notify.Emitter | **已落地**（2027-01-02，§3.4：已认证即可；把测试卡片排给调用者——其账号绑定过的每个应用机器人一条；答 202 `{queued}`，投递是 worker 的事；没配 501 `NO_NOTIFY`） |
 | 通知队列 | `GET /api/v1/notify?limit=` | notify（outbox） | **已落地**（2027-01-02，§3.4：管理员；最近行 newest first，`{notifications:[{id, event, repo, iid, sink, receiveId, status, attempts, nextAttempt, created, sentAt, lastError}]}`，不含消息体；`limit` 1–500 缺省 50；元数据面没有队列表 501 `NO_NOTIFY`；CLI `banyan notify ls`） |
+| 死信重排 | `POST /api/v1/notify/requeue` | notify（outbox） | **已落地**（2027-01-02，§3.4：管理员；body `{ids?}`——点名 `dead` 行，空即全部 dead 行；没 dead 的行不动，答 `{requeued}`；回去的行立刻到期、尝试次数清零、那一天从头算；没有队列表 501 `NO_NOTIFY`；CLI `banyan notify requeue <id>… \| --all`） |
 | commit | `POST /api/v1/commit` | Commit.Create | **已落地**（2026-12-05 起发布时的 CAS 比对建树前读到的存储头：与并发 push 撞上的提交答 409 `CONFLICT_BASE_MOVED`、`data.head` 是此刻的视图头——此前建树后重读一次头再 CAS，撞上的提交落在 push 之上、把它挤出了分支，T148；变更清单里的删除指向基里没有的路径答 400 `INVALID_ARG`，此前静默略过、落一笔空提交，T149） |
 | sync | `POST /api/v1/sync` | Timeline.Sync | **已落地**（2026-11-08，docs/design/data-model.md §12 真分叉显式对齐；body `{repo, sub, branch?}`，与 commit 同推送授权门；409 `CONFLICT_SYNC_CONFLICT` 具名提交+路径，400 `SYNC_UNSUPPORTED`=merge 链） |
 | log | `POST /api/v1/log` | History.Log | **已有**（已下沉 service；`rev` 收分支名、标签名或提交 id，2026-12-04，T142；2026-12-28 起 `sub` 读目录视图的历史——提交与 `/tree/<dir>` 克隆里的相同，`path` 相对目录写，此前服务端不认 `sub`，T256） |
@@ -297,10 +298,13 @@ notify:
   并开 30 分钟重复检查；-1 系统繁忙与 45009 限流是瞬态；回包 `invaliduser` 或
   `unlicenseduser` 点名收件人（不在可见范围、已离职、没有接口许可）算永久；凭证作废码
   是 42001、40014。
-- 一体化角色专属：处理器、outbox、worker 在一个进程里。没配 sink 时处理器不排队，两个端点答
+- 一体化角色专属：处理器、outbox、worker 在一个进程里。没配 sink 时处理器不排队，三个端点答
   501 `NO_NOTIFY`。webhook url 带机器人令牌，不进日志——sink 名取 url 的短摘要。
 - 排错：`banyan notify test` 给自己排一条测试卡片（没绑定答 `queued: 0`）；
-  `banyan notify ls`（管理员）看最近每行的状态、次数与错误。
+  `banyan notify ls`（管理员）看最近每行的状态、次数与错误。`dead` 行修好原因后由管理员
+  重排：`banyan notify requeue <id>…` 点名，或 `--all` 把全部 dead 行放回队列（CLI 调
+  `POST /api/v1/notify/requeue`）。回去的行立刻到期、尝试次数清零，入队时间改成重排时刻——
+  worker 给一行的那一天从头算；没 dead 的行不动，`requeued` 只数回去的。
 
 ### 3.5 卡片动作与长连接（2027-01-02 落地）
 

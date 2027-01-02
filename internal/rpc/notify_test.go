@@ -150,8 +150,8 @@ func TestMergeRequestEventsAreQuietUnwired(t *testing.T) {
 func TestNotifyEndpoints(t *testing.T) {
 	s, ms, hs := newAuthStack(t)
 
-	// Anonymous: 401 on both.
-	for _, path := range []string{"/api/v1/notify", "/api/v1/notify/test"} {
+	// Anonymous: 401 on all three.
+	for _, path := range []string{"/api/v1/notify", "/api/v1/notify/test", "/api/v1/notify/requeue"} {
 		resp, err := http.Post(hs.URL+path, "application/json", nil)
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, path)
@@ -198,6 +198,49 @@ func TestNotifyEndpoints(t *testing.T) {
 	wrong = apiAs(t, hs.URL, http.MethodGet, "/api/v1/notify/test", "boss", nil)
 	assert.Equal(t, http.StatusMethodNotAllowed, wrong.StatusCode)
 
+	// Dead rows go back — the administrator's call, by id or all at once;
+	// a row that is not dead is not touched, before or after.
+	for _, id := range []string{"00000002", "00000001"} {
+		require.NoError(t, ms.FinishOutbox(t.Context(), id, meta.OutboxResult{Status: meta.OutboxDead, Error: "230013", At: 1}))
+	}
+	statusOf := func() map[string]string {
+		page := apiAs(t, hs.URL, http.MethodGet, "/api/v1/notify", "boss", nil)
+		require.Equal(t, http.StatusOK, page.StatusCode)
+		var list struct {
+			Notifications []map[string]any `json:"notifications"`
+		}
+		require.NoError(t, json.NewDecoder(page.Body).Decode(&list))
+		out := map[string]string{}
+		for _, n := range list.Notifications {
+			out[n["id"].(string)], _ = n["status"].(string)
+		}
+		return out
+	}
+	denied = apiAs(t, hs.URL, http.MethodPost, "/api/v1/notify/requeue", "alice", map[string]any{"ids": []string{"00000002"}})
+	assert.Equal(t, http.StatusForbidden, denied.StatusCode)
+	status, body = ssoCall(t, hs.URL, http.MethodPost, "/api/v1/notify/requeue", "boss", "pw", map[string]any{"ids": []string{"00000002"}})
+	require.Equal(t, http.StatusOK, status)
+	assert.EqualValues(t, 1, body["requeued"])
+	if got := statusOf(); got["00000002"] != meta.OutboxPending || got["00000001"] != meta.OutboxDead {
+		t.Errorf("after naming one row the rows are %v, want 00000002 pending and 00000001 dead", got)
+	}
+	// Naming it again counts nothing: it is no longer dead.
+	status, body = ssoCall(t, hs.URL, http.MethodPost, "/api/v1/notify/requeue", "boss", "pw", map[string]any{"ids": []string{"00000002"}})
+	require.Equal(t, http.StatusOK, status)
+	assert.EqualValues(t, 0, body["requeued"])
+	// No id names every dead row.
+	status, body = ssoCall(t, hs.URL, http.MethodPost, "/api/v1/notify/requeue", "boss", "pw", map[string]any{})
+	require.Equal(t, http.StatusOK, status)
+	assert.EqualValues(t, 1, body["requeued"])
+	if got := statusOf(); got["00000002"] != meta.OutboxPending || got["00000001"] != meta.OutboxPending {
+		t.Errorf("after the requeue the rows are %v, want both pending", got)
+	}
+	status, body = ssoCall(t, hs.URL, http.MethodPost, "/api/v1/notify/requeue", "boss", "pw", map[string]any{})
+	require.Equal(t, http.StatusOK, status)
+	assert.EqualValues(t, 0, body["requeued"], "nothing is dead any more")
+	wrong = apiAs(t, hs.URL, http.MethodGet, "/api/v1/notify/requeue", "boss", nil)
+	assert.Equal(t, http.StatusMethodNotAllowed, wrong.StatusCode)
+
 	// A plane without the queue: the listing answers 501 before its gate.
 	// (The test message is the emitter's, and the emitter carries its own
 	// queue — see the package's tests.)
@@ -207,6 +250,9 @@ func TestNotifyEndpoints(t *testing.T) {
 	plain := httptest.NewServer(mux)
 	t.Cleanup(plain.Close)
 	status, body = ssoCall(t, plain.URL, http.MethodGet, "/api/v1/notify", "boss", "pw", nil)
+	assert.Equal(t, http.StatusNotImplemented, status)
+	assert.Equal(t, "NO_NOTIFY", errCode(body))
+	status, body = ssoCall(t, plain.URL, http.MethodPost, "/api/v1/notify/requeue", "boss", "pw", nil)
 	assert.Equal(t, http.StatusNotImplemented, status)
 	assert.Equal(t, "NO_NOTIFY", errCode(body))
 }

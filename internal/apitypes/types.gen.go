@@ -1386,6 +1386,18 @@ type RepoSummary struct {
 	UpdatedAt *int64 `json:"updatedAt,omitempty"`
 }
 
+// RequeueNotificationsRequest defines model for RequeueNotificationsRequest.
+type RequeueNotificationsRequest struct {
+	// Ids The rows to send again, by id; dead ones only.
+	Ids *[]string `json:"ids,omitempty"`
+}
+
+// RequeueNotificationsResponse defines model for RequeueNotificationsResponse.
+type RequeueNotificationsResponse struct {
+	// Requeued The rows that went back to pending.
+	Requeued int32 `json:"requeued"`
+}
+
 // ResetPasswordRequest defines model for ResetPasswordRequest.
 type ResetPasswordRequest struct {
 	User string `json:"user"`
@@ -1966,6 +1978,9 @@ type AuthServiceSetMyAvatarJSONRequestBody = SetMyAvatarRequest
 
 // AdminServiceBackupMetaJSONRequestBody defines body for AdminServiceBackupMeta for application/json ContentType.
 type AdminServiceBackupMetaJSONRequestBody = BackupMetaRequest
+
+// NotifyServiceRequeueNotificationsJSONRequestBody defines body for NotifyServiceRequeueNotifications for application/json ContentType.
+type NotifyServiceRequeueNotificationsJSONRequestBody = RequeueNotificationsRequest
 
 // NotifyServiceSendTestNotificationJSONRequestBody defines body for NotifyServiceSendTestNotification for application/json ContentType.
 type NotifyServiceSendTestNotificationJSONRequestBody = SendTestNotificationRequest

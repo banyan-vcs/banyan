@@ -2733,6 +2733,69 @@
       },
       "x-banyan-tier": "gateway"
     },
+    "/api/v1/notify/requeue": {
+      "post": {
+        "operationId": "NotifyService_RequeueNotifications",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequeueNotificationsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequeueNotificationsResponse"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "FORBIDDEN: the queue is the administrators'."
+          },
+          "501": {
+            "description": "NO_NOTIFY: this deployment has no queue."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "Send dead rows back to the queue: the ones named, or every dead row when none is. A row that is not dead is left alone. A requeued row is due at once, its attempts cleared, and the day the worker gives a row starts over. Administrators only.",
+        "tags": [
+          "Notify"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
     "/api/v1/notify/test": {
       "post": {
         "operationId": "NotifyService_SendTestNotification",
@@ -9134,6 +9197,31 @@
           "id",
           "defaultBranch",
           "algorithm"
+        ],
+        "type": "object"
+      },
+      "RequeueNotificationsRequest": {
+        "properties": {
+          "ids": {
+            "description": "The rows to send again, by id; dead ones only.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "RequeueNotificationsResponse": {
+        "properties": {
+          "requeued": {
+            "description": "The rows that went back to pending.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "requeued"
         ],
         "type": "object"
       },

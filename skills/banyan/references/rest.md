@@ -25,7 +25,7 @@ Capability broadcast: wire generation, features, advertised SSH and web addresse
 Answers: `200` → `ProtoResponse`, `default` → `ErrorResponse`.
 anonymous.
 
-## Notify (2)
+## Notify (3)
 
 The queue merge-request events go through to the chat sinks.
 
@@ -34,6 +34,12 @@ The queue merge-request events go through to the chat sinks.
 The queue's recent rows, newest first. Administrators only.
 
 Parameters: `limit` (query). Answers: `200` → `ListNotificationsResponse`, `401`, `403` → `ErrorResponse`, `501`, `default` → `ErrorResponse`.
+
+### `POST /api/v1/notify/requeue` — RequeueNotifications
+
+Send dead rows back to the queue: the ones named, or every dead row when none is. A row that is not dead is left alone. A requeued row is due at once, its attempts cleared, and the day the worker gives a row starts over. Administrators only.
+
+Body: `RequeueNotificationsRequest`. Answers: `200` → `RequeueNotificationsResponse`, `401`, `403` → `ErrorResponse`, `501`, `default` → `ErrorResponse`.
 
 ### `POST /api/v1/notify/test` — SendTestNotification
 
@@ -723,4 +729,4 @@ Parameters: `repo`* (path), `branch`* (path), `sub` (query). Body: `BranchRuleWr
 
 ---
 
-104 operations.
+105 operations.

@@ -166,6 +166,47 @@ func TestOutboxStore(t *testing.T) {
 					t.Errorf("%d stray bytes read back as %d bytes, want %d: %q", len(reason), len(recent[0].LastError), len(want), recent[0].LastError)
 				}
 			}
+
+			// Dead rows go back on request: the named ones, due at once,
+			// their count and their day started over; a row that is not
+			// dead — waiting, or gone — is left alone, and so is a dead row
+			// nobody named. later dies here with a reason and a stale retry
+			// time, as a row the worker gave up on might.
+			if err := queue.FinishOutbox(ctx, "later", OutboxResult{Status: OutboxDead, Error: "230013", NextAttempt: 900, At: 440}); err != nil {
+				t.Fatalf("settle later dead once more: %v", err)
+			}
+			for _, id := range []string{"p", "q"} {
+				if err := queue.PutOutbox(ctx, OutboxItem{ID: id, Event: "test", Sink: "s", ReceiveID: "r", MsgType: "text", Payload: "{}", Created: 10}); err != nil {
+					t.Fatalf("put %s: %v", id, err)
+				}
+			}
+			if err := queue.FinishOutbox(ctx, "q", OutboxResult{Status: OutboxDead, Error: "230013", At: 450}); err != nil {
+				t.Fatalf("settle q dead: %v", err)
+			}
+			if n, err := queue.RequeueOutbox(ctx, []string{"later", "p", "a", "zzz"}, 500); err != nil || n != 1 {
+				t.Fatalf("requeue later, p, a and zzz = %d, %v; want 1", n, err)
+			}
+			if due, err = queue.DueOutbox(ctx, 500, 10); err != nil || len(due) != 2 {
+				t.Fatalf("after the requeue due = %v, %v; want p and later — q is dead and unnamed", dueIDs(due), err)
+			}
+			byID := map[string]OutboxItem{}
+			for _, it := range due {
+				byID[it.ID] = it
+			}
+			if l, p := byID["later"], byID["p"]; l.Attempts != 0 || l.Created != 500 || l.LastError != "" || l.SentAt != 0 || p.Created != 10 {
+				t.Errorf("requeued = %+v, untouched = %+v; want a clean row queued at 500 and p as it was", l, p)
+			}
+			if err := queue.FinishOutbox(ctx, "later", OutboxResult{Status: OutboxDead, Error: "230013", At: 501}); err != nil {
+				t.Fatalf("settle later again: %v", err)
+			}
+			// No id names every dead row — later and q; once they are
+			// back, none is left.
+			if n, err := queue.RequeueOutbox(ctx, nil, 600); err != nil || n != 2 {
+				t.Errorf("requeue every dead row = %d, %v; want 2", n, err)
+			}
+			if n, err := queue.RequeueOutbox(ctx, nil, 600); err != nil || n != 0 {
+				t.Errorf("requeue again = %d, %v; want 0", n, err)
+			}
 		})
 	}
 }

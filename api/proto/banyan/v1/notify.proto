@@ -58,6 +58,18 @@ message Notification {
   string last_error = 12 [json_name = "lastError", (google.api.field_behavior) = REQUIRED];
 }
 
+// RequeueNotificationsRequest: which dead rows go back. Empty ids names
+// every dead row.
+message RequeueNotificationsRequest {
+  // The rows to send again, by id; dead ones only.
+  repeated string ids = 1;
+}
+
+message RequeueNotificationsResponse {
+  // The rows that went back to pending.
+  int32 requeued = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
 // NotifyService: where merge-request events are told.
 service NotifyService {
   option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {name: "Notify", description: "The queue merge-request events go through to the chat sinks."};
@@ -86,6 +98,29 @@ service NotifyService {
   // The queue's recent rows, newest first. Administrators only.
   rpc ListNotifications(ListNotificationsRequest) returns (ListNotificationsResponse) {
     option (google.api.http) = {get: "/api/v1/notify"};
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "403"
+        value: {
+          description: "FORBIDDEN: the queue is the administrators'."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+      responses: {
+        key: "501"
+        value: {description: "NO_NOTIFY: this deployment has no queue."}
+      }
+    };
+  }
+  // Send dead rows back to the queue: the ones named, or every dead row
+  // when none is. A row that is not dead is left alone. A requeued row is
+  // due at once, its attempts cleared, and the day the worker gives a row
+  // starts over. Administrators only.
+  rpc RequeueNotifications(RequeueNotificationsRequest) returns (RequeueNotificationsResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/notify/requeue"
+      body: "*"
+    };
     option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
       responses: {
         key: "403"

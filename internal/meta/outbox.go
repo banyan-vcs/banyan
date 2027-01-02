@@ -101,6 +101,11 @@ type OutboxStore interface {
 	// RecentOutbox answers up to limit rows of any status, newest first —
 	// the operator's view of the queue (`banyan notify ls`).
 	RecentOutbox(ctx context.Context, limit int) ([]OutboxItem, error)
+	// RequeueOutbox sends dead rows back to pending — the ones named, or
+	// every dead row when ids is empty — due at once, their count cleared
+	// and their day (the worker's limit) started again from now. It answers
+	// how many went back; a row that is not dead is left alone.
+	RequeueOutbox(ctx context.Context, ids []string, now int64) (int64, error)
 }
 
 // --- memory implementation ---
@@ -199,6 +204,24 @@ func (m *MemoryMetaStore) RecentOutbox(_ context.Context, limit int) ([]OutboxIt
 	return out, nil
 }
 
+func (m *MemoryMetaStore) RequeueOutbox(_ context.Context, ids []string, now int64) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	named := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		named[id] = true
+	}
+	var n int64
+	for id, it := range m.outbox {
+		if it.Status != OutboxDead || (len(ids) > 0 && !named[id]) {
+			continue
+		}
+		it.Status, it.Attempts, it.NextAttempt, it.Created, it.SentAt, it.LastError = OutboxPending, 0, 0, now, 0, ""
+		n++
+	}
+	return n, nil
+}
+
 // clipOutboxError keeps the recorded reason inside its column as text
 // every backend takes. A cut at the width may land mid-character and the
 // provider's message may carry a stray byte; either would be refused by
@@ -283,4 +306,18 @@ func (s *SQLMetaStore) RecentOutbox(ctx context.Context, limit int) ([]OutboxIte
 		out = append(out, r.item())
 	}
 	return out, nil
+}
+
+func (s *SQLMetaStore) RequeueOutbox(ctx context.Context, ids []string, now int64) (int64, error) {
+	q := s.orm.WithContext(ctx).Model(&outboxRow{}).Where("status = ?", OutboxDead)
+	if len(ids) > 0 {
+		q = q.Where("id IN ?", ids)
+	}
+	out := q.Updates(map[string]any{
+		"status": OutboxPending, "attempts": 0, "next_attempt": 0, "created_at": now, "sent_at": 0, "last_error": "",
+	})
+	if out.Error != nil {
+		return 0, out.Error
+	}
+	return out.RowsAffected, nil
 }

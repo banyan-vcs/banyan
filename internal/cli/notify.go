@@ -1,8 +1,9 @@
 // notify.go — the notification queue's commands over the JSON API
 // (docs/client/cli.md §5c, docs/gateway/service-api.md §3.4): a test
-// message to prove the channel end to end, and what became of the recent
-// ones. The queue is the administrators' to read; the test message is
-// everybody's to send — to themselves.
+// message to prove the channel end to end, what became of the recent
+// ones, and dead rows back to the queue. The queue is the administrators'
+// to read and to resend; the test message is everybody's to send — to
+// themselves.
 package cli
 
 import (
@@ -21,14 +22,15 @@ import (
 func newNotifyCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 	parent := &cobra.Command{
 		Use:   "notify",
-		Short: "merge-request notifications: a test message to yourself, the queue's recent rows",
+		Short: "merge-request notifications: a test message to yourself, the queue's recent rows, dead rows resent",
 		RunE: familyRun(stderr,
-			"notify: want test | ls",
-			"notify: unknown subcommand %q (want test, ls)"),
+			"notify: want test | requeue | ls",
+			"notify: unknown subcommand %q (want test, requeue, ls)"),
 	}
 	parent.AddCommand(
 		newNotifyTestCmd(wsRoot, stdout, stderr),
 		newNotifyLsCmd(wsRoot, stdout, stderr),
+		newNotifyRequeueCmd(wsRoot, stdout, stderr),
 	)
 	return parent
 }
@@ -99,5 +101,45 @@ func newNotifyLsCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 		}),
 	}
 	cmd.Flags().IntVar(&limit, "limit", 50, "the most rows to list, 1 to 500")
+	return cmd
+}
+
+// newNotifyRequeueCmd is `notify requeue`: dead rows go back to the queue —
+// the rows named, or every dead row with --all. A row that is not dead is
+// left alone, so the count can be smaller than what was named. The
+// requeued row is due at once with its attempts cleared; the day the worker
+// gives a row starts over. Administrators only.
+func newNotifyRequeueCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
+	var all bool
+	cmd := &cobra.Command{
+		Use:   "requeue",
+		Short: "send dead rows again, by id or every dead row with --all (administrators)",
+		Args:  cobra.ArbitraryArgs,
+		RunE: apiRun(wsRoot, false, stdout, stderr, func(r *remote, out output, args []string) error {
+			if all && len(args) > 0 {
+				return &usageError{"notify requeue: give row ids or --all, not both"}
+			}
+			if !all && len(args) == 0 {
+				return &usageError{"notify requeue: give the rows by id (see `banyan notify ls`), or --all for every dead row"}
+			}
+			req := apitypes.RequeueNotificationsRequest{}
+			if !all {
+				req.Ids = &args
+			}
+			var res apitypes.RequeueNotificationsResponse
+			return r.callJSON(out, http.MethodPost, "/api/v1/notify/requeue", req, &res, func() {
+				if res.Requeued == 0 {
+					if all {
+						fmt.Fprintln(out.stdout, "nothing is dead")
+					} else {
+						fmt.Fprintln(out.stdout, "requeued 0: none of these rows is dead")
+					}
+					return
+				}
+				fmt.Fprintf(out.stdout, "requeued %d — due at once; `banyan notify ls` says how it goes\n", res.Requeued)
+			})
+		}),
+	}
+	cmd.Flags().BoolVar(&all, "all", false, "every dead row goes back")
 	return cmd
 }

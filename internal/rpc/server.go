@@ -104,6 +104,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/auth/sso/identities/", s.authn(s.handleSsoIdentities)) // DELETE /<provider> unbinds
 	mux.HandleFunc("/api/v1/notify", s.authn(s.handleNotifyList))                  // the notification queue's recent rows (administrators)
 	mux.HandleFunc("/api/v1/notify/test", s.authn(s.handleNotifyTest))             // queue a test message to the caller
+	mux.HandleFunc("/api/v1/notify/requeue", s.authn(s.handleNotifyRequeue))       // dead rows back to the queue (administrators)
 	mux.HandleFunc("/api/v1/me/avatar", s.authn(s.handleMyAvatar))                 // self-service avatar (the profile page's upload)
 	mux.HandleFunc("/api/v1/users/", s.authn(s.handleUserAvatar))                  // GET /api/v1/users/<name>/avatar (the console's per-name lookup)
 	mux.HandleFunc("/api/v1/diff", s.authn(s.handleDiff))                          // path diff (docs/project/roadmap.md M2)

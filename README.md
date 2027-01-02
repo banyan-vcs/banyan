@@ -153,7 +153,7 @@ docs/gateway/authorization.md §0).
 
 ## Status
 
-190 integration test functions in 13 packages drive the real git CLI
+191 integration test functions in 13 packages drive the real git CLI
 ([docs/operations/testing.md](docs/operations/testing.md)); the GitLab rows
 were verified against a real GitLab-CE as well
 ([docs/integration/gitaly-compat.md](docs/integration/gitaly-compat.md) §8).
