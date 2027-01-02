@@ -61,7 +61,7 @@ among existing platforms is in
 | [Directory timelines](docs/design/data-model.md) | any directory clones as a complete repository, `/r/{repo}/tree/{subdir}`, with its full history |
 | [GitLab on banyan storage](docs/integration/gitaly-compat.md) | the gitaly gRPC protocol, 163 of 163 RPCs; verified against a real GitLab-CE 19.5 |
 | [Review](docs/design/merge-requests.md) and [branch rules](docs/design/branch-protection.md) | merge requests with approval, discussion and inline edits; per-branch rules for direct push, deletion, force push and approvals |
-| [Access control](docs/gateway/authorization.md) | repository, directory and branch granularity; passwords, tokens, SSH keys, OAuth login, GitLab SSO |
+| [Access control](docs/gateway/authorization.md) | repository, directory and branch granularity; passwords, tokens, SSH keys, OAuth login, GitLab SSO, Feishu / Lark sign-in |
 | [Cluster](docs/storage/ha.md) | stateless gateways, one refs service, storage nodes with per-repository replication; a storage node can fail with reads and writes alive |
 | [Web tier](docs/web/web-layer.md) and [console](docs/web/console.md) | code browsing, history, diff and blame, merge requests, branch rules, members, tokens, repository import |
 | [CLI](docs/client/cli.md), [contract](api/README.md) and [agent skill](skills/README.md) | the thin-workspace CLI `banyan` (no `.git`, history stays on the server); an OpenAPI contract at `/api/v1/openapi.json`; a skill that teaches a coding agent to use it |
@@ -190,6 +190,7 @@ to do. The ones not linked above:
 | [docs/design/derived-data.md](docs/design/derived-data.md) | how answers such as log and blame are derived |
 | [docs/operations/performance.md](docs/operations/performance.md) | benchmarks, method and capacity estimates |
 | [docs/integration/gitaly-compat.md](docs/integration/gitaly-compat.md) | the gitaly protocol coverage, RPC by RPC |
+| [docs/integration/lark-integration.md](docs/integration/lark-integration.md) | Feishu / Lark sign-in, merge-request notifications and approvals from a card: the provider-side checklist, configuration, verification and troubleshooting |
 
 ## Repository layout
 

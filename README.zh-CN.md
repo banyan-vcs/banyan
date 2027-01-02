@@ -41,7 +41,7 @@
 | [目录时间线](docs/design/data-model.md) | 任意目录都能作为完整仓库克隆，`/r/{repo}/tree/{subdir}`，带完整历史 |
 | [GitLab 跑在 banyan 存储上](docs/integration/gitaly-compat.md) | gitaly gRPC 协议，163 个 RPC 全部实现；经真 GitLab-CE 19.5 验证 |
 | [评审](docs/design/merge-requests.md)与[分支规则](docs/design/branch-protection.md) | 合并请求：审批、讨论、行内编辑；按分支设直推、删除、force push 与审批规则 |
-| [访问控制](docs/gateway/authorization.md) | 仓库、目录、分支三个粒度；密码、令牌、SSH 密钥、OAuth 登录、GitLab SSO |
+| [访问控制](docs/gateway/authorization.md) | 仓库、目录、分支三个粒度；密码、令牌、SSH 密钥、OAuth 登录、GitLab SSO、飞书登录 |
 | [集群](docs/storage/ha.md) | 无状态网关、一个 refs 服务、带仓库级副本的存储节点；挂掉一个存储节点，读写照常 |
 | [web 层](docs/web/web-layer.md)与[控制台](docs/web/console.md) | 代码浏览、历史、diff 与 blame、合并请求、分支规则、成员、令牌、仓库导入 |
 | [CLI](docs/client/cli.md)、[契约](api/README.md)与[智能体 skill](skills/README.md) | 薄工作区 CLI `banyan`（没有 `.git`，历史留在服务端）；`/api/v1/openapi.json` 上的 OpenAPI 契约；教编码智能体使用它的 skill |
@@ -158,6 +158,7 @@ docs/gateway/authorization.md §0）。
 | [docs/design/derived-data.md](docs/design/derived-data.md) | log、blame 这类答案怎样推出来 |
 | [docs/operations/performance.md](docs/operations/performance.md) | 基准、方法与容量估算 |
 | [docs/integration/gitaly-compat.md](docs/integration/gitaly-compat.md) | gitaly 协议逐个 RPC 的覆盖情况 |
+| [docs/integration/lark-integration.md](docs/integration/lark-integration.md) | 飞书 / Lark 接入：登录、合并请求通知、卡片上的批准——后台清单、配置、验证与排错 |
 
 ## 代码结构
 

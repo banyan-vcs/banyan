@@ -11,7 +11,7 @@
 | `gateway/` | git 协议兼容、服务层、认证与授权 |
 | `web/` | web 层与控制面 |
 | `client/` | 命令行 |
-| `integration/` | GitLab 与 gitaly 集成 |
+| `integration/` | GitLab、gitaly、飞书 / Lark 的集成 |
 | `operations/` | demo、性能、测试 |
 | `project/` | 路线图 |
 
@@ -36,7 +36,7 @@
 |---|---|
 | [design/merge-requests.md](design/merge-requests.md) | 合并请求的流程，以及只经合并请求进入受保护分支的 merge-request-only 档 |
 | [design/branch-protection.md](design/branch-protection.md) | 一个分支谁能直推、谁能删、谁能改写、要不要审批，规则怎样沿目录向下生效 |
-| [design/subtree-parity.md](design/subtree-parity.md) | 子仓怎样获得与主仓对齐的分支与合并请求（设计稿，未实现） |
+| [design/subtree-parity.md](design/subtree-parity.md) | 子仓怎样获得与主仓对齐的分支与合并请求：六片的设计与取舍（2026-12-28 落地） |
 
 ## 部署与运维
 
@@ -60,6 +60,7 @@
 | [web/console.md](web/console.md) | `banyand console` 控制面：逻辑仓库树、继承式成员权限、控制面 API |
 | [integration/gitlab-integration.md](integration/gitlab-integration.md) | 把现有 GitLab 的存储换成 banyan：接入、验证、排查 |
 | [integration/gitaly-compat.md](integration/gitaly-compat.md) | gitaly 协议逐个 RPC 的覆盖账本、语义差异与活体实测 |
+| [integration/lark-integration.md](integration/lark-integration.md) | 把飞书 / Lark 接进 banyan：登录、合并请求通知、卡片上的批准——飞书后台清单、配置、验证、排错 |
 
 ## 参与开发
 
