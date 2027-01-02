@@ -305,7 +305,7 @@ func runAllInOne(ctx context.Context, cfg *config.Config) {
 		log.Printf("auth: enabled (%d users, %d admins)",
 			len(policy.Users), len(policy.Admins))
 	}
-	wireProviders(ctx, cfg, ms, api)
+	stopProviders := wireProviders(ctx, cfg, ms, api)
 	gw.Register(mux)
 	api.Register(mux)
 	root(mux)
@@ -331,6 +331,7 @@ func runAllInOne(ctx context.Context, cfg *config.Config) {
 	if err := serveHTTP(ctx, cfg.Listen, mux); err != nil {
 		log.Fatalf("http: %v", err)
 	}
+	stopProviders() // the card links close once the HTTP face is down
 	stopSSH()
 	if gs != nil {
 		gs.GracefulStop() // in-flight gRPC streams drain after the HTTP face

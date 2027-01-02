@@ -7,29 +7,64 @@
 package rpc
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/banyan-vcs/banyan/internal/auth"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/notify"
 )
 
-// notify queues what a handler just did to a merge request: the kind, the
-// request, who did it (read off the request), and what the message quotes
-// — the comment or the review, and the author of the comment replied to.
+// emitFor queues what a handler just did to a merge request: the kind, the
+// request, and what the message quotes — the comment or the review, and
+// the author of the comment replied to. The actor is read off the request.
 // Called after the service's own write succeeded, and never in its way: an
 // emitter that is not wired is no-op, and one that cannot queue says so in
 // the log.
-func (s *Server) notify(r *http.Request, kind, repo string, iid int64, note, replyTo string) {
-	if s.Notify == nil {
-		return
-	}
+func (s *Server) emitFor(r *http.Request, kind, repo string, iid int64, note, replyTo string) {
 	actor := "local" // the dev plane's identity, as actingUser names it
 	if s.Auth != nil {
 		actor = s.Auth.Identify(r).User
 	}
-	s.Notify.Emit(r.Context(), notify.Event{Kind: kind, Repo: repo, IID: iid, Actor: actor, Note: note, ReplyTo: replyTo})
+	s.emit(r.Context(), kind, repo, iid, actor, note, replyTo)
+}
+
+// emit queues an event for an actor the caller already knows — the
+// request's caller, or the person behind a card's button.
+func (s *Server) emit(ctx context.Context, kind, repo string, iid int64, actor, note, replyTo string) {
+	if s.Notify == nil {
+		return
+	}
+	s.Notify.Emit(ctx, notify.Event{Kind: kind, Repo: repo, IID: iid, Actor: actor, Note: note, ReplyTo: replyTo})
+}
+
+// CardApprove is the card's approve button (docs/gateway/service-api.md
+// §3.5): the person is an account by name — the long link resolved the
+// open_id — and stands behind the gate the API's own approve endpoint asks,
+// push rank at the request's anchor, before the service's approval. The
+// author's message is queued like any other; the error is worded for the
+// person who clicked.
+func (s *Server) CardApprove(ctx context.Context, user, repo string, iid int64) error {
+	_, anchor, err := s.Svc.MergeRequestTarget(ctx, repo, iid)
+	if err != nil {
+		return err
+	}
+	sub := ""
+	if !anchor.IsRoot() {
+		sub = string(anchor)
+	}
+	if s.Auth != nil && !s.Auth.CanPush(auth.Identity{User: user}, repo, sub, "") {
+		return errors.New("push permission required")
+	}
+	if err := s.Svc.ApproveMergeRequest(ctx, repo, iid, user, time.Now().Unix()); err != nil {
+		return err
+	}
+	s.emit(ctx, notify.Approved, repo, iid, user, "", "")
+	return nil
 }
 
 // replyToAuthor answers the author of the comment a reply answers; "" for

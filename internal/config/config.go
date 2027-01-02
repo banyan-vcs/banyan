@@ -214,6 +214,11 @@ type Config struct {
 		// Sinks are the chat destinations, in the order an event reaches
 		// them.
 		Sinks []NotifySink `yaml:"sinks"`
+		// CardActions puts an approve button on the group's new-request
+		// cards and starts the long link that carries the click back
+		// (docs/gateway/service-api.md §3.5): the server dials out to the
+		// provider and nothing listens. Needs an app sink.
+		CardActions bool `yaml:"card_actions"`
 		// PollIntervalSec is how often the worker looks for due messages
 		// (default 2).
 		PollIntervalSec int `yaml:"poll_interval_sec"`
@@ -784,6 +789,9 @@ func (c *Config) normalizeNotify() error {
 	if c.Notify.PollIntervalSec <= 0 {
 		c.Notify.PollIntervalSec = 2
 	}
+	if c.Notify.CardActions && len(c.Notify.Sinks) == 0 {
+		return fmt.Errorf("config: notify.card_actions needs an app sink under notify.sinks")
+	}
 	if len(c.Notify.Sinks) == 0 {
 		return nil
 	}
@@ -795,6 +803,7 @@ func (c *Config) normalizeNotify() error {
 		providers[p.ID] = true
 	}
 	names := map[string]bool{}
+	appSinks := 0
 	for i := range c.Notify.Sinks {
 		s := &c.Notify.Sinks[i]
 		switch s.Kind {
@@ -806,6 +815,7 @@ func (c *Config) normalizeNotify() error {
 			if !providers[s.Provider] {
 				return fmt.Errorf("config: notify.sinks[%d]: provider %q is not an auth.sso provider", i, s.Provider)
 			}
+			appSinks++
 		case SinkFeishuWebhook:
 			if s.Provider != "" || s.ChatID != "" {
 				return fmt.Errorf("config: notify.sinks[%d] (feishu_webhook): provider and chat_id are an app sink's — a webhook reaches its group alone", i)
@@ -827,6 +837,9 @@ func (c *Config) normalizeNotify() error {
 			return fmt.Errorf("config: notify.sinks: two sinks answer to %q (one app sink per provider, one webhook per url)", name)
 		}
 		names[name] = true
+	}
+	if c.Notify.CardActions && appSinks == 0 {
+		return fmt.Errorf("config: notify.card_actions needs an app sink (kind feishu_app): a webhook's text carries no button")
 	}
 	return nil
 }

@@ -128,8 +128,9 @@ func escape(s string) string {
 // card renders the app bot's card (the provider's 2.0 schema): the
 // request's number and title in the header, who did what, the repository
 // and the branches, the quoted note, and a button that opens the request
-// in the console.
-func card(ev Event, m meta.MergeRequestInfo, link string) string {
+// in the console — beside an approve button on the new-request card when
+// approve is on.
+func card(ev Event, m meta.MergeRequestInfo, link string, approve bool) string {
 	phrase := phrases[ev.Kind]
 	if ev.Kind == Commented && ev.ReplyTo != "" {
 		phrase = "回复了评论 / replied to a comment"
@@ -145,15 +146,21 @@ func card(ev Event, m meta.MergeRequestInfo, link string) string {
 			map[string]any{"tag": "markdown", "content": "<font color='grey'>" + escape(clip(ev.Note, noteMax)) + "</font>"},
 		)
 	}
-	elements = append(elements, map[string]any{
-		"tag":    "action",
-		"layout": "flow",
-		"actions": []any{map[string]any{
-			"tag": "button", "type": "default",
-			"text": map[string]any{"tag": "plain_text", "content": "查看 / view"},
-			"url":  link,
-		}},
-	})
+	buttons := []any{map[string]any{
+		"tag": "button", "type": "default",
+		"text": map[string]any{"tag": "plain_text", "content": "查看 / view"},
+		"url":  link,
+	}}
+	// The group's new-request card carries the approve button when the
+	// deployment runs the long link that carries the click back (§3.5).
+	if approve && ev.Kind == Created {
+		buttons = append(buttons, map[string]any{
+			"tag": "button", "type": "primary",
+			"text":  map[string]any{"tag": "plain_text", "content": "批准 / approve"},
+			"value": approveValue(m.Repo, m.IID),
+		})
+	}
+	elements = append(elements, map[string]any{"tag": "action", "layout": "flow", "actions": buttons})
 	return feishuCard(mrLabel(m)+" "+clip(m.Title, titleMax), headerColor[ev.Kind], elements)
 }
 

@@ -39,7 +39,7 @@ func wireNotify(cfg *config.Config, ms meta.MetaStore, clients *providerClients)
 		name := config.SinkName(s.Kind, s.Provider, s.URL)
 		switch s.Kind {
 		case config.SinkFeishuApp:
-			sinks = append(sinks, &notify.AppSink{Provider: s.Provider, ChatID: s.ChatID, Client: clients.feishu[s.Provider]})
+			sinks = append(sinks, &notify.AppSink{Provider: s.Provider, ChatID: s.ChatID, Client: clients.feishu[s.Provider], Actions: cfg.Notify.CardActions})
 		case config.SinkFeishuWebhook:
 			// A webhook's client carries no credential: nothing to share.
 			sinks = append(sinks, &notify.WebhookSink{ID: name, URL: s.URL, Secret: s.Secret, Client: feishu.New("", "", "")})

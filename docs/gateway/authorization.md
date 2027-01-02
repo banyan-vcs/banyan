@@ -620,6 +620,11 @@ token 两小时过期、长 1~2 KB，装不进会话的凭证位，也不该存�
   `web-session:<provider>`，域跟随账号——`is_admin` 的账号与配置文件
   `auth.admins` 点名的账号拿到 admin 域（与密码登录同一判法），其余 write；
   12 小时，令牌表里可按名吊销。`whoami` 自此带 `identities[]`。
+- **卡片回调里的人**：通知卡片的「批准」按钮点下去，长连接带回的只有 `open_id`——
+  它在该应用内指回一条绑定（§19），绑定指回账号。这一步没有任何凭证，靠的是连接
+  本身：应用凭据换来的 websocket，由本进程拨出（service-api.md §3.5）。随后的门与
+  `POST …/approve` 相同——请求所在目录的 push 权限，分支规则与成员治理照常判——
+  再走同一个 `ApproveMergeRequest`，作者不能批准自己的票。
 - **码表**：`SSO_DENIED`（401，提供方拒了 code、没说出人，或档案里的标识长过
   了账号面的列）、`SSO_UNAVAILABLE`（502，提供方没答或限流，可重试）、
   `SSO_TICKET`（400，票据无效、过期或不是这个 provider 的）、

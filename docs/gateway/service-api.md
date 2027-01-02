@@ -267,6 +267,7 @@ notify:
     - kind: feishu_webhook      # 群自定义机器人：纯文本
       url: https://open.feishu.cn/open-apis/bot/v2/hook/xxx
       secret: "..."             # 机器人开了签名校验时填
+  card_actions: true           # 新建卡片带「批准」按钮，并起长连接把点击带回来（§3.5）
   poll_interval_sec: 2          # worker 轮询间隔（缺省 2）
 ```
 
@@ -288,6 +289,22 @@ notify:
   501 `NO_NOTIFY`。webhook url 带机器人令牌，不进日志——sink 名取 url 的短摘要。
 - 排错：`banyan notify test` 给自己排一条测试卡片（没绑定答 `queued: 0`）；
   `banyan notify ls`（管理员）看最近每行的状态、次数与错误。
+
+### 3.5 卡片动作与长连接（2027-01-02 落地）
+
+`notify.card_actions: true` 时，群里的新建卡片多一个「批准」按钮，
+`value={v:1, a:"approve", repo, iid}`。点下去的回调走长连接回到 banyand：本进程用
+应用的凭据向飞书拨出一条 websocket（SDK 的长连接客户端，自动重连），监听端口为零——
+内网部署只需出站。没开就不拨。需要至少一个应用 sink（webhook 的文本带不了按钮）。
+
+- 点击：`open_id` → 这个应用上的绑定 → 账号；过与 `POST …/approve` 相同的门（请求
+  所在目录的 push 权限），再走同一个 `ApproveMergeRequest`——作者不能批准自己的票、
+  已关闭的票拒绝，作者照常收到「已批准」的私聊。每一下点都答一个 toast：成功，或是
+  拒绝的理由；没绑定的人、不认识的 value 也答 toast 而不是报错，一下点坏不了连接。
+- 启停：一体化角色里随进程起，每个应用 sink 一条；日志记 up / dropped / reconnected /
+  closed；进程退出时等它收尾（至多 5 秒）。
+- 飞书后台把应用的「事件与回调」设成「长连接」时，保存前 banyand 得在线——先起服务
+  再去保存。回调里不带任何授权：连接本身就是凭据。
 
 ## 4. Gitaly gRPC 兼容前端
 

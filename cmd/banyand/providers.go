@@ -39,17 +39,23 @@ func newProviderClients(cfg *config.Config) *providerClients {
 // clients, whatever auth mode the gateway runs: a chat sink asks for no
 // mode — a webhook reaches a group from a deployment that signs in through
 // an upstream console, or does not sign in at all. The worker drains until
-// the context ends.
-func wireProviders(ctx context.Context, cfg *config.Config, ms meta.MetaStore, api *rpc.Server) {
+// the context ends; the card links close when the returned stop is called —
+// a no-op when none were dialed.
+func wireProviders(ctx context.Context, cfg *config.Config, ms meta.MetaStore, api *rpc.Server) func() {
 	clients := newProviderClients(cfg)
 	if len(cfg.Auth.SSO) > 0 {
 		api.SSO = wireSSO(cfg, ms, clients)
 	}
+	stop := func() {}
 	if len(cfg.Notify.Sinks) > 0 {
 		// The handlers queue; the worker drains until the process ends.
 		if emitter, worker := wireNotify(cfg, ms, clients); emitter != nil {
 			api.Notify = emitter
 			go func() { _ = worker.Run(ctx) }()
+			// The long link dials out and listens for nothing; the cards'
+			// buttons answer over it until stop is called.
+			stop = startCardLinks(ctx, cfg, ms, api).close
 		}
 	}
+	return stop
 }

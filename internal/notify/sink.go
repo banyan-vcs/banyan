@@ -55,13 +55,17 @@ type AppSink struct {
 	Provider string
 	ChatID   string
 	Client   *feishu.Client
+	// Actions puts the approve button on the new-request card: only when
+	// the deployment runs the long link that carries the click back
+	// (docs/gateway/service-api.md §3.5).
+	Actions bool
 }
 
 func (s *AppSink) Name() string  { return "feishu:" + s.Provider }
 func (s *AppSink) Group() string { return s.ChatID }
 
 func (s *AppSink) Render(ev Event, m meta.MergeRequestInfo, link string) (string, string) {
-	return "interactive", card(ev, m, link)
+	return "interactive", card(ev, m, link, s.Actions)
 }
 
 // Deliver reads the receiver's kind off its id — a group chat is oc_…, a

@@ -8,7 +8,9 @@ package main
 import (
 	"context"
 	"testing"
+	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -31,9 +33,33 @@ func TestSinksWireUnderAnyAuthMode(t *testing.T) {
 	api := rpc.NewServer(ms, nil, model.SHA1)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	wireProviders(ctx, &cfg, ms, api)
+	stop := wireProviders(ctx, &cfg, ms, api)
 	require.NotNil(t, api.Notify, "the queue is wired whatever the auth mode")
 	assert.Nil(t, api.SSO, "no provider configured, no sign-in")
+	stop() // no card link was dialed: nothing to close, and nothing hangs
+}
+
+// TestWiredLinksStopWithTheirStop: with card actions on, the wiring dials
+// the app's long link, and the stop it returns is what closes it.
+func TestWiredLinksStopWithTheirStop(t *testing.T) {
+	g := newGateway(t)
+	var cfg config.Config
+	cfg.Auth.SSO = []config.SSOProvider{{ID: "feishu", Kind: "feishu", AppID: "cli_1", AppSecret: "sec", BaseURL: g.srv.URL}}
+	cfg.Notify.CardActions = true
+	cfg.Notify.Sinks = []config.NotifySink{{Kind: config.SinkFeishuApp, Provider: "feishu"}}
+	ms := meta.NewMemoryMetaStore()
+	api := rpc.NewServer(ms, nil, model.SHA1)
+	stop := wireProviders(t.Context(), &cfg, ms, api)
+	require.NotNil(t, api.Notify)
+	var conn *websocket.Conn
+	select {
+	case conn = <-g.conns:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the long link never dialed")
+	}
+	stop()
+	err := readToEnd(t, conn)
+	assert.True(t, peerWentAway(err), "the link is still up: the stop did not close it (%v)", err)
 }
 
 func TestProviderClientsAreShared(t *testing.T) {

@@ -206,6 +206,9 @@ meta: "mem"   # 本示例为 dev 姿态；生产部署删掉此行或改 postgre
 #    - kind: feishu_webhook
 #      url: https://open.feishu.cn/open-apis/bot/v2/hook/xxx
 #      secret: "change-me"
+#  card_actions: true             # 新建卡片带「批准」按钮，并起长连接把点击带回来（§3.5）：
+#                                 # 本进程向飞书拨出 websocket、不监听端口；去飞书后台把应用的
+#                                 # 「事件与回调」设成长连接之前先起服务。需要至少一个 feishu_app
 #  poll_interval_sec: 2            # worker 轮询间隔；瞬态失败 30s 起倍增退避、封顶 10 分钟，入队满一天仍失败转 dead
 
 # --- 存储寻址模式（docs/storage/storage.md §6；缺省 named） ---

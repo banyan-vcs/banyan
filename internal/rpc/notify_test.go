@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/banyan-vcs/banyan/internal/auth"
 	"github.com/banyan-vcs/banyan/internal/feishu"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/notify"
@@ -208,6 +210,58 @@ func TestNotifyEndpoints(t *testing.T) {
 	assert.Equal(t, http.StatusNotImplemented, status)
 	assert.Equal(t, "NO_NOTIFY", errCode(body))
 }
+
+// TestCardApprove: the card's approve button stands behind the API's own
+// gate and approves through the service — the author's message is queued
+// like any other; the author's own click, a click on a closed request and a
+// click by someone without push rank each answer the reason, and queue
+// nothing.
+func TestCardApprove(t *testing.T) {
+	s, ms, hs := newAuthStack(t)
+	wireNotify(t, s, ms)
+	seedMergeRequestRepo(t, s, hs.URL) // alice's !1
+	ctx := t.Context()
+	var store meta.MergeRequestStore = ms
+
+	require.NoError(t, s.CardApprove(ctx, "bob", "r", 1))
+	if who, err := store.ListApprovals(ctx, "r", 1); err != nil || !slices.Equal(who, []string{"bob"}) {
+		t.Errorf("approvals = %v, %v; want bob", who, err)
+	}
+	assert.Equal(t, []string{"mr.created feishu:feishu→oc_team", "mr.approved feishu:feishu→ou_alice"}, queued(t, hs.URL))
+
+	// The author, a closed request, and a stranger to the repository.
+	err := s.CardApprove(ctx, "alice", "r", 1)
+	require.ErrorContains(t, err, "cannot approve")
+	if _, err := s.Svc.CloseMergeRequest(ctx, "r", 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	err = s.CardApprove(ctx, "bob", "r", 1)
+	require.ErrorContains(t, err, "!1 is closed")
+	inner := s.Auth
+	s.Auth = denyPush{inner}
+	err = s.CardApprove(ctx, "bob", "r", 1)
+	require.EqualError(t, err, "push permission required")
+	s.Auth = inner
+	err = s.CardApprove(ctx, "bob", "r", 99)
+	require.ErrorIs(t, err, meta.ErrMergeRequestUnknown)
+	assert.Len(t, queued(t, hs.URL), 2, "a refused click queues nothing")
+
+	// Without an emitter the approval still lands; the message is what
+	// goes missing.
+	s.Notify = nil
+	if _, err := s.Svc.ReopenMergeRequest(ctx, "r", 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	require.NoError(t, s.CardApprove(ctx, "boss", "r", 1))
+	if n := len(queued(t, hs.URL)); n != 2 {
+		t.Errorf("unwired, the queue grew to %d", n)
+	}
+}
+
+// denyPush is the policy of a repository the user may not write to.
+type denyPush struct{ auth.Service }
+
+func (d denyPush) CanPush(auth.Identity, string, string, string) bool { return false }
 
 // noOutbox hides the plane's queue from the server.
 type noOutbox struct{ meta.MetaStore }
