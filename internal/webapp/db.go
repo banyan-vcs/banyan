@@ -193,10 +193,6 @@ func OpenDB(spec string) (*DB, error) {
 
 func (w *DB) Close() error { return w.db.Close() }
 
-// webSteps is the web tier's migration history (ledger: web_migrations —
-// its own table because this database may be the SAME file as the
-// metadata plane's). Same posture as the metadata plane: replayable steps,
-// fresh databases get the latest shape in 0001.
 // webTablesUp is step 0001 (and the table half of the baseline snapshot).
 func webTablesUp(q ddl.Q) error {
 	for _, stmt := range webTableDDL() {
