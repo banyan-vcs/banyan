@@ -1,18 +1,22 @@
 // ProfilePage.tsx — the settings area's Profile section (/settings/profile):
 // the appearance section (the theme lives here now — the three states are
 // explicit choices, no cycling), the language section (the bilingual
-// console's other three-state control: auto / 中文 / English), and the
-// password change (server-managed accounts; config-file accounts get the
-// explaining refusal). The account's credentials live in their own
-// sections — SSH Keys and Access Tokens — behind the settings sidebar.
-// Everything here is per-user, never repo-scoped.
+// console's other three-state control: auto / 中文 / English), the linked
+// external identities, and the password change (server-managed accounts;
+// config-file accounts get the explaining refusal). The account's
+// credentials live in their own sections — SSH Keys and Access Tokens —
+// behind the settings sidebar. Everything here is per-user, never
+// repo-scoped.
 import { queryKeys } from "../api/queryKeys";
 import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import { changePassword, getUserAvatar, putMyAvatar } from "../api/users";
+import { api, BASE_URL } from "../api/client";
 import { useLocale, useT, type Locale, type LocaleChoice } from "../i18n";
 import { effectiveDark, setTheme, storedTheme, type ThemeChoice } from "../theme";
 import { useSession } from "../session";
+import { useMode } from "../mode";
 import { Avatar } from "../components/Avatar";
 import { ErrorBox } from "../components/ui";
 import { PRESET_AVATARS } from "../components/presetAvatars";
@@ -216,6 +220,80 @@ export function AvatarSection(): ReactNode {
   );
 }
 
+/** LinkedAccountsSection: the identity providers the gateway fronts (the
+ * feishu entries of /api/mode). A bound one shows the provider's name for
+ * the person and an unbind button — the gateway's DELETE, with the
+ * session's own credential; an unbound one links to /api/auth/<id>/link,
+ * the authorization round trip whose callback joins the person to this
+ * account (docs/web/web-layer.md §2a). That callback lands back here with
+ * ?sso=linked|taken|failed|signin: said once, then wiped off the URL.
+ * Exported for its test. */
+export function LinkedAccountsSection(): ReactNode {
+  const t = useT();
+  const { info: session } = useSession();
+  const mode = useMode();
+  const qc = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  const providers = mode.providers.filter((p) => p.kind === "feishu");
+  const [error, onError, clearError, setError] = useMutationError();
+  const [notice, setNotice] = useState<string | null>(null);
+  const outcome = params.get("sso");
+  useEffect(() => {
+    if (!outcome) return;
+    clearError();
+    setNotice(null);
+    if (outcome === "linked") setNotice(t("the identity is linked to this account."));
+    else if (outcome === "taken") setError(t("that identity belongs to another account already."));
+    else if (outcome === "signin") setError(t("the session that started the linking is gone — sign in and try again."));
+    else setError(t("the linking did not go through — try again."));
+    // Wiped off the URL once said: a refresh does not say it again.
+    params.delete("sso");
+    setParams(params, { replace: true });
+  }, [outcome, params, setParams, t, clearError, setError]);
+  const unbind = useMutation({
+    mutationFn: (provider: string) =>
+      api(`/api/v1/auth/sso/identities/${encodeURIComponent(provider)}`, { method: "DELETE" }),
+    onSuccess: () => {
+      clearError();
+      qc.invalidateQueries({ queryKey: queryKeys.session });
+    },
+    onError,
+  });
+  if (providers.length === 0) return null;
+  return (
+    <section>
+      <h2>{t("Linked accounts")}</h2>
+      <p className="muted">
+        {t("sign in with an external identity instead of a password; one account holds one identity per provider.")}
+      </p>
+      {notice && <div className="ok-box">{notice}</div>}
+      {error && <ErrorBox error={error} raw />}
+      <ul className="linked-list">
+        {providers.map((p) => {
+          const bound = session?.identities?.find((i) => i.provider === p.id);
+          return (
+            <li key={p.id}>
+              <span className="linked-provider">{p.label}</span>
+              {bound ? (
+                <>
+                  <span className="muted">{t("linked as {0}", bound.name || "?")}</span>
+                  <button className="btn ghost" disabled={unbind.isPending} onClick={() => unbind.mutate(p.id)}>
+                    {t("unlink")}
+                  </button>
+                </>
+              ) : (
+                <a className="btn" href={`${BASE_URL}api/auth/${encodeURIComponent(p.id)}/link`}>
+                  {t("link {0}", p.label)}
+                </a>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 /** PasswordSection: the server-managed account's self-service. The current
  * credential is re-verified server-side; config-file accounts answer with
  * the explaining refusal (their passwords are not managed here). On
@@ -279,6 +357,7 @@ export function ProfilePage(): ReactNode {
       <AvatarSection />
       <AppearanceSection />
       <LanguageSection />
+      <LinkedAccountsSection />
       <PasswordSection />
     </>
   );

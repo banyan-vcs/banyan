@@ -9,6 +9,9 @@ export interface SessionInfo {
   sso: boolean;
   mustChange?: boolean; // the admin-reset fence: choose a new password first
   provider?: { id: string; kind: string };
+  // the external identities bound to the account (present for a local or a
+  // feishu session); the profile page lists them
+  identities?: { provider: string; name: string; linkedAt: number }[];
 }
 
 interface SessionState {

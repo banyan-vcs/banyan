@@ -113,6 +113,11 @@ gateway，会话用的是 gateway 签的 banyan 令牌**。
   调用都不要会话，所以只收 `Content-Type: application/json` 的体（其余 415）：
   浏览器的表单发不出 JSON，别的站点的页面就替浏览器说不了话。行过期即删，
   没人回来取的在进程启动时清一遍。
+- **个人设置页**（SPA）：`/settings/profile` 的「关联账号」区按 `/api/mode` 里
+  kind 为 feishu 的 provider 逐行列出——会话的 `identities[]` 里有它就显示
+  "已关联：<名字>"与「解除关联」（`DELETE /api/v1/auth/sso/identities/<id>`，
+  之后重取会话）；没有就是一个「关联 <provider>」链接，整页跳去
+  `/api/auth/<id>/link`。回调带回的 `?sso=` 结果说一次就从 URL 擦掉。
 
 ## 3. 档位（profile）
 

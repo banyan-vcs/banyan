@@ -1498,6 +1498,14 @@ button.link {
 /* the profile page's avatar row */
 .avatar-row { display: flex; align-items: center; gap: 12px; margin: 8px 0; }
 
+/* the profile page's linked external identities: one row per provider —
+   its name, the person it is bound to (or the link button), the unbind */
+.linked-list { list-style: none; margin: 8px 0; padding: 0; max-width: 620px; }
+.linked-list li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.linked-list li:last-child { border-bottom: 0; }
+.linked-provider { font-weight: 600; min-width: 8em; }
+.linked-list .btn { margin-left: auto; }
+
 /* the preset gallery (the visual design's avatar spec, screen 01): 24 flat
    cartoon faces under the upload row — one face at a time, the same wire
    an upload rides. The selected swatch wears the control border and the

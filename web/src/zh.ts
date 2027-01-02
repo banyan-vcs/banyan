@@ -458,6 +458,16 @@ export const zh: Record<string, string> = {
   // ProfilePage.tsx
   "Appearance": "外观",
   "Password": "密码",
+  "Linked accounts": "关联账号",
+  "sign in with an external identity instead of a password; one account holds one identity per provider.":
+    "用外部身份代替密码登录；每个提供方至多关联一个身份。",
+  "linked as {0}": "已关联：{0}",
+  unlink: "解除关联",
+  "link {0}": "关联 {0}",
+  "the identity is linked to this account.": "已关联到当前账号。",
+  "that identity belongs to another account already.": "这个身份已关联到别的账号。",
+  "the linking did not go through — try again.": "关联没有完成，请重试。",
+  "the session that started the linking is gone — sign in and try again.": "发起关联的会话已失效，请重新登录后再试。",
   "changing the password ends this session — log in again with the new one.":
     "修改密码将结束本次会话——请用新密码重新登录。",
   "password changed — log in again.": "密码已修改——请重新登录。",
