@@ -34,9 +34,10 @@ import (
 // each time.
 const providerCacheTTL = 30 * time.Second
 
-// roundTripTTL is how long one sign-in round trip may take: the state the
-// browser left with, and the ticket a person nobody is bound to came back
-// with, are both kept this long and no longer.
+// roundTripTTL is how long one sign-in round trip may take, whoever the
+// provider: the state the browser left with, and the ticket a person
+// nobody is bound to came back with, are both kept this long and no
+// longer.
 const roundTripTTL = 10 * time.Minute
 
 // providerCache is the last listing, kept through a failed refresh. The

@@ -285,7 +285,7 @@ func (s *Server) handleOAuthStart(w http.ResponseWriter, r *http.Request, id str
 		return
 	}
 	state := randomHex(16)
-	if state == "" || s.opts.DB.PutOAuthState(state, OAuthState{ProviderID: p.ID}, 10*time.Minute) != nil {
+	if state == "" || s.opts.DB.PutOAuthState(state, OAuthState{ProviderID: p.ID}, roundTripTTL) != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not start the login flow"})
 		return
 	}
