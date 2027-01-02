@@ -41,8 +41,40 @@ func metaIndexesUp(q ddl.Q) error {
 		return err
 	}
 	// ListMergeRequests(repo, state) filters and orders by IID.
-	return q.EnsureIndex("idx_merge_requests_state",
-		"CREATE INDEX idx_merge_requests_state ON merge_requests(repo, state, iid)")
+	if err := q.EnsureIndex("idx_merge_requests_state",
+		"CREATE INDEX idx_merge_requests_state ON merge_requests(repo, state, iid)"); err != nil {
+		return err
+	}
+	// Step 0022's lookups and step 0023's due scan: the steps' own closures,
+	// so the two tracks cannot drift.
+	if err := identitiesIndexes(q); err != nil {
+		return err
+	}
+	return notifyOutboxIndex(q)
+}
+
+// identitiesIndexes are the identities table's lookups — by account, and by
+// the app's address — and the one binding per account per provider: the
+// unique index is the rule when two requests pass the service's checks at
+// once. Step 0022 and the baseline both run them.
+func identitiesIndexes(q ddl.Q) error {
+	if err := q.EnsureIndex("idx_identities_user",
+		"CREATE INDEX idx_identities_user ON identities(username)"); err != nil {
+		return err
+	}
+	if err := q.EnsureIndex("idx_identities_open",
+		"CREATE INDEX idx_identities_open ON identities(provider, open_id)"); err != nil {
+		return err
+	}
+	return q.EnsureIndex("idx_identities_account",
+		"CREATE UNIQUE INDEX idx_identities_account ON identities(provider, username)")
+}
+
+// notifyOutboxIndex is the index the worker's due scan reads. Step 0023 and
+// the baseline both run it.
+func notifyOutboxIndex(q ddl.Q) error {
+	return q.EnsureIndex("idx_notify_outbox_due",
+		"CREATE INDEX idx_notify_outbox_due ON notify_outbox(status, next_attempt)")
 }
 
 // metaBaseline is the authoritative full shape for FRESH databases — tables
@@ -210,6 +242,34 @@ var metaSteps = []ddl.Step{
 	// anchor both its branches are read at. Fresh databases carry the column
 	// from 0001's living DDL; rows predating it take the default, the root.
 	{Name: "0021-merge-request-anchor", Up: mergeRequestAnchorUp},
+	// The external identities and the notification outbox
+	// (docs/design/data-model.md §19, §20). Fresh databases carry both from
+	// 0001's living DDL; the steps create them for deployments that predate
+	// them, with the same index guards the baseline track runs.
+	{Name: "0022-identities", Up: identitiesUp},
+	{Name: "0023-notification-outbox", Up: notifyOutboxUp},
+}
+
+// identitiesUp is step 0022: the identities table, its two lookup indexes
+// and the one that keeps an account to one binding per provider.
+func identitiesUp(q ddl.Q) error {
+	for _, stmt := range identitiesDDL(q.Dialect()) {
+		if err := q.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return identitiesIndexes(q)
+}
+
+// notifyOutboxUp is step 0023: the outbox table and the index the worker's
+// due scan reads.
+func notifyOutboxUp(q ddl.Q) error {
+	for _, stmt := range notifyOutboxDDL(q.Dialect()) {
+		if err := q.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return notifyOutboxIndex(q)
 }
 
 // mergeRequestAnchorUp is step 0021: merge_requests.anchor, defaulting to the
@@ -400,5 +460,5 @@ func tableDDL(dialect string) []string {
 	default:
 		base = ddlSQLite()
 	}
-	return append(append(append(append(append(append(append(append(base, tokensDDL(dialect), subtreeRulesDDL(dialect)), mergeRequestsDDL(dialect)...), branchRulesDDL(dialect)...), mergeRequestCommentsDDL(dialect)...), groupsDDL(dialect)...), membersDDL(dialect)...), sshKeysDDL(dialect)...), usersDDL(dialect)...)
+	return append(append(append(append(append(append(append(append(append(append(base, tokensDDL(dialect), subtreeRulesDDL(dialect)), mergeRequestsDDL(dialect)...), branchRulesDDL(dialect)...), mergeRequestCommentsDDL(dialect)...), groupsDDL(dialect)...), membersDDL(dialect)...), sshKeysDDL(dialect)...), usersDDL(dialect)...), identitiesDDL(dialect)...), notifyOutboxDDL(dialect)...)
 }

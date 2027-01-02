@@ -546,6 +546,54 @@ PRIMARY KEY(username)
 	}
 }
 
+// identitiesDDL is the external-identity table (docs/design/data-model.md
+// §19): one row per provider and stable id. The key's two VARCHARs are
+// sized into one MySQL index entry (64 + 126 = 190 characters).
+func identitiesDDL(dialect string) []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS identities(
+provider     ` + idCol(dialect, 64) + ` NOT NULL,
+external_id  ` + idCol(dialect, 126) + ` NOT NULL,
+username     ` + nameCol(dialect) + ` NOT NULL,
+open_id      ` + idCol(dialect, 128) + ` NOT NULL DEFAULT '',
+display_name ` + nameCol(dialect) + ` NOT NULL DEFAULT '',
+created_at   BIGINT NOT NULL,
+updated_at   BIGINT NOT NULL,
+PRIMARY KEY(provider, external_id)
+)`,
+	}
+}
+
+// notifyOutboxDDL is the notification outbox (docs/design/data-model.md
+// §20). Payload is the message as its sink sends it, rendered before the
+// row is queued; MySQL's TEXT would cap it below what a message may
+// carry, so it takes MEDIUMTEXT there. The two time columns default to 0:
+// due at once, created by a caller that does not say when.
+func notifyOutboxDDL(dialect string) []string {
+	payload := "TEXT"
+	if dialect == "mysql" {
+		payload = "MEDIUMTEXT"
+	}
+	return []string{
+		`CREATE TABLE IF NOT EXISTS notify_outbox(
+id            ` + idCol(dialect, 32) + ` NOT NULL PRIMARY KEY,
+event         ` + idCol(dialect, 32) + ` NOT NULL,
+repo          ` + nameCol(dialect) + ` NOT NULL DEFAULT '',
+iid           BIGINT NOT NULL DEFAULT 0,
+sink          ` + idCol(dialect, 64) + ` NOT NULL,
+receive_id    ` + idCol(dialect, 128) + ` NOT NULL,
+msg_type      ` + idCol(dialect, 16) + ` NOT NULL,
+payload       ` + payload + ` NOT NULL,
+attempts      INTEGER NOT NULL DEFAULT 0,
+next_attempt  BIGINT NOT NULL DEFAULT 0,
+created_at    BIGINT NOT NULL DEFAULT 0,
+sent_at       BIGINT NOT NULL DEFAULT 0,
+status        ` + idCol(dialect, 16) + ` NOT NULL,
+last_error    ` + idCol(dialect, 512) + ` NOT NULL DEFAULT ''
+)`,
+	}
+}
+
 // nameCol/titleCol/shortCol spell the sized string columns per dialect —
 // MySQL cannot DEFAULT a TEXT column and keeps index-width-friendly
 // VARCHARs; the others take TEXT.
@@ -568,6 +616,15 @@ func shortCol(dialect string) string {
 		return "TEXT"
 	}
 	return "VARCHAR(16)"
+}
+
+// idCol spells a key or code column: TEXT on SQLite, a sized VARCHAR
+// elsewhere. The caller adds NOT NULL and any default.
+func idCol(dialect string, size int) string {
+	if dialect == "sqlite" {
+		return "TEXT"
+	}
+	return "VARCHAR(" + strconv.Itoa(size) + ")"
 }
 
 // anchorCol spells the branch rule's anchor column. MySQL's InnoDB caps an

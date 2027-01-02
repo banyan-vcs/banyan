@@ -451,6 +451,7 @@ var repoKeyedTables = []string{
 	"repo_blobs", "subtree_rules",
 	"merge_requests", "merge_request_comments", "merge_request_approvals",
 	"branch_rules", "repo_group_labels", "repo_members",
+	"notify_outbox",
 }
 
 // RenameRepo moves every repo-keyed row in one transaction (docs/storage/storage.md §6).

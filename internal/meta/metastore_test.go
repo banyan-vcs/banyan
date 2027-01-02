@@ -109,6 +109,7 @@ func dropAllTables(t *testing.T, s *SQLMetaStore) {
 		"objects", "pack_nodes", "packs", "timelines", "repos", "tokens",
 		"subtree_rules", "meta_migrations",
 		"ssh_keys", "repo_group_members", "repo_members", "repo_group_labels", "repo_groups", "users",
+		"identities", "notify_outbox",
 	} {
 		if _, err := s.db.Exec("DROP TABLE IF EXISTS " + table); err != nil {
 			t.Fatalf("drop %s: %v", table, err)

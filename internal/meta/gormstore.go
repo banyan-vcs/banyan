@@ -347,6 +347,57 @@ type userRow struct {
 
 func (userRow) TableName() string { return "users" }
 
+// identityRow is the external-identity table's row (docs/design/data-model.md
+// §19). The key is the pair: one row per person per provider, whatever
+// address they last logged in with.
+type identityRow struct {
+	Provider    string `gorm:"column:provider;primaryKey"`
+	ExternalID  string `gorm:"column:external_id;primaryKey"`
+	Username    string `gorm:"column:username;not null"`
+	OpenID      string `gorm:"column:open_id;not null;default:''"`
+	DisplayName string `gorm:"column:display_name;not null;default:''"`
+	CreatedAt   int64  `gorm:"column:created_at;not null"`
+	UpdatedAt   int64  `gorm:"column:updated_at;not null"`
+}
+
+func (identityRow) TableName() string { return "identities" }
+
+func (r identityRow) identity() Identity {
+	return Identity{
+		Provider: r.Provider, ExternalID: r.ExternalID, User: r.Username,
+		OpenID: r.OpenID, Name: r.DisplayName, Created: r.CreatedAt, Updated: r.UpdatedAt,
+	}
+}
+
+// outboxRow is one queued notification (docs/design/data-model.md §20): the
+// message as its sink sends it, and the bookkeeping of its attempts.
+type outboxRow struct {
+	ID          string `gorm:"column:id;primaryKey"`
+	Event       string `gorm:"column:event;not null"`
+	Repo        string `gorm:"column:repo;not null;default:''"`
+	IID         int64  `gorm:"column:iid;not null;default:0"`
+	Sink        string `gorm:"column:sink;not null"`
+	ReceiveID   string `gorm:"column:receive_id;not null"`
+	MsgType     string `gorm:"column:msg_type;not null"`
+	Payload     string `gorm:"column:payload;not null"`
+	Attempts    int    `gorm:"column:attempts;not null;default:0"`
+	NextAttempt int64  `gorm:"column:next_attempt;not null;default:0"`
+	CreatedAt   int64  `gorm:"column:created_at;not null;default:0"`
+	SentAt      int64  `gorm:"column:sent_at;not null;default:0"`
+	Status      string `gorm:"column:status;not null"`
+	LastError   string `gorm:"column:last_error;not null;default:''"`
+}
+
+func (outboxRow) TableName() string { return "notify_outbox" }
+
+func (r outboxRow) item() OutboxItem {
+	return OutboxItem{
+		ID: r.ID, Event: r.Event, Repo: r.Repo, IID: r.IID, Sink: r.Sink, ReceiveID: r.ReceiveID,
+		MsgType: r.MsgType, Payload: r.Payload, Attempts: r.Attempts, NextAttempt: r.NextAttempt,
+		Created: r.CreatedAt, SentAt: r.SentAt, Status: r.Status, LastError: r.LastError,
+	}
+}
+
 // --- open path ---
 
 // gormOpen mounts GORM on the existing pool (one pool, two query surfaces).

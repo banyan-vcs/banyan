@@ -46,6 +46,8 @@ type MemoryMetaStore struct {
 	repoMembers               map[string]map[string]*Member                       // repo → user → direct member
 	sshKeys                   map[string]*SSHKey                                  // fingerprint → user key (§17)
 	users                     map[string]*User                                    // name → account (§18)
+	identities                map[string]*Identity                                // provider\x00external id → binding (§19)
+	outbox                    map[string]*OutboxItem                              // id → queued notification (§20)
 }
 
 func NewMemoryMetaStore() *MemoryMetaStore {
@@ -77,6 +79,8 @@ func NewMemoryMetaStore() *MemoryMetaStore {
 		sshKeys:                   map[string]*SSHKey{},
 		users:                     map[string]*User{},
 		repoGroups:                map[string]string{},
+		identities:                map[string]*Identity{},
+		outbox:                    map[string]*OutboxItem{},
 	}
 }
 
@@ -339,6 +343,13 @@ func (m *MemoryMetaStore) moveRepoRows(from, to string) {
 		m.repoMembers[to] = members
 		delete(m.repoMembers, from)
 	}
+	// Queued notifications name their repository so a later lookup finds
+	// them; the message inside was rendered at enqueue time and stays.
+	for _, it := range m.outbox {
+		if it.Repo == from {
+			it.Repo = to
+		}
+	}
 }
 
 // dropRepoRows removes what moveRepoRows carries. Callers hold m.mu.
@@ -355,6 +366,11 @@ func (m *MemoryMetaStore) dropRepoRows(repo string) {
 	delete(m.branchRules, repo)
 	delete(m.repoGroups, repo)
 	delete(m.repoMembers, repo)
+	for id, it := range m.outbox {
+		if it.Repo == repo {
+			delete(m.outbox, id)
+		}
+	}
 }
 
 func (m *MemoryMetaStore) ListRepos(_ context.Context) ([]RepoInfo, error) {

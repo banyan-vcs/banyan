@@ -8,8 +8,31 @@ package meta
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
+
+// TestValidUserName: the one rule for an account's name, whoever writes
+// it — the stores answer it, and a login narrows it (internal/sso).
+func TestValidUserName(t *testing.T) {
+	for _, name := range []string{"a", "alice", "Zhang!", strings.Repeat("a", MaxUserName), "张三", "a..b", "Alice"} {
+		if err := ValidUserName(name); err != nil {
+			t.Errorf("ValidUserName(%q) = %v, want nil", name, err)
+		}
+	}
+	for _, name := range []string{"", strings.Repeat("a", MaxUserName+1), "a b", "a\tb", "a\nb"} {
+		if err := ValidUserName(name); !errors.Is(err, ErrUserInvalid) {
+			t.Errorf("ValidUserName(%q) = %v, want ErrUserInvalid", name, err)
+		}
+	}
+	// The stores answer by it.
+	m := NewMemoryMetaStore()
+	for _, name := range []string{"a b", strings.Repeat("a", MaxUserName+1)} {
+		if err := m.CreateUser(context.Background(), User{Name: name, Password: "h"}); !errors.Is(err, ErrUserInvalid) {
+			t.Errorf("create %q = %v, want ErrUserInvalid", name, err)
+		}
+	}
+}
 
 func TestUserStoreConformance(t *testing.T) {
 	for name, o := range metaOpeners() {
@@ -78,6 +101,22 @@ func TestUserStoreConformance(t *testing.T) {
 			}
 			if err := us.PutUser(ctx, User{Name: "x"}); !errors.Is(err, ErrUserInvalid) {
 				t.Fatalf("missing hash must bounce: %v", err)
+			}
+
+			// --- the insert-only door: a new name goes in, a taken name
+			// bounces and leaves the account as it was ---
+			if err := us.CreateUser(ctx, User{Name: "bob", Password: "h5", CreatedAt: 5}); err != nil {
+				t.Fatalf("create bob: %v", err)
+			}
+			err = us.CreateUser(ctx, User{Name: "alice", Password: "h5", CreatedAt: 5})
+			if !errors.Is(err, ErrUserExists) {
+				t.Fatalf("a taken name must bounce: %v", err)
+			}
+			if alice, err = us.UserByName(ctx, "alice"); err != nil || alice.Password != "h4" {
+				t.Fatalf("the refused create rewrote alice: %+v err=%v", alice, err)
+			}
+			if err := us.CreateUser(ctx, User{Name: "a b", Password: "h"}); !errors.Is(err, ErrUserInvalid) {
+				t.Fatalf("create validates like put: %v", err)
 			}
 		})
 	}

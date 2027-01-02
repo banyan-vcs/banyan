@@ -22,7 +22,7 @@ func TestRowModelsMatchSchema(t *testing.T) {
 		repoRow{}, timelineRow{}, packRow{}, packNodeRow{}, objectRow{}, placementRow{},
 		hookRow{}, repoBlobRow{}, repoPoolRow{}, renameFenceRow{}, tokenRow{}, subtreeRuleRow{},
 		mergeRequestRow{}, mergeRequestApprovalRow{}, branchRuleRow{}, mergeRequestCommentRow{}, groupRow{}, repoGroupRow{}, groupMemberRow{}, repoMemberRow{},
-		sshKeyRow{}, userRow{},
+		sshKeyRow{}, userRow{}, identityRow{}, outboxRow{},
 	); err != nil {
 		t.Fatal(err)
 	}

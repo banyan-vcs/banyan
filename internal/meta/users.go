@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -37,26 +38,48 @@ type User struct {
 	CreatedAt          int64  `json:"createdAt" gorm:"column:created_at;not null"`
 }
 
-// UserStore manages the account table. Creating or re-seeding an account
-// is an upsert (bootstrap, password change); there is no delete — the
-// table's writers are bootstrap and self-service, not user administration.
+// UserStore manages the account table. Re-seeding an account is an upsert
+// (bootstrap, password change); there is no delete — the table's writers
+// are bootstrap, self-service and the first-login door, not user
+// administration.
 type UserStore interface {
 	// PutUser stores one account (upsert by name).
 	PutUser(ctx context.Context, u User) error
+	// CreateUser stores an account that must not exist yet (ErrUserExists
+	// when it does): the insert-only door a first login goes through, so
+	// two people never share one account by picking the same name.
+	CreateUser(ctx context.Context, u User) error
 	// UserByName answers one account (ErrUserUnknown).
 	UserByName(ctx context.Context, name string) (User, error)
 	// Users answers every account, name-sorted.
 	Users(ctx context.Context) ([]User, error)
 }
 
+// ErrUserExists is CreateUser's refusal: the name is already an account.
+var ErrUserExists = errors.New("user exists")
+
 // MaxAvatarURL bounds the avatar string: the MySQL column is a sized
 // VARCHAR (TEXT cannot DEFAULT there), so the cap is one number every
 // backend shares — 4000 chars of data: URL is a crisp 64px round-trip.
 const MaxAvatarURL = 4000
 
+// MaxUserName bounds an account's name: 64 bytes, the column's width on
+// every backend.
+const MaxUserName = 64
+
+// ValidUserName is what an account's name must be, whoever writes it: not
+// empty, no whitespace, at most MaxUserName bytes. A name a person chooses
+// at a login is held to less — a subset of this (internal/sso).
+func ValidUserName(name string) error {
+	if name == "" || len(name) > MaxUserName || strings.ContainsAny(name, " \t\n") {
+		return fmt.Errorf("%w: name required, no whitespace, at most %d bytes", ErrUserInvalid, MaxUserName)
+	}
+	return nil
+}
+
 func userValid(u User) error {
-	if u.Name == "" || len(u.Name) > 64 || strings.ContainsAny(u.Name, " \t\n") {
-		return fmt.Errorf("%w: name required, no whitespace, at most 64 bytes", ErrUserInvalid)
+	if err := ValidUserName(u.Name); err != nil {
+		return err
 	}
 	if u.Password == "" {
 		return fmt.Errorf("%w: password hash required", ErrUserInvalid)
@@ -77,6 +100,20 @@ func (m *MemoryMetaStore) PutUser(_ context.Context, u User) error {
 	defer m.mu.Unlock()
 	if err := userValid(u); err != nil {
 		return err
+	}
+	c := u
+	m.users[u.Name] = &c
+	return nil
+}
+
+func (m *MemoryMetaStore) CreateUser(_ context.Context, u User) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := userValid(u); err != nil {
+		return err
+	}
+	if _, exists := m.users[u.Name]; exists {
+		return fmt.Errorf("%w: %s", ErrUserExists, u.Name)
 	}
 	c := u
 	m.users[u.Name] = &c
@@ -109,6 +146,26 @@ func (s *SQLMetaStore) PutUser(ctx context.Context, u User) error {
 	if err := userValid(u); err != nil {
 		return err
 	}
+	row := userRowOf(u)
+	return s.orm.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
+}
+
+func (s *SQLMetaStore) CreateUser(ctx context.Context, u User) error {
+	if err := userValid(u); err != nil {
+		return err
+	}
+	// No OnConflict here on purpose: a second account of the same name is
+	// an error, never a rewrite of the first one's password.
+	row := userRowOf(u)
+	err := s.orm.WithContext(ctx).Create(&row).Error
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return fmt.Errorf("%w: %s", ErrUserExists, u.Name)
+	}
+	return err
+}
+
+// userRowOf spells one account as its table row.
+func userRowOf(u User) userRow {
 	row := userRow{Name: u.Name, Password: u.Password, AvatarURL: u.AvatarURL, CreatedAt: u.CreatedAt}
 	if u.Admin {
 		row.Admin = 1
@@ -116,7 +173,7 @@ func (s *SQLMetaStore) PutUser(ctx context.Context, u User) error {
 	if u.MustChangePassword {
 		row.MustChange = 1
 	}
-	return s.orm.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
+	return row
 }
 
 func (s *SQLMetaStore) UserByName(ctx context.Context, name string) (User, error) {
