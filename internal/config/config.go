@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -31,26 +32,33 @@ type OAuthProvider struct {
 }
 
 // SSOProvider is one identity provider under auth.sso
-// (docs/gateway/authorization.md §8g): a Feishu app whose sign-in binds
-// people to banyan accounts.
+// (docs/gateway/authorization.md §8g): a Feishu or a WeCom app whose
+// sign-in binds people to banyan accounts.
 type SSOProvider struct {
-	ID        string `yaml:"id"`   // defaults to the kind
-	Kind      string `yaml:"kind"` // feishu
-	AppID     string `yaml:"app_id"`
-	AppSecret string `yaml:"app_secret"`
-	// BaseURL is the provider's API origin; empty is the public Feishu
+	ID        string `yaml:"id"`         // defaults to the kind
+	Kind      string `yaml:"kind"`       // feishu | wecom
+	AppID     string `yaml:"app_id"`     // feishu: the app's id
+	AppSecret string `yaml:"app_secret"` // feishu: the app's secret
+	// CorpID is the enterprise and CorpSecret the app's secret — the two
+	// the app's calls are credited to; AgentID is the app (wecom).
+	CorpID     string `yaml:"corp_id"`
+	CorpSecret string `yaml:"corp_secret"`
+	AgentID    int64  `yaml:"agent_id"`
+	// BaseURL is the provider's API origin; empty is the public
 	// deployment, and Lark tenants name their own.
 	BaseURL string `yaml:"base_url"`
 	Label   string `yaml:"label"`
 	// Scopes is what the authorization request asks for beyond the
 	// provider's minimum, such as the right to read a user id or an
-	// address — each must be approved for the app on the provider's side.
+	// address — each must be approved for the app on the provider's side
+	// (feishu; wecom's sign-in takes no scopes).
 	Scopes []string `yaml:"scopes"`
 	// AutoRegister makes a first login an account at once; without it the
 	// person links an account or names a new one on a page first.
 	AutoRegister bool `yaml:"auto_register"`
 	// UsernameFrom is the profile field a new account takes its name from
-	// first: user_id (default), name or email.
+	// first: user_id (default), name or email for feishu; userid, alias
+	// or name for wecom.
 	UsernameFrom string `yaml:"username_from"`
 }
 
@@ -737,9 +745,6 @@ func (c *Config) normalizeSSO() error {
 	seen := map[string]bool{}
 	for i := range c.Auth.SSO {
 		p := &c.Auth.SSO[i]
-		if p.Kind != "feishu" {
-			return fmt.Errorf("config: auth.sso[%d].kind %q: want feishu", i, p.Kind)
-		}
 		if p.ID == "" {
 			p.ID = p.Kind
 		}
@@ -747,8 +752,28 @@ func (c *Config) normalizeSSO() error {
 			return fmt.Errorf("config: auth.sso: duplicate provider id %q", p.ID)
 		}
 		seen[p.ID] = true
-		if p.AppID == "" || p.AppSecret == "" {
-			return fmt.Errorf("config: auth.sso[%d] (%s): app_id and app_secret required", i, p.ID)
+		switch p.Kind {
+		case "feishu":
+			if p.AppID == "" || p.AppSecret == "" {
+				return fmt.Errorf("config: auth.sso[%d] (%s): app_id and app_secret required", i, p.ID)
+			}
+			// A key the kind does not read would be a typo that loads.
+			if p.CorpID != "" || p.CorpSecret != "" || p.AgentID != 0 {
+				return fmt.Errorf("config: auth.sso[%d] (%s): corp_id, corp_secret and agent_id are a wecom provider's", i, p.ID)
+			}
+		case "wecom":
+			if p.CorpID == "" || p.CorpSecret == "" {
+				return fmt.Errorf("config: auth.sso[%d] (%s): corp_id and corp_secret required", i, p.ID)
+			}
+			if p.AgentID <= 0 {
+				return fmt.Errorf("config: auth.sso[%d] (%s): agent_id required — the app's id, a positive integer", i, p.ID)
+			}
+			// The sign-in takes no scopes, and no app of its own.
+			if len(p.Scopes) > 0 || p.AppID != "" || p.AppSecret != "" {
+				return fmt.Errorf("config: auth.sso[%d] (%s): scopes, app_id and app_secret are a feishu provider's", i, p.ID)
+			}
+		default:
+			return fmt.Errorf("config: auth.sso[%d].kind %q: want feishu or wecom", i, p.Kind)
 		}
 		if p.BaseURL != "" {
 			p.BaseURL = strings.TrimRight(p.BaseURL, "/")
@@ -756,14 +781,24 @@ func (c *Config) normalizeSSO() error {
 				return fmt.Errorf("config: auth.sso[%d] (%s): base_url %q: want an http(s) origin", i, p.ID, p.BaseURL)
 			}
 		}
-		switch p.UsernameFrom {
-		case "", "user_id", "name", "email":
-		default:
-			return fmt.Errorf("config: auth.sso[%d].username_from %q: want user_id|name|email", i, p.UsernameFrom)
+		if names := usernameSources[p.Kind]; p.UsernameFrom != "" && !slices.Contains(names, p.UsernameFrom) {
+			return fmt.Errorf("config: auth.sso[%d] (%s).username_from %q: want %s", i, p.ID, p.UsernameFrom, strings.Join(names, "|"))
 		}
 	}
 	return nil
 }
+
+// usernameSources are the profile fields username_from may name, per
+// provider kind: the tags the sign-in's connectors put on a profile's
+// sources (internal/sso). The sign-in's tests pin the two to each other.
+var usernameSources = map[string][]string{
+	"feishu": {"user_id", "name", "email"},
+	"wecom":  {"userid", "alias", "name"},
+}
+
+// UsernameSources lists the values username_from takes for a provider
+// kind; nil for a kind the configuration does not know.
+func UsernameSources(kind string) []string { return usernameSources[kind] }
 
 // isHTTPURL says whether s names an http or https address with something
 // past the scheme — the least an origin or an endpoint can be.

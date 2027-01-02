@@ -8,23 +8,14 @@ package sso
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/banyan-vcs/banyan/internal/auth"
-	"github.com/banyan-vcs/banyan/internal/feishu"
 	"github.com/banyan-vcs/banyan/internal/meta"
 )
-
-// The one kind of provider so far.
-const KindFeishu = "feishu"
 
 // Session states.
 const (
@@ -59,14 +50,15 @@ type Provider struct {
 	// login pauses and the person links or creates one on the page.
 	AutoRegister bool
 	// UsernameFrom is the profile field a new account takes its name from
-	// first: user_id, name or email. Empty is user_id; the others follow
-	// in that order, and the provider's address is always the last resort.
+	// first: one of the sources the provider's connector offers — Feishu
+	// user_id, name or email; WeCom userid, alias or name. Empty is the
+	// provider's own first choice, the others follow in that order.
 	UsernameFrom string
 	// Scopes is what the authorization request asks for beyond the
 	// provider's minimum, space-separated.
 	Scopes []string
-	// Client talks to the provider; its app secret also signs the tickets.
-	Client *feishu.Client
+	// Conn talks to the provider; its secret also signs the tickets.
+	Conn Connector
 }
 
 // ProviderInfo is what the listing says about a provider — enough for the
@@ -78,6 +70,8 @@ type ProviderInfo struct {
 	Label        string `json:"label"`
 	AuthorizeURL string `json:"authorizeUrl"`
 	ClientID     string `json:"clientId"`
+	// AgentID is the WeCom app's id; empty for the others.
+	AgentID      string `json:"agentId"`
 	Scopes       string `json:"scopes"`
 	AutoRegister bool   `json:"autoRegister"`
 }
@@ -128,8 +122,8 @@ func (s *Service) Listing() []ProviderInfo {
 	out := make([]ProviderInfo, 0, len(s.Providers))
 	for _, p := range s.Providers {
 		out = append(out, ProviderInfo{
-			ID: p.ID, Kind: p.Kind, Label: p.Label, AuthorizeURL: p.Client.AuthorizeURL(),
-			ClientID: p.Client.AppID, Scopes: strings.Join(p.Scopes, " "), AutoRegister: p.AutoRegister,
+			ID: p.ID, Kind: p.Kind, Label: p.Label, AuthorizeURL: p.Conn.authorizeURL(),
+			ClientID: p.Conn.clientID(), AgentID: p.Conn.agentID(), Scopes: strings.Join(p.Scopes, " "), AutoRegister: p.AutoRegister,
 		})
 	}
 	return out
@@ -169,58 +163,37 @@ func (s *Service) Login(ctx context.Context, providerID, code, redirectURI, veri
 	return s.admit(ctx, p, u, linkOnly)
 }
 
-// resolve trades the code for the person behind it.
-func (s *Service) resolve(ctx context.Context, p Provider, code, redirectURI, verifier string) (feishu.User, error) {
-	tok, err := p.Client.ExchangeCode(ctx, code, redirectURI, verifier)
+// resolve trades the code for the person behind it, in the service's own
+// terms (connector.go).
+func (s *Service) resolve(ctx context.Context, p Provider, code, redirectURI, verifier string) (Identity, error) {
+	who, err := p.Conn.identity(ctx, code, redirectURI, verifier)
 	if err != nil {
-		return feishu.User{}, classified(err)
+		return Identity{}, err
 	}
-	u, err := p.Client.UserInfo(ctx, tok.AccessToken)
-	if err != nil {
-		return feishu.User{}, classified(err)
-	}
-	if u.OpenID == "" {
+	if who.Address == "" {
 		// No address at all is not a person the provider vouched for.
-		return feishu.User{}, fmt.Errorf("%w: the provider named nobody", ErrDenied)
+		return Identity{}, fmt.Errorf("%w: the provider named nobody", ErrDenied)
 	}
-	return u, nil
-}
-
-// classified sorts a provider failure: the platform not answering is
-// unreachability, everything else is a refusal.
-func classified(err error) error {
-	if feishu.Platform.Transient(err) {
-		return fmt.Errorf("%w: %v", ErrUnreachable, err)
-	}
-	return fmt.Errorf("%w: %v", ErrDenied, err)
-}
-
-// externalID is the provider's stable id for the person: the one that is
-// the same across a developer's apps, falling back to the app's own.
-func externalID(u feishu.User) string {
-	if u.UnionID != "" {
-		return u.UnionID
-	}
-	return u.OpenID
+	return who, nil
 }
 
 // admit decides what becomes of a person the provider vouched for.
-func (s *Service) admit(ctx context.Context, p Provider, u feishu.User, linkOnly bool) (Session, error) {
+func (s *Service) admit(ctx context.Context, p Provider, who Identity, linkOnly bool) (Session, error) {
 	now := s.now()
-	id, err := s.Identities.IdentityByExternal(ctx, p.ID, externalID(u))
+	row, err := s.Identities.IdentityByExternal(ctx, p.ID, who.Key)
 	switch {
 	case err == nil:
 		// A later login moves the binding to the address of this app and
 		// to the name the provider shows now.
-		id.OpenID, id.Name, id.Updated = u.OpenID, clipName(u.Name), now.Unix()
-		if err := s.Identities.PutIdentity(ctx, id); err != nil {
+		row.OpenID, row.Name, row.Updated = who.Address, clipName(who.Name), now.Unix()
+		if err := s.Identities.PutIdentity(ctx, row); err != nil {
 			return Session{}, refused(err)
 		}
-		return s.session(ctx, p, id.User, StateLinked, u.Name)
+		return s.session(ctx, p, row.User, StateLinked, who.Name)
 	case !errors.Is(err, meta.ErrIdentityUnknown):
 		return Session{}, err
 	}
-	names := candidates(p, u)
+	names := candidates(p, who)
 	if p.AutoRegister && !linkOnly {
 		for _, name := range names {
 			free, err := s.nameFree(ctx, name)
@@ -230,7 +203,7 @@ func (s *Service) admit(ctx context.Context, p Provider, u feishu.User, linkOnly
 			if !free {
 				continue
 			}
-			err = s.create(ctx, p, u, name, now)
+			err = s.create(ctx, p, who, name, now)
 			if errors.Is(err, meta.ErrUserExists) {
 				// Taken between the lookup and the insert: the next name.
 				continue
@@ -238,25 +211,19 @@ func (s *Service) admit(ctx context.Context, p Provider, u feishu.User, linkOnly
 			if err != nil {
 				return Session{}, err
 			}
-			return s.session(ctx, p, name, StateCreated, u.Name)
+			return s.session(ctx, p, name, StateCreated, who.Name)
 		}
 		// Every name is somebody's: the person picks on the page.
 	}
-	ticket, err := s.ticket(p, u, now)
+	ticket, err := s.ticket(p, who, now)
 	if err != nil {
 		return Session{}, err
 	}
-	sess := Session{State: StatePending, Provider: p.ID, Name: clipName(u.Name), Ticket: ticket}
+	sess := Session{State: StatePending, Provider: p.ID, Name: clipName(who.Name), Ticket: ticket}
 	// The page offers the first name that is free, if the profile has one.
-	for _, name := range names {
-		free, err := s.nameFree(ctx, name)
-		if err != nil {
-			return Session{}, err
-		}
-		if free {
-			sess.SuggestedUsername = name
-			break
-		}
+	sess.SuggestedUsername, err = s.firstFreeName(ctx, names)
+	if err != nil {
+		return Session{}, err
 	}
 	sess.UsernameTaken = sess.SuggestedUsername == ""
 	return sess, nil
@@ -271,7 +238,7 @@ func (s *Service) Create(ctx context.Context, providerID, ticket, username strin
 	if err != nil {
 		return Session{}, err
 	}
-	bound, user, err := s.boundTo(ctx, p.ID, externalID(u))
+	bound, user, err := s.boundTo(ctx, p.ID, u.Key)
 	if err != nil {
 		return Session{}, err
 	}
@@ -280,15 +247,9 @@ func (s *Service) Create(ctx context.Context, providerID, ticket, username strin
 	}
 	now := s.now()
 	if username == "" {
-		for _, name := range candidates(p, u) {
-			free, err := s.nameFree(ctx, name)
-			if err != nil {
-				return Session{}, err
-			}
-			if free {
-				username = name
-				break
-			}
+		var err error
+		if username, err = s.firstFreeName(ctx, candidates(p, u)); err != nil {
+			return Session{}, err
 		}
 		if username == "" {
 			return Session{}, ErrNameTaken
@@ -314,7 +275,7 @@ func (s *Service) Link(ctx context.Context, providerID, ticket, user string) (Se
 	if err != nil {
 		return Session{}, err
 	}
-	ext := externalID(u)
+	ext := u.Key
 	bound, boundUser, err := s.boundTo(ctx, p.ID, ext)
 	if err != nil {
 		return Session{}, err
@@ -338,10 +299,7 @@ func (s *Service) Link(ctx context.Context, providerID, ticket, user string) (Se
 	now := s.now()
 	// The checks above word the refusals; the insert is the same rule for
 	// two requests that pass them at once — a ticket used in two tabs.
-	if err := s.Identities.CreateIdentity(ctx, meta.Identity{
-		Provider: p.ID, ExternalID: ext, User: user, OpenID: u.OpenID,
-		Name: clipName(u.Name), Created: now.Unix(), Updated: now.Unix(),
-	}); err != nil {
+	if err := s.Identities.CreateIdentity(ctx, newBinding(p, u, user, now)); err != nil {
 		if errors.Is(err, meta.ErrIdentityTaken) {
 			return Session{}, fmt.Errorf("%w: %s/%s", ErrBound, p.ID, ext)
 		}
@@ -371,22 +329,29 @@ func (s *Service) Unlink(ctx context.Context, user, providerID string) error {
 	return nil
 }
 
+// newBinding is the identity row that binds who to the account under the
+// provider: the provider's key for the person, the app's address for them
+// and the name it shows.
+func newBinding(p Provider, who Identity, user string, now time.Time) meta.Identity {
+	return meta.Identity{
+		Provider: p.ID, ExternalID: who.Key, User: user, OpenID: who.Address,
+		Name: clipName(who.Name), Created: now.Unix(), Updated: now.Unix(),
+	}
+}
+
 // create makes an account for the person and binds them to it, in one
 // write: an account whose binding fails is not left behind. The account's
 // password is random and its plaintext is dropped on purpose: the person
 // signs in through the provider, and an administrator's reset
 // (docs/gateway/authorization.md §2a) is the way to a password.
-func (s *Service) create(ctx context.Context, p Provider, u feishu.User, name string, now time.Time) error {
+func (s *Service) create(ctx context.Context, p Provider, who Identity, name string, now time.Time) error {
 	hash, err := auth.HashPassword(auth.RandomPassword())
 	if err != nil {
 		return err
 	}
-	err = s.Identities.CreateBoundUser(ctx, meta.User{Name: name, Password: hash, CreatedAt: now.Unix()}, meta.Identity{
-		Provider: p.ID, ExternalID: externalID(u), User: name, OpenID: u.OpenID,
-		Name: clipName(u.Name), Created: now.Unix(), Updated: now.Unix(),
-	})
+	err = s.Identities.CreateBoundUser(ctx, meta.User{Name: name, Password: hash, CreatedAt: now.Unix()}, newBinding(p, who, name, now))
 	if errors.Is(err, meta.ErrIdentityTaken) {
-		return fmt.Errorf("%w: %s, sign in again", ErrBound, u.Name)
+		return fmt.Errorf("%w: %s, sign in again", ErrBound, who.Name)
 	}
 	return refused(err)
 }
@@ -433,239 +398,4 @@ func (s *Service) boundTo(ctx context.Context, provider, ext string) (bool, stri
 		return false, "", err
 	}
 	return true, id.User, nil
-}
-
-// nameFree reports whether no account goes by that name — in the table
-// or in the config file.
-func (s *Service) nameFree(ctx context.Context, name string) (bool, error) {
-	if s.ConfigUsers[name] {
-		return false, nil
-	}
-	_, err := s.Users.UserByName(ctx, name)
-	if errors.Is(err, meta.ErrUserUnknown) {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return false, nil
-}
-
-// checkName validates a chosen name and refuses one that is taken.
-func (s *Service) checkName(ctx context.Context, name string) error {
-	if !validName(name) {
-		return fmt.Errorf("%w: lower-case letters, digits, dot, underscore or dash — 1 to 64 bytes, not starting or ending with a dot or dash, no dot pair", ErrNameInvalid)
-	}
-	free, err := s.nameFree(ctx, name)
-	if err != nil {
-		return err
-	}
-	if !free {
-		return fmt.Errorf("%w: %s", ErrNameTaken, name)
-	}
-	return nil
-}
-
-// validName is the one rule for an account's name that a login makes: a
-// name the metadata plane takes (meta.ValidUserName — so a login never
-// proposes what the plane would refuse) that is also what cleanName
-// leaves behind — lower-case ASCII letters, digits, dot, underscore and
-// dash — with no dot pair. A name is a person's own choice on the link
-// page, so it is held to this whoever the person is: no markup a chat
-// message would read, nothing a path would take twice.
-func validName(name string) bool {
-	return meta.ValidUserName(name) == nil && name == cleanName(name) && !strings.Contains(name, "..")
-}
-
-// candidates lists the user names a new account may take, best first —
-// each one a name validName accepts.
-func candidates(p Provider, u feishu.User) []string {
-	bySource := []struct{ source, value string }{
-		{"user_id", u.UserID},
-		{"email", addressLocal(u.Email)},
-		{"email", addressLocal(u.EnterpriseEmail)},
-		{"name", u.Name},
-		{"name", u.EnName},
-		{"open_id", u.OpenID},
-	}
-	if p.UsernameFrom != "" && p.UsernameFrom != "user_id" {
-		// The configured source leads; the rest keep their order.
-		rest := bySource
-		bySource = nil
-		for _, f := range rest {
-			if f.source == p.UsernameFrom {
-				bySource = append(bySource, f)
-			}
-		}
-		for _, f := range rest {
-			if f.source != p.UsernameFrom {
-				bySource = append(bySource, f)
-			}
-		}
-	}
-	var out []string
-	seen := map[string]bool{}
-	for _, f := range bySource {
-		name := cleanName(f.value)
-		if !validName(name) || seen[name] {
-			continue
-		}
-		seen[name] = true
-		out = append(out, name)
-	}
-	return out
-}
-
-// addressLocal is the part of a mail address before the @.
-func addressLocal(addr string) string {
-	local, _, _ := strings.Cut(addr, "@")
-	return local
-}
-
-// cleanName turns a profile field into a user name: ASCII letters and
-// digits in lower case with dot, underscore and dash. A "+tag" on an
-// address is dropped, and so is everything else — a name written in
-// another script offers nothing here, and the next candidate is asked.
-func cleanName(s string) string {
-	if plus := strings.Index(s, "+"); plus > 0 {
-		s = s[:plus]
-	}
-	var b strings.Builder
-	for _, r := range strings.ToLower(s) {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
-			b.WriteRune(r)
-		}
-	}
-	out := strings.Trim(b.String(), ".-")
-	if len(out) > 64 {
-		out = out[:64]
-	}
-	return out
-}
-
-// clipName keeps a provider's display name inside its column.
-func clipName(name string) string { return clipRunes(name, 190) }
-
-// clipRunes keeps a profile string within max characters, on a boundary.
-func clipRunes(s string, max int) string {
-	if utf8.RuneCountInString(s) <= max {
-		return s
-	}
-	var b strings.Builder
-	n := 0
-	for _, r := range s {
-		if n == max {
-			break
-		}
-		b.WriteRune(r)
-		n++
-	}
-	return b.String()
-}
-
-// clipBytes keeps a profile string within max bytes, on a boundary.
-func clipBytes(s string, max int) string {
-	for len(s) > max {
-		_, size := utf8.DecodeLastRuneInString(s)
-		s = s[:len(s)-size]
-	}
-	return s
-}
-
-// --- the ticket ---
-
-// ticketMaxLen is the longest ticket: the web tier parks a pending
-// login's ticket in a 2048-wide column (docs/web/web-layer.md §2a), and a
-// profile with long names and addresses would overflow it.
-const ticketMaxLen = 2048
-
-// ticketClaims is what a pending login carries between calls: who the
-// provider vouched for, until when. It is readable by whoever holds it
-// (their own profile) and writable by nobody — the signature is the
-// provider's app secret.
-type ticketClaims struct {
-	Provider   string `json:"p"`
-	ExternalID string `json:"e"`
-	OpenID     string `json:"o"`
-	Name       string `json:"n"`
-	UserID     string `json:"u,omitempty"`
-	Email      string `json:"m,omitempty"`
-	EnName     string `json:"en,omitempty"`
-	EntEmail   string `json:"ee,omitempty"`
-	Expires    int64  `json:"x"`
-}
-
-func (c ticketClaims) user() feishu.User {
-	return feishu.User{
-		Name: c.Name, EnName: c.EnName, OpenID: c.OpenID, UnionID: c.ExternalID,
-		UserID: c.UserID, Email: c.Email, EnterpriseEmail: c.EntEmail,
-	}
-}
-
-func (s *Service) ticket(p Provider, u feishu.User, now time.Time) (string, error) {
-	c := ticketClaims{
-		Provider: p.ID, ExternalID: externalID(u), OpenID: u.OpenID, Name: clipName(u.Name),
-		UserID: clipBytes(u.UserID, 64), Email: clipBytes(u.Email, 128),
-		EnName: clipRunes(u.EnName, 128), EntEmail: clipBytes(u.EnterpriseEmail, 128),
-		Expires: now.Add(TicketTTL).Unix(),
-	}
-	// A ticket over the column's width loses what only names a candidate
-	// — the addresses first, then the ASCII name — until it fits. The
-	// person, the display name and the address are never dropped.
-	for {
-		raw, err := json.Marshal(c)
-		if err != nil {
-			return "", err
-		}
-		payload := base64.RawURLEncoding.EncodeToString(raw)
-		ticket := payload + "." + signTicket(p.Client.AppSecret, payload)
-		switch {
-		case len(ticket) <= ticketMaxLen:
-			return ticket, nil
-		case c.Email != "" || c.EntEmail != "":
-			c.Email, c.EntEmail = "", ""
-		case c.EnName != "":
-			c.EnName = ""
-		case c.UserID != "":
-			c.UserID = ""
-		default:
-			// Nothing left to drop: the person is more than a ticket can
-			// carry, and is told so rather than handed a broken one.
-			return "", fmt.Errorf("%w: %s: the profile is too large to carry in a ticket", ErrDenied, p.ID)
-		}
-	}
-}
-
-// claims verifies a ticket and answers the person it names.
-func (s *Service) claims(providerID, ticket string) (Provider, feishu.User, error) {
-	p, ok := s.provider(providerID)
-	if !ok {
-		return Provider{}, feishu.User{}, fmt.Errorf("%w: %s", ErrUnknownProvider, providerID)
-	}
-	payload, sig, ok := strings.Cut(ticket, ".")
-	if !ok {
-		return Provider{}, feishu.User{}, fmt.Errorf("%w: %s", ErrTicket, providerID)
-	}
-	if !hmac.Equal([]byte(signTicket(p.Client.AppSecret, payload)), []byte(sig)) {
-		return Provider{}, feishu.User{}, fmt.Errorf("%w: %s", ErrTicket, providerID)
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(payload)
-	if err != nil {
-		return Provider{}, feishu.User{}, fmt.Errorf("%w: %s", ErrTicket, providerID)
-	}
-	var c ticketClaims
-	if err := json.Unmarshal(raw, &c); err != nil || c.Provider != p.ID || c.ExternalID == "" {
-		return Provider{}, feishu.User{}, fmt.Errorf("%w: %s", ErrTicket, providerID)
-	}
-	if c.Expires <= s.now().Unix() {
-		return Provider{}, feishu.User{}, fmt.Errorf("%w: %s, expired", ErrTicket, providerID)
-	}
-	return p, c.user(), nil
-}
-
-func signTicket(secret, payload string) string {
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(payload))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }

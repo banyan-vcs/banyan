@@ -197,7 +197,7 @@ message GetUserAvatarRequest {
 message SsoProvider {
   // Stable id, unique among the configured providers.
   string id = 1 [(google.api.field_behavior) = REQUIRED];
-  // feishu.
+  // feishu or wecom.
   string kind = 2 [(google.api.field_behavior) = REQUIRED];
   // Display name; empty means the client picks one for the kind.
   string label = 3 [(google.api.field_behavior) = REQUIRED];
@@ -209,6 +209,8 @@ message SsoProvider {
   string scopes = 6 [(google.api.field_behavior) = REQUIRED];
   // True when a first login creates an account instead of pausing for one.
   bool auto_register = 7 [json_name = "autoRegister", (google.api.field_behavior) = REQUIRED];
+  // The WeCom app's id, which its sign-in URL carries; empty for the others.
+  string agent_id = 8 [json_name = "agentId", (google.api.field_behavior) = REQUIRED];
 }
 
 message ListSsoProvidersRequest {}

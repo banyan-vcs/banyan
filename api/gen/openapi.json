@@ -9517,6 +9517,10 @@
       "SsoProvider": {
         "description": "SsoProvider is one external identity provider the login accepts (docs/gateway/authorization.md §8g): enough to send a browser to its authorize page, and nothing secret.",
         "properties": {
+          "agentId": {
+            "description": "The WeCom app's id, which its sign-in URL carries; empty for the others.",
+            "type": "string"
+          },
           "authorizeUrl": {
             "description": "The provider's authorization endpoint.",
             "type": "string"
@@ -9534,7 +9538,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "feishu.",
+            "description": "feishu or wecom.",
             "type": "string"
           },
           "label": {
@@ -9553,7 +9557,8 @@
           "authorizeUrl",
           "clientId",
           "scopes",
-          "autoRegister"
+          "autoRegister",
+          "agentId"
         ],
         "type": "object"
       },

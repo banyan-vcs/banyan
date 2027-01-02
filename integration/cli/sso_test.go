@@ -22,6 +22,7 @@ import (
 	"github.com/banyan-vcs/banyan/internal/model"
 	"github.com/banyan-vcs/banyan/internal/sso"
 	"github.com/banyan-vcs/banyan/internal/storage"
+	"github.com/banyan-vcs/banyan/internal/wecom"
 )
 
 func TestCLIUserSSO(t *testing.T) {
@@ -39,7 +40,10 @@ func TestCLIUserSSO(t *testing.T) {
 	srv.Auth = policy
 	srv.WebURL = "http://console.example"
 	srv.SSO = &sso.Service{
-		Providers:  []sso.Provider{{ID: "feishu", Kind: sso.KindFeishu, Label: "飞书登录", Client: feishu.New("cli_1", "sec", "http://127.0.0.1:9")}},
+		Providers: []sso.Provider{
+			{ID: "feishu", Kind: sso.KindFeishu, Label: "飞书登录", Conn: sso.Feishu(feishu.New("cli_1", "sec", "http://127.0.0.1:9"))},
+			{ID: "wecom", Kind: sso.KindWeCom, Label: "企业微信登录", Conn: sso.WeCom(wecom.New("ww1", "sec", 7, "http://127.0.0.1:9"))},
+		},
 		Identities: ms, Users: ms, Tokens: ms,
 	}
 	mux := http.NewServeMux()
@@ -68,18 +72,19 @@ func TestCLIUserSSO(t *testing.T) {
 	t.Setenv("BANYAN_TOKEN", "alice's password")
 
 	// ls: one line per provider; unbound is a dash, bound is the name the
-	// provider has for the caller there (read from whoami).
+	// provider has for the caller there (read from whoami). A provider's
+	// kind is no concern of the command: it prints what the server lists.
 	stdout, stderr, code := runCLI(t, "user", "sso", "ls")
 	require.Zero(t, code, stderr)
-	assert.Equal(t, "feishu\tfeishu\t飞书登录\t-\n", stdout)
+	assert.Equal(t, "feishu\tfeishu\t飞书登录\t-\nwecom\twecom\t企业微信登录\t-\n", stdout)
 	require.NoError(t, ms.PutIdentity(t.Context(), meta.Identity{Provider: "feishu", ExternalID: "on_1", User: "alice", Name: "张三", Created: 1, Updated: 1}))
 	stdout, stderr, code = runCLI(t, "user", "sso", "ls")
 	require.Zero(t, code, stderr)
-	assert.Equal(t, "feishu\tfeishu\t飞书登录\t张三\n", stdout)
+	assert.Equal(t, "feishu\tfeishu\t飞书登录\t张三\nwecom\twecom\t企业微信登录\t-\n", stdout)
 	// --json is the listing exactly as the server sent it.
 	stdout, stderr, code = runCLI(t, "user", "sso", "ls", "--json")
 	require.Zero(t, code, stderr)
-	assert.JSONEq(t, `{"providers":[{"id":"feishu","kind":"feishu","label":"飞书登录","authorizeUrl":"http://127.0.0.1:9/open-apis/authen/v1/authorize","clientId":"cli_1","scopes":"","autoRegister":false}]}`, stdout)
+	assert.JSONEq(t, `{"providers":[{"id":"feishu","kind":"feishu","label":"飞书登录","authorizeUrl":"http://127.0.0.1:9/open-apis/authen/v1/authorize","clientId":"cli_1","agentId":"","scopes":"","autoRegister":false},{"id":"wecom","kind":"wecom","label":"企业微信登录","authorizeUrl":"https://login.work.weixin.qq.com/wwlogin/sso/login","clientId":"ww1","agentId":"7","scopes":"","autoRegister":false}]}`, stdout)
 	// A whoami that fails is the command's error — never a column of
 	// dashes for somebody bound.
 	whoamiDown.Store(true)
@@ -94,12 +99,15 @@ func TestCLIUserSSO(t *testing.T) {
 	stdout, stderr, code = runCLI(t, "user", "sso", "link", "feishu")
 	require.Zero(t, code, stderr)
 	assert.Equal(t, "open in a browser signed in as alice — it binds 飞书登录 to that account:\n  http://console.example/api/auth/feishu/link\n", stdout)
+	stdout, stderr, code = runCLI(t, "user", "sso", "link", "wecom")
+	require.Zero(t, code, stderr)
+	assert.Equal(t, "open in a browser signed in as alice — it binds 企业微信登录 to that account:\n  http://console.example/api/auth/wecom/link\n", stdout)
 	stdout, stderr, code = runCLI(t, "user", "sso", "link", "feishu", "--json")
 	require.Zero(t, code, stderr)
 	assert.JSONEq(t, `{"provider":"feishu","url":"http://console.example/api/auth/feishu/link"}`, stdout)
-	_, stderr, code = runCLI(t, "user", "sso", "link", "wecom")
+	_, stderr, code = runCLI(t, "user", "sso", "link", "lark")
 	assert.Equal(t, 2, code)
-	assert.Contains(t, stderr, `no identity provider "wecom" (configured: feishu)`)
+	assert.Contains(t, stderr, `no identity provider "lark" (configured: feishu, wecom)`)
 	// Without an advertised console the page sits on the server itself.
 	srv.WebURL = ""
 	stdout, stderr, code = runCLI(t, "user", "sso", "link", "feishu")
@@ -112,7 +120,7 @@ func TestCLIUserSSO(t *testing.T) {
 	assert.Equal(t, "unlinked feishu\n", stdout)
 	stdout, stderr, code = runCLI(t, "user", "sso", "ls")
 	require.Zero(t, code, stderr)
-	assert.Equal(t, "feishu\tfeishu\t飞书登录\t-\n", stdout)
+	assert.Equal(t, "feishu\tfeishu\t飞书登录\t-\nwecom\twecom\t企业微信登录\t-\n", stdout)
 	_, stderr, code = runCLI(t, "user", "sso", "unlink", "feishu")
 	assert.Equal(t, 2, code)
 	assert.Contains(t, stderr, "NOT_FOUND")

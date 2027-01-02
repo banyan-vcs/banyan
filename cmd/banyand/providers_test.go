@@ -20,6 +20,7 @@ import (
 	"github.com/banyan-vcs/banyan/internal/notify"
 	"github.com/banyan-vcs/banyan/internal/rpc"
 	"github.com/banyan-vcs/banyan/internal/sso"
+	"github.com/banyan-vcs/banyan/internal/wecom"
 )
 
 // TestSinksWireUnderAnyAuthMode: a chat sink asks for no auth mode. A
@@ -66,6 +67,7 @@ func TestProviderClientsAreShared(t *testing.T) {
 	var cfg config.Config
 	cfg.Auth.SSO = []config.SSOProvider{
 		{ID: "lark", Kind: sso.KindFeishu, AppID: "cli_1", AppSecret: "s", BaseURL: "http://127.0.0.1:1"},
+		{ID: "corp", Kind: sso.KindWeCom, CorpID: "ww1", CorpSecret: "s", AgentID: 7},
 	}
 	cfg.Notify.Sinks = []config.NotifySink{
 		{Kind: "feishu_app", Provider: "lark", ChatID: "oc_1"},
@@ -74,12 +76,17 @@ func TestProviderClientsAreShared(t *testing.T) {
 	ms := meta.NewMemoryMetaStore()
 	clients := newProviderClients(&cfg)
 
-	// One client per provider, by id and kind.
+	// One client per provider, by id and kind; nothing for a kind that
+	// is not configured.
 	if n := len(clients.feishu); n != 1 {
 		t.Fatalf("%d feishu clients, want 1", n)
 	}
 	assert.Equal(t, "cli_1", clients.feishu["lark"].AppID)
 	assert.Equal(t, "http://127.0.0.1:1", clients.feishu["lark"].Base)
+	assert.Equal(t, int64(7), clients.wecom["corp"].AgentID)
+	assert.Equal(t, wecom.DefaultBase, clients.wecom["corp"].Base)
+	_, stray := clients.feishu["corp"]
+	assert.False(t, stray, "a wecom provider has no feishu client")
 
 	// The app sink holds the registry's client; a webhook's client is a
 	// throwaway of its own — no credential rides in it, nothing to share.
@@ -91,13 +98,15 @@ func TestProviderClientsAreShared(t *testing.T) {
 	assert.Same(t, clients.feishu["lark"], app.Client)
 	assert.Same(t, emitter.Sinks[0], worker.Sinks[0])
 
-	// The sign-in's connector is the same client: a change on the
+	// The sign-in's connectors are the same clients: a change on the
 	// registry's client shows in the provider listing.
 	svc := wireSSO(&cfg, ms, clients)
 	require.NotNil(t, svc)
 	clients.feishu["lark"].Accounts = "http://accounts.example"
+	clients.wecom["corp"].CorpID = "ww-moved"
 	listing := svc.Listing()
-	require.Len(t, listing, 1)
+	require.Len(t, listing, 2)
 	assert.Equal(t, "http://accounts.example/open-apis/authen/v1/authorize", listing[0].AuthorizeURL)
 	assert.Equal(t, "cli_1", listing[0].ClientID)
+	assert.Equal(t, "ww-moved", listing[1].ClientID)
 }

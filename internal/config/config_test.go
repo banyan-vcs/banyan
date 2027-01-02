@@ -341,12 +341,17 @@ auth:
       kind: feishu
       app_id: cli_2
       app_secret: s-2
+    - kind: wecom
+      corp_id: ww1
+      corp_secret: s-3
+      agent_id: 1000002
+      username_from: alias
 `)
 	cfg, err := Load([]string{"-config", path})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Auth.SSO) != 2 {
+	if len(cfg.Auth.SSO) != 3 {
 		t.Fatalf("providers = %+v", cfg.Auth.SSO)
 	}
 	p := cfg.Auth.SSO[0]
@@ -358,8 +363,11 @@ auth:
 	if q := cfg.Auth.SSO[1]; q.ID != "corp" || q.BaseURL != "" || q.AutoRegister || q.UsernameFrom != "" {
 		t.Fatalf("second provider = %+v", q)
 	}
+	if w := cfg.Auth.SSO[2]; w.ID != "wecom" || w.Kind != "wecom" || w.CorpID != "ww1" || w.CorpSecret != "s-3" || w.AgentID != 1000002 || w.UsernameFrom != "alias" {
+		t.Fatalf("third provider = %+v", w)
+	}
 	// The startup line counts the providers and keeps the secrets out.
-	if d := cfg.Describe(); !strings.Contains(d, "sso=2") || strings.Contains(d, "s-1") {
+	if d := cfg.Describe(); !strings.Contains(d, "sso=3") || strings.Contains(d, "s-1") || strings.Contains(d, "s-3") {
 		t.Fatalf("Describe() = %s", d)
 	}
 }
@@ -370,11 +378,16 @@ func TestSSOValidation(t *testing.T) {
 		body string
 		want string
 	}{
-		{"bad kind", "dev: true\nauth:\n  sso:\n    - kind: wecom\n", "want feishu"},
+		{"bad kind", "dev: true\nauth:\n  sso:\n    - kind: lark\n", "want feishu or wecom"},
 		{"missing secret", "dev: true\nauth:\n  sso:\n    - kind: feishu\n      app_id: cli_1\n", "app_id and app_secret required"},
 		{"duplicate id", "dev: true\nauth:\n  sso:\n    - id: feishu\n      kind: feishu\n      app_id: cli_1\n      app_secret: s\n    - kind: feishu\n      app_id: cli_2\n      app_secret: s\n", "duplicate provider id"},
 		{"bad base_url", "dev: true\nauth:\n  sso:\n    - kind: feishu\n      app_id: cli_1\n      app_secret: s\n      base_url: open.feishu.cn\n", "http(s) origin"},
 		{"bad username_from", "dev: true\nauth:\n  sso:\n    - kind: feishu\n      app_id: cli_1\n      app_secret: s\n      username_from: open_id\n", "want user_id|name|email"},
+		{"wecom without secret", "dev: true\nauth:\n  sso:\n    - kind: wecom\n      corp_id: ww1\n", "corp_id and corp_secret required"},
+		{"wecom without agent", "dev: true\nauth:\n  sso:\n    - kind: wecom\n      corp_id: ww1\n      corp_secret: s\n", "agent_id required"},
+		{"wecom bad username_from", "dev: true\nauth:\n  sso:\n    - kind: wecom\n      corp_id: ww1\n      corp_secret: s\n      agent_id: 7\n      username_from: email\n", "want userid|alias|name"},
+		{"feishu with a wecom key", "dev: true\nauth:\n  sso:\n    - kind: feishu\n      app_id: cli_1\n      app_secret: s\n      agent_id: 7\n", "corp_id, corp_secret and agent_id are a wecom provider's"},
+		{"wecom with feishu keys", "dev: true\nauth:\n  sso:\n    - kind: wecom\n      corp_id: ww1\n      corp_secret: s\n      agent_id: 7\n      app_id: cli_1\n      scopes: [contact:user.email:readonly]\n", "scopes, app_id and app_secret are a feishu provider's"},
 		{"oauth conflict", "dev: true\nauth:\n  sso:\n    - kind: feishu\n      app_id: cli_1\n      app_secret: s\n  oauth:\n    - kind: github\n", "mutually exclusive"},
 		{"gitlab_sso conflict", "dev: true\nauth:\n  sso:\n    - kind: feishu\n      app_id: cli_1\n      app_secret: s\n  gitlab_sso: http://gl\n", "mutually exclusive"},
 		{"gateway role", "dev: true\nrole: gateway\nrefs_addr: http://127.0.0.1:9\nauth:\n  sso:\n    - kind: feishu\n      app_id: cli_1\n      app_secret: s\n", "all-in-one role's"},

@@ -76,6 +76,7 @@ type harness struct {
 	ms   *meta.MemoryMetaStore
 	now  time.Time
 	stub *stub
+	wst  *wecomStub // set by newWeComHarness
 }
 
 func newHarness(t *testing.T, mutate ...func(*Provider)) *harness {
@@ -85,7 +86,7 @@ func newHarness(t *testing.T, mutate ...func(*Provider)) *harness {
 		"name": "张三", "en_name": "San Zhang", "open_id": "ou_1", "union_id": "on_1",
 		"user_id": "zhangsan", "email": "zhangsan@example.com",
 	}
-	p := Provider{ID: "feishu", Kind: KindFeishu, Client: feishu.New("cli_1", "sec", st.url)}
+	p := Provider{ID: "feishu", Kind: KindFeishu, Conn: Feishu(feishu.New("cli_1", "sec", st.url))}
 	for _, m := range mutate {
 		m(&p)
 	}
@@ -211,6 +212,27 @@ func TestIdentityThePlaneCannotHoldIsRefused(t *testing.T) {
 	}
 }
 
+// TestLoginWithoutUnionID: a profile without a union_id is bound by the
+// app's own open_id, and stays findable by it.
+func TestLoginWithoutUnionID(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.stub.user["union_id"] = ""
+	sess := h.login(t)
+	if sess.State != StatePending {
+		t.Fatalf("session = %+v, want pending", sess)
+	}
+	if created, err := h.svc.Create(ctx, "feishu", sess.Ticket, "zhangsan"); err != nil || created.User != "zhangsan" {
+		t.Fatalf("create = %+v %v", created, err)
+	}
+	if id, err := h.ms.IdentityByExternal(ctx, "feishu", "ou_1"); err != nil || id.User != "zhangsan" {
+		t.Errorf("binding = %+v %v, want keyed by the open_id", id, err)
+	}
+	if sess := h.login(t); sess.State != StateLinked || sess.User != "zhangsan" {
+		t.Errorf("second login = %+v, want linked", sess)
+	}
+}
+
 func TestLoginPending(t *testing.T) {
 	h := newHarness(t)
 	sess := h.login(t)
@@ -233,8 +255,9 @@ func TestLoginPending(t *testing.T) {
 
 // TestTicketFitsTheColumn: the web tier parks a pending login's ticket in
 // a 2048-wide column. A profile with long names and addresses must not
-// overflow it — what only names a candidate is dropped first, and the
-// person still gets their account from what is left.
+// overflow it — what only names a candidate is dropped first, the last
+// resort before the rest, and the person still gets their account from
+// what is left.
 func TestTicketFitsTheColumn(t *testing.T) {
 	h := newHarness(t)
 	// A display name at its limit, of characters the JSON spells six wide.
@@ -253,10 +276,19 @@ func TestTicketFitsTheColumn(t *testing.T) {
 	if len(sess.Ticket) > ticketMaxLen {
 		t.Errorf("ticket is %d characters, want at most %d", len(sess.Ticket), ticketMaxLen)
 	}
-	// The addresses went, the names stayed.
+	// The person, the display name and the address stayed; of the
+	// candidates only what fits did, and the first choice led.
 	_, kept, err := h.svc.claims("feishu", sess.Ticket)
-	if err != nil || kept.Email != "" || kept.EnterpriseEmail != "" || kept.EnName == "" || kept.UserID == "" {
-		t.Errorf("claims = %+v, %v: want the addresses dropped and the names kept", kept, err)
+	if err != nil || kept.Key != "on_1" || kept.Address != "ou_1" || kept.Name != strings.Repeat("<", 190) {
+		t.Fatalf("claims = %+v, %v: want the person, the name and the address", kept, err)
+	}
+	if len(kept.Sources) == 0 || len(kept.Sources) == 6 || kept.Sources[0].From != "user_id" || kept.Sources[0].Value != strings.Repeat("u", sourceMaxLen) {
+		t.Errorf("sources = %+v: want some of the six kept, the clipped user id first", kept.Sources)
+	}
+	for _, src := range kept.Sources {
+		if len(src.Value) > sourceMaxLen {
+			t.Errorf("source %s is %d bytes, want at most %d", src.From, len(src.Value), sourceMaxLen)
+		}
 	}
 	if sess.SuggestedUsername != strings.Repeat("u", 64) {
 		t.Errorf("suggestion = %q, want the clipped user id", sess.SuggestedUsername)
@@ -384,7 +416,7 @@ func TestTicketRefusals(t *testing.T) {
 		t.Errorf("unknown provider: %v", err)
 	}
 	// A ticket minted for another provider, signed with the same secret.
-	foreign, _ := json.Marshal(ticketClaims{Provider: "wecom", ExternalID: "w_1", OpenID: "wo_1", Expires: h.now.Add(time.Hour).Unix()})
+	foreign, _ := json.Marshal(ticketClaims{Provider: "wecom", Key: "w_1", Address: "w_1", Expires: h.now.Add(time.Hour).Unix()})
 	foreignPayload := base64.RawURLEncoding.EncodeToString(foreign)
 	// A payload that is not claims at all, signed right.
 	nonsense := base64.RawURLEncoding.EncodeToString([]byte("not json"))
@@ -604,7 +636,7 @@ func TestCandidates(t *testing.T) {
 		// What validName refuses as a chosen name is not offered either.
 		"a dotted pair offers nothing": {Provider{}, feishu.User{UserID: "a..b", Email: "kim..lee@x", OpenID: "ou_1"}, []string{"ou_1"}},
 	} {
-		if got := candidates(tc.p, tc.u); strings.Join(got, ",") != strings.Join(tc.want, ",") {
+		if got := candidates(tc.p, feishuIdentity(tc.u)); strings.Join(got, ",") != strings.Join(tc.want, ",") {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
 		}
 	}

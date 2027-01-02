@@ -1568,6 +1568,9 @@ type SsoIdentity struct {
 
 // SsoProvider SsoProvider is one external identity provider the login accepts (docs/gateway/authorization.md §8g): enough to send a browser to its authorize page, and nothing secret.
 type SsoProvider struct {
+	// AgentId The WeCom app's id, which its sign-in URL carries; empty for the others.
+	AgentId string `json:"agentId"`
+
 	// AuthorizeUrl The provider's authorization endpoint.
 	AuthorizeUrl string `json:"authorizeUrl"`
 
@@ -1580,7 +1583,7 @@ type SsoProvider struct {
 	// Id Stable id, unique among the configured providers.
 	Id string `json:"id"`
 
-	// Kind feishu.
+	// Kind feishu or wecom.
 	Kind string `json:"kind"`
 
 	// Label Display name; empty means the client picks one for the kind.

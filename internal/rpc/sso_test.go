@@ -103,13 +103,13 @@ func TestSsoEndpoints(t *testing.T) {
 	// --- wired over the stub ---
 	stub := newSsoStub(t)
 	s.SSO = &sso.Service{
-		Providers:  []sso.Provider{{ID: "feishu", Kind: sso.KindFeishu, Client: feishu.New("cli_1", "sec", stub), Scopes: []string{"contact:user.email:readonly"}}},
+		Providers:  []sso.Provider{{ID: "feishu", Kind: sso.KindFeishu, Conn: sso.Feishu(feishu.New("cli_1", "sec", stub)), Scopes: []string{"contact:user.email:readonly"}}},
 		Identities: ms, Users: ms, Tokens: ms,
 		ConfigUsers: map[string]bool{"alice": true, "boss": true},
 	}
 	status, body = ssoCall(t, hs.URL, http.MethodGet, "/api/v1/auth/sso/providers", "", "", nil)
 	require.Equal(t, http.StatusOK, status)
-	require.JSONEq(t, `[{"id":"feishu","kind":"feishu","label":"","authorizeUrl":"`+stub+`/open-apis/authen/v1/authorize","clientId":"cli_1","scopes":"contact:user.email:readonly","autoRegister":false}]`,
+	require.JSONEq(t, `[{"id":"feishu","kind":"feishu","label":"","authorizeUrl":"`+stub+`/open-apis/authen/v1/authorize","clientId":"cli_1","agentId":"","scopes":"contact:user.email:readonly","autoRegister":false}]`,
 		string(mustJSON(t, body["providers"])))
 	raw, err := json.Marshal(body)
 	require.NoError(t, err)
@@ -260,7 +260,7 @@ func TestSsoLinkRoundTrip(t *testing.T) {
 	s, ms, hs := newAuthStack(t)
 	stub := newSsoStub(t)
 	s.SSO = &sso.Service{
-		Providers:  []sso.Provider{{ID: "feishu", Kind: sso.KindFeishu, Client: feishu.New("cli_1", "sec", stub), AutoRegister: true}},
+		Providers:  []sso.Provider{{ID: "feishu", Kind: sso.KindFeishu, Conn: sso.Feishu(feishu.New("cli_1", "sec", stub)), AutoRegister: true}},
 		Identities: ms, Users: ms, Tokens: ms,
 	}
 	asPerson("on_9", "ou_9", "lisi")

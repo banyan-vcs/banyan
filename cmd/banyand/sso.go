@@ -45,8 +45,7 @@ func wireSSO(cfg *config.Config, ms meta.MetaStore, clients *providerClients) *s
 		ids = append(ids, p.ID)
 		providers = append(providers, sso.Provider{
 			ID: p.ID, Kind: p.Kind, Label: p.Label, AutoRegister: p.AutoRegister,
-			UsernameFrom: p.UsernameFrom, Scopes: p.Scopes,
-			Client: clients.feishu[p.ID],
+			UsernameFrom: p.UsernameFrom, Scopes: p.Scopes, Conn: clients.connector(p),
 		})
 	}
 	log.Printf("auth: sso providers %s (the provider's word → an account → a banyan session)", strings.Join(ids, ", "))

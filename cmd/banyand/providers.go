@@ -14,22 +14,26 @@ import (
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/rpc"
 	"github.com/banyan-vcs/banyan/internal/sso"
+	"github.com/banyan-vcs/banyan/internal/wecom"
 )
 
 // providerClients holds the auth.sso providers' clients, by provider id.
 type providerClients struct {
 	feishu map[string]*feishu.Client
+	wecom  map[string]*wecom.Client
 }
 
 // newProviderClients builds a client for every configured provider, of the
 // kind the provider is, pointed at the configured origin. The config's
 // validation refuses any other kind before this runs.
 func newProviderClients(cfg *config.Config) *providerClients {
-	c := &providerClients{feishu: map[string]*feishu.Client{}}
+	c := &providerClients{feishu: map[string]*feishu.Client{}, wecom: map[string]*wecom.Client{}}
 	for _, p := range cfg.Auth.SSO {
 		switch p.Kind {
 		case sso.KindFeishu:
 			c.feishu[p.ID] = feishu.New(p.AppID, p.AppSecret, p.BaseURL)
+		case sso.KindWeCom:
+			c.wecom[p.ID] = wecom.New(p.CorpID, p.CorpSecret, p.AgentID, p.BaseURL)
 		}
 	}
 	return c
@@ -58,4 +62,16 @@ func wireProviders(ctx context.Context, cfg *config.Config, ms meta.MetaStore, a
 		}
 	}
 	return stop
+}
+
+// connector is a provider's client as the sign-in's connector. The
+// config's validation refuses any other kind before this runs.
+func (c *providerClients) connector(p config.SSOProvider) sso.Connector {
+	switch p.Kind {
+	case sso.KindFeishu:
+		return sso.Feishu(c.feishu[p.ID])
+	case sso.KindWeCom:
+		return sso.WeCom(c.wecom[p.ID])
+	}
+	return nil
 }
