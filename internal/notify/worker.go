@@ -14,7 +14,6 @@ import (
 	"log"
 	"time"
 
-	"github.com/banyan-vcs/banyan/internal/feishu"
 	"github.com/banyan-vcs/banyan/internal/meta"
 )
 
@@ -162,7 +161,7 @@ func (e *sinkDown) Error() string {
 // not answer at all — the network, or a 5xx — as against a refusal.
 func unreachable(err error) bool {
 	var te *transientError
-	return errors.As(err, &te) && errors.Is(te.Err, feishu.Platform.Unreachable)
+	return errors.As(err, &te) && errors.Is(te.Err, errUnreachable)
 }
 
 func (w *Worker) settle(ctx context.Context, item meta.OutboxItem, err error) {

@@ -54,12 +54,12 @@ func (e *Emitter) Emit(ctx context.Context, ev Event) {
 		if groupEvents[ev.Kind] && sink.Group() != "" {
 			e.enqueue(ctx, ev, sink, sink.Group(), msgType, payload)
 		}
-		app, ok := sink.(*AppSink)
+		app, ok := sink.(direct)
 		if !ok || e.Identities == nil {
 			continue // a webhook is the group's alone
 		}
 		for _, user := range directUsers(ev, m) {
-			for _, id := range e.addresses(ctx, app.Provider, user) {
+			for _, id := range e.addresses(ctx, app.ProviderID(), user) {
 				e.enqueue(ctx, ev, sink, id, msgType, payload)
 			}
 		}
@@ -74,12 +74,12 @@ func (e *Emitter) EnqueueTest(ctx context.Context, user string) int {
 	}
 	n := 0
 	for _, sink := range e.Sinks {
-		app, ok := sink.(*AppSink)
+		app, ok := sink.(direct)
 		if !ok || e.Identities == nil {
 			continue
 		}
-		msgType, payload := testCard(sink.Name())
-		for _, id := range e.addresses(ctx, app.Provider, user) {
+		msgType, payload := app.RenderTest(e.WebURL, sink.Name())
+		for _, id := range e.addresses(ctx, app.ProviderID(), user) {
 			e.enqueue(ctx, Event{Kind: "test"}, sink, id, msgType, payload)
 			n++
 		}

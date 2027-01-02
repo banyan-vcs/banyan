@@ -55,6 +55,24 @@ var phrases = map[string]string{
 	Closed:    "关闭了合并请求 / closed the merge request",
 }
 
+// phrase is what the message says happened, in both languages the console
+// speaks; a reply is its own act.
+func phrase(ev Event) string {
+	if ev.Kind == Commented && ev.ReplyTo != "" {
+		return "回复了评论 / replied to a comment"
+	}
+	return phrases[ev.Kind]
+}
+
+// zhPhrase is the same line in the one language the groups' text speaks.
+func zhPhrase(ev Event) string {
+	p := phrase(ev)
+	if i := strings.Index(p, " / "); i >= 0 {
+		return p[:i]
+	}
+	return p
+}
+
 // headerColor is the card header's template per event.
 var headerColor = map[string]string{
 	Created: "blue", Approved: "green", Reviewed: "turquoise",
@@ -131,10 +149,7 @@ func escape(s string) string {
 // in the console — beside an approve button on the new-request card when
 // approve is on.
 func card(ev Event, m meta.MergeRequestInfo, link string, approve bool) string {
-	phrase := phrases[ev.Kind]
-	if ev.Kind == Commented && ev.ReplyTo != "" {
-		phrase = "回复了评论 / replied to a comment"
-	}
+	phrase := phrase(ev)
 	elements := []any{
 		map[string]any{"tag": "markdown", "content": fmt.Sprintf("**%s** %s", escape(clip(ev.Actor, actorMax)), phrase)},
 		map[string]any{"tag": "markdown", "content": fmt.Sprintf("<font color='grey'>%s</font> `%s` → `%s`",
@@ -184,13 +199,9 @@ func feishuCard(title, template string, elements []any) string {
 // chat reads it as text that may open a mention — Feishu's <at user_id=…>
 // — so no field of the user's keeps the bracket that opens one.
 func text(ev Event, m meta.MergeRequestInfo, link string) string {
-	phrase := phrases[ev.Kind]
-	if i := strings.Index(phrase, " / "); i >= 0 {
-		phrase = phrase[:i] // the group's text is in one language
-	}
 	lines := []string{
-		fmt.Sprintf("%s %s %s", phrase, mrLabel(m), noAt(clip(m.Title, titleMax))),
-		fmt.Sprintf("%s · %s → %s · by %s", noAt(m.Repo), noAt(m.Source), noAt(m.Target), noAt(ev.Actor)),
+		fmt.Sprintf("%s %s %s", zhPhrase(ev), mrLabel(m), noAt(clip(m.Title, titleMax))),
+		fmt.Sprintf("%s · %s → %s · by %s", noAt(clip(m.Repo, repoMax)), noAt(clip(m.Source, branchMax)), noAt(clip(m.Target, branchMax)), noAt(clip(ev.Actor, actorMax))),
 		link,
 	}
 	if ev.Note != "" {

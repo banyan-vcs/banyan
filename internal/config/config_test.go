@@ -409,6 +409,7 @@ func TestSSOValidation(t *testing.T) {
 
 func TestNotifyConfig(t *testing.T) {
 	sso := "  sso:\n    - id: feishu\n      kind: feishu\n      app_id: cli_1\n      app_secret: s\n"
+	wecomSSO := "  sso:\n    - kind: wecom\n      corp_id: ww1\n      corp_secret: s\n      agent_id: 7\n"
 	cases := []struct {
 		name string
 		body string
@@ -426,6 +427,13 @@ func TestNotifyConfig(t *testing.T) {
 		{"refs role", "dev: true\nrole: refs\nnotify:\n  sinks:\n    - kind: feishu_webhook\n      url: http://hook/\n", "all-in-one role's"},
 		{"card actions without sinks", "dev: true\nnotify:\n  card_actions: true\n", "needs an app sink under notify.sinks"},
 		{"card actions with a webhook alone", "dev: true\nnotify:\n  card_actions: true\n  sinks:\n    - kind: feishu_webhook\n      url: http://hook/\n", "needs an app sink (kind feishu_app)"},
+		{"wecom app on a feishu provider", "dev: true\nauth:\n" + sso + "notify:\n  sinks:\n    - kind: wecom_app\n      provider: feishu\n", `provider "feishu" is a feishu provider`},
+		{"wecom webhook without url", "dev: true\nnotify:\n  sinks:\n    - kind: wecom_webhook\n", "url required"},
+		{"wecom webhook with a secret", "dev: true\nnotify:\n  sinks:\n    - kind: wecom_webhook\n      url: https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=1\n      secret: s\n", "takes no secret"},
+		{"wecom app sink with a webhook's key", "dev: true\nauth:\n" + wecomSSO + "notify:\n  sinks:\n    - kind: wecom_app\n      provider: wecom\n      url: http://hook/\n", "url and secret are a webhook's"},
+		{"wecom app sink with a chat_id", "dev: true\nauth:\n" + wecomSSO + "notify:\n  sinks:\n    - kind: wecom_app\n      provider: wecom\n      chat_id: wrchat\n", "chat_id is a feishu app sink's or a webhook's"},
+		{"wecom webhook with an app sink's key", "dev: true\nnotify:\n  sinks:\n    - kind: wecom_webhook\n      url: https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=1\n      chat_id: wrchat\n", "provider and chat_id are an app sink's"},
+		{"card actions with a wecom app alone", "dev: true\nauth:\n  sso:\n    - kind: wecom\n      corp_id: ww1\n      corp_secret: s\n      agent_id: 7\nnotify:\n  card_actions: true\n  sinks:\n    - kind: wecom_app\n      provider: wecom\n", "needs an app sink (kind feishu_app)"},
 	}
 	for _, c := range cases {
 		path := writeYAML(t, c.body)
@@ -433,6 +441,21 @@ func TestNotifyConfig(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Fatalf("%s: err = %v, want %q", c.name, err, c.want)
 		}
+	}
+	// The WeCom pair over a WeCom provider: the app sink is named by its
+	// provider the same way, and its buttons need no long link.
+	wecom, err := Load([]string{"-config", writeYAML(t, "dev: true\nauth:\n  sso:\n    - kind: wecom\n      corp_id: ww1\n      corp_secret: s\n      agent_id: 7\nnotify:\n  sinks:\n    - kind: wecom_app\n      provider: wecom\n    - kind: wecom_webhook\n      url: https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=1\n")})
+	if err != nil {
+		t.Fatalf("wecom pair: %v", err)
+	}
+	if name := SinkName(wecom.Notify.Sinks[0].Kind, wecom.Notify.Sinks[0].Provider, ""); name != "wecom:wecom" {
+		t.Fatalf("wecom app sink name = %q", name)
+	}
+	if name := SinkName(wecom.Notify.Sinks[1].Kind, "", wecom.Notify.Sinks[1].URL); !strings.HasPrefix(name, "webhook:") {
+		t.Fatalf("wecom webhook sink name = %q", name)
+	}
+	if d := wecom.Describe(); !strings.Contains(d, "notify=2") || strings.Contains(d, "key=1") {
+		t.Fatalf("Describe = %s", d)
 	}
 	// Both kinds together: names derive from the provider and from a digest
 	// of the url (the url carries the bot's token and stays out of every

@@ -14,6 +14,7 @@ import (
 	"github.com/banyan-vcs/banyan/internal/feishu"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/notify"
+	"github.com/banyan-vcs/banyan/internal/wecom"
 )
 
 // wireNotify builds the emitter and the worker over the metadata plane's
@@ -43,6 +44,10 @@ func wireNotify(cfg *config.Config, ms meta.MetaStore, clients *providerClients)
 		case config.SinkFeishuWebhook:
 			// A webhook's client carries no credential: nothing to share.
 			sinks = append(sinks, &notify.WebhookSink{ID: name, URL: s.URL, Secret: s.Secret, Client: feishu.New("", "", "")})
+		case config.SinkWeComApp:
+			sinks = append(sinks, &notify.WecomAppSink{Provider: s.Provider, Client: clients.wecom[s.Provider]})
+		case config.SinkWeComWebhook:
+			sinks = append(sinks, &notify.WecomWebhookSink{ID: name, URL: s.URL, Client: wecom.New("", "", 0, "")})
 		}
 		names = append(names, name)
 	}

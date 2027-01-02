@@ -68,21 +68,23 @@ type SSOProvider struct {
 const (
 	SinkFeishuApp     = "feishu_app"
 	SinkFeishuWebhook = "feishu_webhook"
+	SinkWeComApp      = "wecom_app"
+	SinkWeComWebhook  = "wecom_webhook"
 )
 
-// NotifySink is one chat destination under notify.sinks. An app bot posts
-// as the application and reaches people by the identity they bound; a
-// group's custom bot takes one webhook and plain text.
+// NotifySink is one chat destination under notify.sinks. An app posts as
+// the application and reaches people by the identity they bound; a
+// group's bot takes one webhook — plain text on Feishu, markdown on WeCom.
 type NotifySink struct {
-	Kind string `yaml:"kind"` // SinkFeishuApp | SinkFeishuWebhook
+	Kind string `yaml:"kind"` // feishu_app | feishu_webhook | wecom_app | wecom_webhook
 	// Provider names an auth.sso provider: the app the bot is, whose bound
-	// identities are where direct messages go (an app sink).
+	// identities are where direct messages go (feishu_app, wecom_app).
 	Provider string `yaml:"provider"`
 	// ChatID is the group the new-request and merged cards go to; empty
 	// leaves the sink with direct messages only (an app sink).
 	ChatID string `yaml:"chat_id"`
-	// URL is the group custom bot's webhook; Secret, when set, signs the
-	// post the way the bot is configured to demand (a webhook sink).
+	// URL is the group bot's webhook; Secret, when set, signs the post the
+	// way the bot is configured to demand (feishu_webhook).
 	URL    string `yaml:"url"`
 	Secret string `yaml:"secret"`
 }
@@ -833,39 +835,54 @@ func (c *Config) normalizeNotify() error {
 	if c.Role != "all-in-one" {
 		return fmt.Errorf("config: notify is the all-in-one role's (role: %s here): the outbox and the handlers that fill it live in one process", c.Role)
 	}
-	providers := map[string]bool{}
+	// Each app sink must be the app of a provider of its own kind: the
+	// binding was written by that provider, and carries its addresses.
+	kinds := map[string]string{}
 	for _, p := range c.Auth.SSO {
-		providers[p.ID] = true
+		kinds[p.ID] = p.Kind
 	}
 	names := map[string]bool{}
-	appSinks := 0
+	linkSinks := 0 // the app sinks that carry a card click back
 	for i := range c.Notify.Sinks {
 		s := &c.Notify.Sinks[i]
 		switch s.Kind {
-		case SinkFeishuApp:
-			// A key the kind does not read would be a typo that loads.
-			if s.URL != "" || s.Secret != "" {
-				return fmt.Errorf("config: notify.sinks[%d] (feishu_app): url and secret are a webhook's — an app bot posts as the application", i)
-			}
-			if !providers[s.Provider] {
+		case SinkFeishuApp, SinkWeComApp:
+			kind, listed := kinds[s.Provider]
+			if !listed {
 				return fmt.Errorf("config: notify.sinks[%d]: provider %q is not an auth.sso provider", i, s.Provider)
 			}
-			appSinks++
-		case SinkFeishuWebhook:
+			if want := strings.TrimSuffix(s.Kind, "_app"); kind != want {
+				return fmt.Errorf("config: notify.sinks[%d] (%s): provider %q is a %s provider", i, s.Kind, s.Provider, kind)
+			}
+			// A key the kind does not read would be a typo that loads.
+			if s.URL != "" || s.Secret != "" {
+				return fmt.Errorf("config: notify.sinks[%d] (%s): url and secret are a webhook's — an app sink posts as the application", i, s.Kind)
+			}
+			if s.Kind == SinkWeComApp && s.ChatID != "" {
+				return fmt.Errorf("config: notify.sinks[%d] (wecom_app): chat_id is a feishu app sink's or a webhook's — a WeCom app reaches people alone", i)
+			}
+			if s.Kind == SinkFeishuApp {
+				linkSinks++
+			}
+		case SinkFeishuWebhook, SinkWeComWebhook:
+			// A key the kind does not read would be a typo that loads.
 			if s.Provider != "" || s.ChatID != "" {
-				return fmt.Errorf("config: notify.sinks[%d] (feishu_webhook): provider and chat_id are an app sink's — a webhook reaches its group alone", i)
+				return fmt.Errorf("config: notify.sinks[%d] (%s): provider and chat_id are an app sink's — a webhook reaches its group alone", i, s.Kind)
 			}
 			if s.URL == "" {
-				return fmt.Errorf("config: notify.sinks[%d] (feishu_webhook): url required", i)
+				return fmt.Errorf("config: notify.sinks[%d] (%s): url required", i, s.Kind)
 			}
 			s.URL = strings.TrimRight(s.URL, "/")
 			if !isHTTPURL(s.URL) {
-				return fmt.Errorf("config: notify.sinks[%d] (feishu_webhook): url %q: want an http(s) address", i, s.URL)
+				return fmt.Errorf("config: notify.sinks[%d] (%s): url %q: want an http(s) address", i, s.Kind, s.URL)
+			}
+			if s.Kind == SinkWeComWebhook && s.Secret != "" {
+				return fmt.Errorf("config: notify.sinks[%d] (wecom_webhook): a WeCom bot takes no secret — the url is its credential", i)
 			}
 		case "":
-			return fmt.Errorf("config: notify.sinks[%d].kind required: want feishu_app|feishu_webhook", i)
+			return fmt.Errorf("config: notify.sinks[%d].kind required: want feishu_app|feishu_webhook|wecom_app|wecom_webhook", i)
 		default:
-			return fmt.Errorf("config: notify.sinks[%d].kind %q: want feishu_app|feishu_webhook", i, s.Kind)
+			return fmt.Errorf("config: notify.sinks[%d].kind %q: want feishu_app|feishu_webhook|wecom_app|wecom_webhook", i, s.Kind)
 		}
 		name := SinkName(s.Kind, s.Provider, s.URL)
 		if names[name] {
@@ -873,7 +890,7 @@ func (c *Config) normalizeNotify() error {
 		}
 		names[name] = true
 	}
-	if c.Notify.CardActions && appSinks == 0 {
+	if c.Notify.CardActions && linkSinks == 0 {
 		return fmt.Errorf("config: notify.card_actions needs an app sink (kind feishu_app): a webhook's text carries no button")
 	}
 	return nil

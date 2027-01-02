@@ -563,6 +563,37 @@ func TestWorkerGivesUpAfterADay(t *testing.T) {
 	}
 }
 
+// outage is the worker's run through a chat's outage: what the down poll
+// logged and how it left the rows, and the rows once the chat answered.
+type outage struct {
+	logged    []string
+	down      []meta.OutboxItem
+	recovered []meta.OutboxItem
+}
+
+// runOutage polls the queue once with the chat down — the poll must take
+// every row queued — and once more, past the failed attempt's wait, with
+// the chat back. setDown turns the chat.
+func runOutage(t *testing.T, ms *meta.MemoryMetaStore, sinks []Sink, queued int, setDown func(down bool)) outage {
+	t.Helper()
+	ctx := context.Background()
+	clock := time.Unix(1000, 0)
+	var logged []string
+	w := &Worker{Outbox: ms, Sinks: sinks, Pace: time.Nanosecond,
+		Now: func() time.Time { return clock },
+		Log: func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }}
+	setDown(true)
+	if n := w.Poll(ctx); n != queued {
+		t.Fatalf("the poll took %d rows, want %d", n, queued)
+	}
+	o := outage{logged: logged, down: rows(t, ms)}
+	setDown(false)
+	clock = time.Unix(1031, 0)
+	w.Poll(ctx)
+	o.recovered = rows(t, ms)
+	return o
+}
+
 // TestWorkerStopsCallingASinkThatIsDown: a sink that does not answer is
 // asked once per poll, not once per row — its remaining rows take the same
 // failed time without a call and without spending an attempt, and the rows
@@ -570,25 +601,13 @@ func TestWorkerGivesUpAfterADay(t *testing.T) {
 func TestWorkerStopsCallingASinkThatIsDown(t *testing.T) {
 	chat, app, hook := newChat(t)
 	ms, e := seed(t, app, hook)
-	ctx := context.Background()
-	e.Emit(ctx, Event{Kind: Merged, Repo: "proj", IID: 1, Actor: "bob"})      // app: group, alice; hook: group
-	e.Emit(ctx, Event{Kind: Commented, Repo: "proj", IID: 1, Actor: "carol"}) // app: alice
+	e.Emit(context.Background(), Event{Kind: Merged, Repo: "proj", IID: 1, Actor: "bob"})      // app: group, alice; hook: group
+	e.Emit(context.Background(), Event{Kind: Commented, Repo: "proj", IID: 1, Actor: "carol"}) // app: alice
 	if got := len(rows(t, ms)); got != 4 {
 		t.Fatalf("queued %d", got)
 	}
-	clock := time.Unix(1000, 0)
-	var logged []string
-	w := &Worker{Outbox: ms, Sinks: []Sink{app, hook}, Pace: time.Nanosecond,
-		Now: func() time.Time { return clock },
-		Log: func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }}
-	chat.notReady = true
-	if n := w.Poll(ctx); n != 4 {
-		t.Fatalf("the poll took %d rows, want 4", n)
-	}
-	if calls := chat.ids(); len(calls) != 1 || calls[0] != "oc_team" {
-		t.Errorf("an outage cost the app %v, want one call", calls)
-	}
-	for _, it := range rows(t, ms) {
+	o := runOutage(t, ms, []Sink{app, hook}, 4, func(down bool) { chat.notReady = down })
+	for _, it := range o.down {
 		switch {
 		case it.Sink != "feishu:feishu":
 			if it.Status != meta.OutboxSent {
@@ -608,16 +627,14 @@ func TestWorkerStopsCallingASinkThatIsDown(t *testing.T) {
 		"notify: mr.merged proj!1 → feishu:feishu: feishu: unreachable: http 503; attempt 1 in 30s",
 		"notify: feishu:feishu did not answer: 2 more of its rows wait, untried",
 	}
-	if !slices.Equal(logged, want) {
-		t.Errorf("log = %q\nwant %q", logged, want)
+	if !slices.Equal(o.logged, want) {
+		t.Errorf("log = %q\nwant %q", o.logged, want)
 	}
-	// The side is back: everything queued goes — the tried row on its
-	// second attempt, the others on their first.
-	chat.notReady = false
-	clock = time.Unix(1031, 0)
-	w.Poll(ctx)
+	// The side is back: everything queued went — the tried row on its
+	// second attempt, the others on their first. One call on the down
+	// poll, three on the next.
 	retried := 0
-	for _, it := range rows(t, ms) {
+	for _, it := range o.recovered {
 		if it.Status != meta.OutboxSent || it.LastError != "" {
 			t.Errorf("after the outage %s settled as %+v", it.ID, it)
 		}

@@ -71,7 +71,9 @@ func TestProviderClientsAreShared(t *testing.T) {
 	}
 	cfg.Notify.Sinks = []config.NotifySink{
 		{Kind: "feishu_app", Provider: "lark", ChatID: "oc_1"},
+		{Kind: "wecom_app", Provider: "corp"},
 		{Kind: "feishu_webhook", URL: "http://127.0.0.1:1/hook"},
+		{Kind: "wecom_webhook", URL: "http://127.0.0.1:2/hook"},
 	}
 	ms := meta.NewMemoryMetaStore()
 	clients := newProviderClients(&cfg)
@@ -88,14 +90,17 @@ func TestProviderClientsAreShared(t *testing.T) {
 	_, stray := clients.feishu["corp"]
 	assert.False(t, stray, "a wecom provider has no feishu client")
 
-	// The app sink holds the registry's client; a webhook's client is a
+	// The app sinks hold the registry's clients; a webhook's client is a
 	// throwaway of its own — no credential rides in it, nothing to share.
 	emitter, worker := wireNotify(&cfg, ms, clients)
 	require.NotNil(t, emitter)
-	require.Len(t, emitter.Sinks, 2)
+	require.Len(t, emitter.Sinks, 4)
 	app, ok := emitter.Sinks[0].(*notify.AppSink)
 	require.True(t, ok)
 	assert.Same(t, clients.feishu["lark"], app.Client)
+	wapp, ok := emitter.Sinks[1].(*notify.WecomAppSink)
+	require.True(t, ok)
+	assert.Same(t, clients.wecom["corp"], wapp.Client)
 	assert.Same(t, emitter.Sinks[0], worker.Sinks[0])
 
 	// The sign-in's connectors are the same clients: a change on the
