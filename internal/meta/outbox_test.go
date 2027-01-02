@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/banyan-vcs/banyan/internal/model"
 )
@@ -115,6 +116,18 @@ func TestOutboxStore(t *testing.T) {
 				t.Errorf("settle an unknown row: %v, want ErrOutboxUnknown", err)
 			}
 
+			// The operator's view lists every status, newest first — by
+			// creation, then id — bounded like the queue, and a dead row
+			// keeps its reason in it.
+			if recent, err := queue.RecentOutbox(ctx, 10); err != nil || !slices.Equal(dueIDs(recent), []string{"later", "c", "b", "a"}) {
+				t.Errorf("recent = %v, %v; want later, c, b, a", dueIDs(recent), err)
+			} else if recent[1].Status != OutboxDead || recent[1].LastError != "230013" || recent[2].Status != OutboxSent {
+				t.Errorf("the listing carries each row's state: c = %+v, b = %+v", recent[1], recent[2])
+			}
+			if recent, err := queue.RecentOutbox(ctx, 2); err != nil || !slices.Equal(dueIDs(recent), []string{"later", "c"}) {
+				t.Errorf("recent with limit 2 = %v, %v; want later, c", dueIDs(recent), err)
+			}
+
 			// The purge takes terminal rows finished before its cutoff —
 			// delivered and dead alike — and nothing that still waits.
 			if n, err := queue.PurgeOutbox(ctx, 50); err != nil || n != 2 {
@@ -128,6 +141,30 @@ func TestOutboxStore(t *testing.T) {
 			}
 			if due, err = queue.DueOutbox(ctx, 1000, 10); err != nil || !slices.Equal(dueIDs(due), []string{"later"}) {
 				t.Errorf("due at 1000 = %v, %v; want later — a pending row is never purged", dueIDs(due), err)
+			}
+
+			// A reason longer than its column is cut at the width without
+			// splitting a character, and a stray byte is not stored: what
+			// is left is text every backend takes.
+			long := strings.Repeat("超", 300) + "\xff\xfe"
+			if err := queue.FinishOutbox(ctx, "later", OutboxResult{Status: OutboxDead, Error: long, At: 2000}); err != nil {
+				t.Fatalf("settle later with a long reason: %v", err)
+			}
+			if recent, err := queue.RecentOutbox(ctx, 1); err != nil || len(recent) != 1 {
+				t.Fatalf("recent = %v, %v", recent, err)
+			} else if r := recent[0].LastError; r != strings.Repeat("超", 170) || !utf8.ValidString(r) {
+				t.Errorf("the reason reads back as %d bytes, valid text=%t; want 170 characters", len(r), utf8.ValidString(r))
+			}
+			for want, reason := range map[string]string{
+				"":      strings.Repeat("\xff", 600), // stray bytes never reach the column
+				"code ": "code \xff",
+			} {
+				if err := queue.FinishOutbox(ctx, "later", OutboxResult{Status: OutboxDead, Error: reason, At: 2001}); err != nil {
+					t.Fatalf("settle later with %q: %v", reason, err)
+				}
+				if recent, err := queue.RecentOutbox(ctx, 1); err != nil || recent[0].LastError != want || !utf8.ValidString(recent[0].LastError) {
+					t.Errorf("%d stray bytes read back as %d bytes, want %d: %q", len(reason), len(recent[0].LastError), len(want), recent[0].LastError)
+				}
 			}
 		})
 	}

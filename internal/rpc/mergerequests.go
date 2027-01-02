@@ -24,6 +24,7 @@ import (
 	"github.com/banyan-vcs/banyan/internal/auth"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
+	"github.com/banyan-vcs/banyan/internal/notify"
 )
 
 // actingUser answers the caller's username. The nil-policy dev plane has
@@ -231,6 +232,7 @@ func (s *Server) mrOpen(w http.ResponseWriter, r *http.Request, repo string) {
 		writeServiceErr(w, err)
 		return
 	}
+	s.notify(r, notify.Created, repo, mergeRequest.IID, "", "")
 	writeJSON(w, http.StatusCreated, mergeRequest)
 }
 
@@ -275,6 +277,7 @@ func (s *Server) mrApprove(w http.ResponseWriter, r *http.Request, repo, rawIid 
 			writeServiceErr(w, err)
 			return
 		}
+		s.notify(r, notify.Approved, repo, iid, "", "")
 	} else if err := s.Svc.UnapproveMergeRequest(r.Context(), repo, iid, user); err != nil {
 		writeServiceErr(w, err)
 		return
@@ -324,6 +327,7 @@ func (s *Server) mrComments(w http.ResponseWriter, r *http.Request, repo, rawIid
 		writeServiceErr(w, err)
 		return
 	}
+	s.notify(r, notify.Commented, repo, iid, c.Body, s.replyToAuthor(r, repo, iid, c.ParentID))
 	writeJSON(w, http.StatusCreated, c)
 }
 
@@ -385,6 +389,7 @@ func (s *Server) mrReview(w http.ResponseWriter, r *http.Request, repo, rawIid s
 		writeServiceErr(w, err)
 		return
 	}
+	s.notify(r, notify.Reviewed, repo, iid, reviewNote(c), "")
 	writeJSON(w, http.StatusCreated, c)
 }
 
@@ -441,6 +446,7 @@ func (s *Server) mrMerge(w http.ResponseWriter, r *http.Request, repo, rawIid st
 		return
 	}
 	s.tips.drop(repo)
+	s.notify(r, notify.Merged, repo, iid, "", "")
 	writeJSON(w, http.StatusOK, mergeRequest)
 }
 
@@ -462,6 +468,9 @@ func (s *Server) mrCloseOrReopen(w http.ResponseWriter, r *http.Request, repo, r
 	if err != nil {
 		writeServiceErr(w, err)
 		return
+	}
+	if action == "close" { // a reopened request is its author's own news
+		s.notify(r, notify.Closed, repo, iid, "", "")
 	}
 	writeJSON(w, http.StatusOK, mergeRequest)
 }

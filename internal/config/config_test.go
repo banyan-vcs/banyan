@@ -394,6 +394,54 @@ func TestSSOValidation(t *testing.T) {
 	}
 }
 
+func TestNotifyConfig(t *testing.T) {
+	sso := "  sso:\n    - id: feishu\n      kind: feishu\n      app_id: cli_1\n      app_secret: s\n"
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"bad kind", "dev: true\nnotify:\n  sinks:\n    - kind: email\n", "want feishu_app|feishu_webhook"},
+		{"no kind", "dev: true\nnotify:\n  sinks:\n    - provider: feishu\n", "kind required"},
+		{"unknown provider", "dev: true\nnotify:\n  sinks:\n    - kind: feishu_app\n      provider: feishu\n", "is not an auth.sso provider"},
+		{"webhook without url", "dev: true\nnotify:\n  sinks:\n    - kind: feishu_webhook\n", "url required"},
+		{"app sink with a webhook's key", "dev: true\nauth:\n" + sso + "notify:\n  sinks:\n    - kind: feishu_app\n      provider: feishu\n      url: http://hook/\n", "url and secret are a webhook's"},
+		{"webhook with an app sink's key", "dev: true\nnotify:\n  sinks:\n    - kind: feishu_webhook\n      url: http://hook/\n      chat_id: oc_1\n", "provider and chat_id are an app sink's"},
+		{"bad webhook url", "dev: true\nnotify:\n  sinks:\n    - kind: feishu_webhook\n      url: open.feishu.cn/hook/x\n", "http(s) address"},
+		{"two app sinks, one provider", "dev: true\nauth:\n" + sso + "notify:\n  sinks:\n    - kind: feishu_app\n      provider: feishu\n    - kind: feishu_app\n      provider: feishu\n      chat_id: oc_1\n", "two sinks answer to \"feishu:feishu\""},
+		{"two webhooks, one url", "dev: true\nnotify:\n  sinks:\n    - kind: feishu_webhook\n      url: http://hook/\n    - kind: feishu_webhook\n      url: http://hook\n", "two sinks answer to \"webhook:"},
+		{"refs role", "dev: true\nrole: refs\nnotify:\n  sinks:\n    - kind: feishu_webhook\n      url: http://hook/\n", "all-in-one role's"},
+	}
+	for _, c := range cases {
+		path := writeYAML(t, c.body)
+		_, err := Load([]string{"-config", path})
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("%s: err = %v, want %q", c.name, err, c.want)
+		}
+	}
+	// Both kinds together: names derive from the provider and from a digest
+	// of the url (the url carries the bot's token and stays out of every
+	// log), the poll interval takes its default, and Describe counts the
+	// sinks and says nothing more of them.
+	path := writeYAML(t, "dev: true\nauth:\n"+sso+"notify:\n  sinks:\n    - kind: feishu_app\n      provider: feishu\n      chat_id: oc_1\n    - kind: feishu_webhook\n      url: https://open.feishu.cn/open-apis/bot/v2/hook/secret-token\n      secret: s3\n")
+	cfg, err := Load([]string{"-config", path})
+	if err != nil {
+		t.Fatalf("both kinds: %v", err)
+	}
+	if len(cfg.Notify.Sinks) != 2 || cfg.Notify.PollIntervalSec != 2 {
+		t.Fatalf("sinks = %+v, poll = %d", cfg.Notify.Sinks, cfg.Notify.PollIntervalSec)
+	}
+	if name := SinkName(cfg.Notify.Sinks[0].Kind, cfg.Notify.Sinks[0].Provider, ""); name != "feishu:feishu" {
+		t.Fatalf("app sink name = %q", name)
+	}
+	if name := SinkName(cfg.Notify.Sinks[1].Kind, "", cfg.Notify.Sinks[1].URL); !strings.HasPrefix(name, "webhook:") || len(name) != len("webhook:")+8 {
+		t.Fatalf("webhook sink name = %q", name)
+	}
+	if d := cfg.Describe(); !strings.Contains(d, "notify=2") || strings.Contains(d, "secret-token") {
+		t.Fatalf("Describe = %s", d)
+	}
+}
+
 func TestSpoolDir(t *testing.T) {
 	if cfg, err := Load([]string{"-dev"}); err != nil || cfg.SpoolDir != "" {
 		t.Fatalf("default spool dir = %q (%v), want the system temporary directory", cfg.SpoolDir, err)

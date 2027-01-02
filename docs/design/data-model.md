@@ -423,5 +423,5 @@ demo 策略 `auth.keys` 的配置钥匙共存（docs/gateway/authorization.md §
 合并请求的事件在请求里发生，消息要发给飞书——两次调用之间不能让请求等。处理器改完状态后把"告诉谁、说什么"写进发件箱，同进程的 worker 取走投递。
 
 - **数据**：`notify_outbox(id, event, repo, iid, sink, receive_id, msg_type, payload, attempts, next_attempt, created_at, sent_at, status, last_error)`（0023 迁移）。id 是调用方给的随机串，兼作发送侧的去重键（飞书的 uuid 去重一小时）；repo 让行跟着仓库改名与删除走（repoKeyedTables）；payload 是投递形态的消息（卡片的 JSON 串），入队时渲染定稿——之后改模板不会改写已在队列里的消息。索引 `idx_notify_outbox_due(status, next_attempt)` 是 worker 扫到期行的路。
-- **状态**：pending（等下一次尝试）→ sent（送达）/ dead（提供方永久拒绝，或尝试次数用尽）。attempts 每试一次加一；next_attempt 是下一次到期的 unix 秒，0 即立刻；sent_at 在终态时记下结束时刻。last_error 截到 512 字节。
-- **读写**：`OutboxStore`——PutOutbox 入队（清掉调用方副本里的旧账，一律 pending）、DueOutbox 按到期时间取一页、FinishOutbox 结算一次尝试（行已不在答 ErrOutboxUnknown）、PurgeOutbox 清掉截止时刻之前的终态行（worker 每轮清七天前的）。没有租约：一个部署只有一个 worker。
+- **状态**：pending（等下一次尝试）→ sent（送达）/ dead（提供方永久拒绝，或入队满一天仍在瞬态失败上打转）。attempts 每试一次加一——sink 没应答而没试的结算不加；next_attempt 是下一次到期的 unix 秒，0 即立刻；sent_at 在终态时记下结束时刻。last_error 截到 512 字节——不拆开一个字符，杂字节不落库，否则 MySQL/PostgreSQL 会拒掉那次结算、行永远结不了账。
+- **读写**：`OutboxStore`——PutOutbox 入队（清掉调用方副本里的旧账，一律 pending）、DueOutbox 按到期时间取一页、FinishOutbox 结算一次尝试（行已不在答 ErrOutboxUnknown）、PurgeOutbox 清掉截止时刻之前的终态行（worker 每小时清一次七天前的，首轮即清）、RecentOutbox 任何状态都列、新到旧、有界（`GET /api/v1/notify`，管理员）。没有租约：一个部署只有一个 worker。

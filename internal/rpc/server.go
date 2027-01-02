@@ -14,6 +14,7 @@ import (
 	"github.com/banyan-vcs/banyan/internal/auth"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/model"
+	"github.com/banyan-vcs/banyan/internal/notify"
 	"github.com/banyan-vcs/banyan/internal/service"
 	"github.com/banyan-vcs/banyan/internal/sso"
 	"github.com/banyan-vcs/banyan/internal/storage"
@@ -38,6 +39,11 @@ type Server struct {
 	// (docs/gateway/authorization.md §8g). Unwired, the provider listing
 	// answers empty and the other calls 501 NO_SSO.
 	SSO *sso.Service
+
+	// Notify, when set, queues what the merge-request handlers do for the
+	// chat sinks (docs/gateway/service-api.md §3.4). Unwired, nothing is
+	// queued and the test message answers 501 NO_NOTIFY.
+	Notify *notify.Emitter
 
 	// SSHAddr/WebURL feed the CLI capability broadcast (/api/v1/proto):
 	// where a client can SSH-authenticate (the `banyan-auth` exec mints
@@ -96,6 +102,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/auth/sso/session", s.handleSsoSession)                 // sign-in through a provider (anonymous; §8g)
 	mux.HandleFunc("/api/v1/auth/sso/identities", s.handleSsoIdentities)           // bind a ticket's person to an account (password proves it)
 	mux.HandleFunc("/api/v1/auth/sso/identities/", s.authn(s.handleSsoIdentities)) // DELETE /<provider> unbinds
+	mux.HandleFunc("/api/v1/notify", s.authn(s.handleNotifyList))                  // the notification queue's recent rows (administrators)
+	mux.HandleFunc("/api/v1/notify/test", s.authn(s.handleNotifyTest))             // queue a test message to the caller
 	mux.HandleFunc("/api/v1/me/avatar", s.authn(s.handleMyAvatar))                 // self-service avatar (the profile page's upload)
 	mux.HandleFunc("/api/v1/users/", s.authn(s.handleUserAvatar))                  // GET /api/v1/users/<name>/avatar (the console's per-name lookup)
 	mux.HandleFunc("/api/v1/diff", s.authn(s.handleDiff))                          // path diff (docs/project/roadmap.md M2)

@@ -25,6 +25,22 @@ Capability broadcast: wire generation, features, advertised SSH and web addresse
 Answers: `200` → `ProtoResponse`, `default` → `ErrorResponse`.
 anonymous.
 
+## Notify (2)
+
+The queue merge-request events go through to the chat sinks.
+
+### `GET /api/v1/notify` — ListNotifications
+
+The queue's recent rows, newest first. Administrators only.
+
+Parameters: `limit` (query). Answers: `200` → `ListNotificationsResponse`, `401`, `403` → `ErrorResponse`, `501`, `default` → `ErrorResponse`.
+
+### `POST /api/v1/notify/test` — SendTestNotification
+
+Queue a test message to the caller, to prove the channel end to end. The delivery itself is the worker's: the answer says how many messages were queued, not that they arrived.
+
+Body: `SendTestNotificationRequest`. Answers: `202` → `SendTestNotificationResponse`, `401`, `403` → `ErrorResponse`, `501`, `default` → `ErrorResponse`.
+
 ## Refs (2)
 
 Branches, tags and custom refs, and the compare-and-swap that moves them.
@@ -707,4 +723,4 @@ Parameters: `repo`* (path), `branch`* (path), `sub` (query). Body: `BranchRuleWr
 
 ---
 
-102 operations.
+104 operations.

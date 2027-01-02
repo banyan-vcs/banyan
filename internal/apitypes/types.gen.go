@@ -838,6 +838,12 @@ type ListMergeRequestsResponse struct {
 	Repo          string             `json:"repo"`
 }
 
+// ListNotificationsResponse defines model for ListNotificationsResponse.
+type ListNotificationsResponse struct {
+	// Notifications The queue's recent rows, newest first. The message bodies are not part of the listing.
+	Notifications []Notification `json:"notifications"`
+}
+
 // ListRefsResponse defines model for ListRefsResponse.
 type ListRefsResponse struct {
 	Refs []Ref  `json:"refs"`
@@ -1127,6 +1133,40 @@ type NodeInfo struct {
 	State string `json:"state"`
 }
 
+// Notification Notification is one queued message as the queue keeps it.
+type Notification struct {
+	Attempts int32 `json:"attempts"`
+
+	// Created Unix seconds.
+	Created int64 `json:"created"`
+
+	// Event The event: mr.created, mr.approved, mr.reviewed, mr.commented, mr.merged, mr.closed — or test.
+	Event string `json:"event"`
+	Id    string `json:"id"`
+	Iid   int64  `json:"iid"`
+
+	// LastError Why the last attempt failed; empty when none did.
+	LastError string `json:"lastError"`
+
+	// NextAttempt Unix seconds; zero once the row is settled.
+	NextAttempt int64 `json:"nextAttempt"`
+
+	// ReceiveId The sink's address for one receiver.
+	ReceiveId string `json:"receiveId"`
+
+	// Repo Empty for a test message.
+	Repo string `json:"repo"`
+
+	// SentAt Unix seconds; zero while the row waits.
+	SentAt int64 `json:"sentAt"`
+
+	// Sink The configured sink's name.
+	Sink string `json:"sink"`
+
+	// Status pending, sent or dead.
+	Status string `json:"status"`
+}
+
 // ObjectMeta ObjectMeta says where an object lives and what it is.
 type ObjectMeta struct {
 	// Node The storage node holding the pack.
@@ -1393,6 +1433,15 @@ type RevokeTokenResponse struct {
 
 // RuleRank RuleRank is the circle a rule admits, on direct_push and on delete. The values widen: none admits nobody, owner the repository owner, developer every developer with the owner among them.
 type RuleRank string
+
+// SendTestNotificationRequest defines model for SendTestNotificationRequest.
+type SendTestNotificationRequest = map[string]any
+
+// SendTestNotificationResponse defines model for SendTestNotificationResponse.
+type SendTestNotificationResponse struct {
+	// Queued The messages queued — zero when the caller is bound to none of the configured apps, or no app sink is configured.
+	Queued int32 `json:"queued"`
+}
 
 // SessionResponse defines model for SessionResponse.
 type SessionResponse struct {
@@ -1756,6 +1805,12 @@ type MergeRequestServiceListAllMergeRequestsParams struct {
 	State *string `form:"state,omitempty" json:"state,omitempty"`
 }
 
+// NotifyServiceListNotificationsParams defines parameters for NotifyServiceListNotifications.
+type NotifyServiceListNotificationsParams struct {
+	// Limit The most rows to answer, newest first; 1 to 500, default 50.
+	Limit *int32 `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // ContentServiceGetObjectParams defines parameters for ContentServiceGetObject.
 type ContentServiceGetObjectParams struct {
 	Repo string `form:"repo" json:"repo"`
@@ -1908,6 +1963,9 @@ type AuthServiceSetMyAvatarJSONRequestBody = SetMyAvatarRequest
 
 // AdminServiceBackupMetaJSONRequestBody defines body for AdminServiceBackupMeta for application/json ContentType.
 type AdminServiceBackupMetaJSONRequestBody = BackupMetaRequest
+
+// NotifyServiceSendTestNotificationJSONRequestBody defines body for NotifyServiceSendTestNotification for application/json ContentType.
+type NotifyServiceSendTestNotificationJSONRequestBody = SendTestNotificationRequest
 
 // ContentServiceLocateObjectsJSONRequestBody defines body for ContentServiceLocateObjects for application/json ContentType.
 type ContentServiceLocateObjectsJSONRequestBody = LocateObjectsRequest

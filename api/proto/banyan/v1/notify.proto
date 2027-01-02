@@ -1,0 +1,103 @@
+syntax = "proto3";
+
+// Merge-request notifications on the gateway tier
+// (docs/gateway/service-api.md §3.4): the queue the handlers fill and the
+// worker drains to the chat sinks.
+package banyan.v1;
+
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "protoc-gen-openapiv3/options/annotations.proto";
+
+option go_package = "github.com/banyan-vcs/banyan/api/gen/banyan/v1;banyanv1";
+
+// SendTestNotificationRequest: the message goes to the caller, through
+// every app whose provider the caller's account has bound.
+message SendTestNotificationRequest {}
+
+message SendTestNotificationResponse {
+  // The messages queued — zero when the caller is bound to none of the
+  // configured apps, or no app sink is configured.
+  int32 queued = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListNotificationsRequest {
+  // The most rows to answer, newest first; 1 to 500, default 50.
+  int32 limit = 1;
+}
+
+message ListNotificationsResponse {
+  // The queue's recent rows, newest first. The message bodies are not
+  // part of the listing.
+  repeated Notification notifications = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Notification is one queued message as the queue keeps it.
+message Notification {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // The event: mr.created, mr.approved, mr.reviewed, mr.commented,
+  // mr.merged, mr.closed — or test.
+  string event = 2 [(google.api.field_behavior) = REQUIRED];
+  // Empty for a test message.
+  string repo = 3 [(google.api.field_behavior) = REQUIRED];
+  int64 iid = 4 [(google.api.field_behavior) = REQUIRED];
+  // The configured sink's name.
+  string sink = 5 [(google.api.field_behavior) = REQUIRED];
+  // The sink's address for one receiver.
+  string receive_id = 6 [json_name = "receiveId", (google.api.field_behavior) = REQUIRED];
+  // pending, sent or dead.
+  string status = 7 [(google.api.field_behavior) = REQUIRED];
+  int32 attempts = 8 [(google.api.field_behavior) = REQUIRED];
+  // Unix seconds; zero once the row is settled.
+  int64 next_attempt = 9 [json_name = "nextAttempt", (google.api.field_behavior) = REQUIRED];
+  // Unix seconds.
+  int64 created = 10 [(google.api.field_behavior) = REQUIRED];
+  // Unix seconds; zero while the row waits.
+  int64 sent_at = 11 [json_name = "sentAt", (google.api.field_behavior) = REQUIRED];
+  // Why the last attempt failed; empty when none did.
+  string last_error = 12 [json_name = "lastError", (google.api.field_behavior) = REQUIRED];
+}
+
+// NotifyService: where merge-request events are told.
+service NotifyService {
+  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {name: "Notify", description: "The queue merge-request events go through to the chat sinks."};
+  // Queue a test message to the caller, to prove the channel end to end.
+  // The delivery itself is the worker's: the answer says how many messages
+  // were queued, not that they arrived.
+  rpc SendTestNotification(SendTestNotificationRequest) returns (SendTestNotificationResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/notify/test"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "202"
+        value: {
+          description: "Queued; the delivery is the worker's."
+          messages: ["banyan.v1.SendTestNotificationResponse"]
+        }
+      }
+      responses: {
+        key: "501"
+        value: {description: "NO_NOTIFY: this deployment tells nobody of anything."}
+      }
+    };
+  }
+  // The queue's recent rows, newest first. Administrators only.
+  rpc ListNotifications(ListNotificationsRequest) returns (ListNotificationsResponse) {
+    option (google.api.http) = {get: "/api/v1/notify"};
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "403"
+        value: {
+          description: "FORBIDDEN: the queue is the administrators'."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+      responses: {
+        key: "501"
+        value: {description: "NO_NOTIFY: this deployment has no queue."}
+      }
+    };
+  }
+}

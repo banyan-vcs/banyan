@@ -11,14 +11,14 @@ import (
 	"strings"
 
 	"github.com/banyan-vcs/banyan/internal/config"
-	"github.com/banyan-vcs/banyan/internal/feishu"
 	"github.com/banyan-vcs/banyan/internal/meta"
 	"github.com/banyan-vcs/banyan/internal/sso"
 )
 
-// wireSSO builds the sign-in service. The log line names the providers and
-// nothing of their secrets.
-func wireSSO(cfg *config.Config, ms meta.MetaStore) *sso.Service {
+// wireSSO builds the sign-in service over the providers' clients (the
+// ones the app sinks share, providers.go). The log line names the
+// providers and nothing of their secrets.
+func wireSSO(cfg *config.Config, ms meta.MetaStore, clients *providerClients) *sso.Service {
 	identities, hasIdentities := ms.(meta.IdentityStore)
 	users, hasUsers := ms.(meta.UserStore)
 	tokens, hasTokens := ms.(meta.TokenRegistry)
@@ -46,7 +46,7 @@ func wireSSO(cfg *config.Config, ms meta.MetaStore) *sso.Service {
 		providers = append(providers, sso.Provider{
 			ID: p.ID, Kind: p.Kind, Label: p.Label, AutoRegister: p.AutoRegister,
 			UsernameFrom: p.UsernameFrom, Scopes: p.Scopes,
-			Client: feishu.New(p.AppID, p.AppSecret, p.BaseURL),
+			Client: clients.feishu[p.ID],
 		})
 	}
 	log.Printf("auth: sso providers %s (the provider's word → an account → a banyan session)", strings.Join(ids, ", "))

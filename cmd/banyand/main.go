@@ -304,10 +304,8 @@ func runAllInOne(ctx context.Context, cfg *config.Config) {
 		api.Auth = svc
 		log.Printf("auth: enabled (%d users, %d admins)",
 			len(policy.Users), len(policy.Admins))
-		if len(cfg.Auth.SSO) > 0 {
-			api.SSO = wireSSO(cfg, ms)
-		}
 	}
+	wireProviders(ctx, cfg, ms, api)
 	gw.Register(mux)
 	api.Register(mux)
 	root(mux)

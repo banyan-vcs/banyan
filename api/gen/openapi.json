@@ -11,6 +11,10 @@
       "name": "Meta"
     },
     {
+      "description": "The queue merge-request events go through to the chat sinks.",
+      "name": "Notify"
+    },
+    {
       "description": "Branches, tags and custom refs, and the compare-and-swap that moves them.",
       "name": "Refs"
     },
@@ -2661,6 +2665,133 @@
         "summary": "Write an online snapshot of the SQLite metadata plane. 409 when the metadata plane is not SQLite — a cluster gateway's remote one, or a MySQL or PostgreSQL deployment: its backups belong to the database's own tooling — and 409 CONFLICT_BACKUP_PATH when the path exists.",
         "tags": [
           "Admin"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
+    "/api/v1/notify": {
+      "get": {
+        "operationId": "NotifyService_ListNotifications",
+        "parameters": [
+          {
+            "description": "The most rows to answer, newest first; 1 to 500, default 50.",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListNotificationsResponse"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "FORBIDDEN: the queue is the administrators'."
+          },
+          "501": {
+            "description": "NO_NOTIFY: this deployment has no queue."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "The queue's recent rows, newest first. Administrators only.",
+        "tags": [
+          "Notify"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
+    "/api/v1/notify/test": {
+      "post": {
+        "operationId": "NotifyService_SendTestNotification",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendTestNotificationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendTestNotificationResponse"
+                }
+              }
+            },
+            "description": "Queued; the delivery is the worker's."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "FORBIDDEN: the credential lacks the rank this write needs, or a branch rule fences the target."
+          },
+          "501": {
+            "description": "NO_NOTIFY: this deployment tells nobody of anything."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "Queue a test message to the caller, to prove the channel end to end. The delivery itself is the worker's: the answer says how many messages were queued, not that they arrived.",
+        "tags": [
+          "Notify"
         ]
       },
       "x-banyan-tier": "gateway"
@@ -7716,6 +7847,21 @@
         ],
         "type": "object"
       },
+      "ListNotificationsResponse": {
+        "properties": {
+          "notifications": {
+            "description": "The queue's recent rows, newest first. The message bodies are not part of the listing.",
+            "items": {
+              "$ref": "#/components/schemas/Notification"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "notifications"
+        ],
+        "type": "object"
+      },
       "ListRefsResponse": {
         "properties": {
           "refs": {
@@ -8438,6 +8584,76 @@
         ],
         "type": "object"
       },
+      "Notification": {
+        "description": "Notification is one queued message as the queue keeps it.",
+        "properties": {
+          "attempts": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "created": {
+            "description": "Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "event": {
+            "description": "The event: mr.created, mr.approved, mr.reviewed, mr.commented, mr.merged, mr.closed — or test.",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "iid": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "lastError": {
+            "description": "Why the last attempt failed; empty when none did.",
+            "type": "string"
+          },
+          "nextAttempt": {
+            "description": "Unix seconds; zero once the row is settled.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "receiveId": {
+            "description": "The sink's address for one receiver.",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Empty for a test message.",
+            "type": "string"
+          },
+          "sentAt": {
+            "description": "Unix seconds; zero while the row waits.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "sink": {
+            "description": "The configured sink's name.",
+            "type": "string"
+          },
+          "status": {
+            "description": "pending, sent or dead.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "event",
+          "repo",
+          "iid",
+          "sink",
+          "receiveId",
+          "status",
+          "attempts",
+          "nextAttempt",
+          "created",
+          "sentAt",
+          "lastError"
+        ],
+        "type": "object"
+      },
       "ObjectMeta": {
         "description": "ObjectMeta says where an object lives and what it is.",
         "properties": {
@@ -9023,6 +9239,22 @@
           "developer"
         ],
         "type": "string"
+      },
+      "SendTestNotificationRequest": {
+        "type": "object"
+      },
+      "SendTestNotificationResponse": {
+        "properties": {
+          "queued": {
+            "description": "The messages queued — zero when the caller is bound to none of the configured apps, or no app sink is configured.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queued"
+        ],
+        "type": "object"
       },
       "SessionResponse": {
         "properties": {

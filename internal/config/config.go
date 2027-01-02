@@ -9,6 +9,7 @@ package config
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"flag"
 	"fmt"
 	"os"
@@ -51,6 +52,31 @@ type SSOProvider struct {
 	// UsernameFrom is the profile field a new account takes its name from
 	// first: user_id (default), name or email.
 	UsernameFrom string `yaml:"username_from"`
+}
+
+// The kinds of chat destination a notify sink can be: an app's bot, which
+// reaches people by the identity they bound, or a group's custom bot, which
+// takes one webhook. The platform is the prefix; the shape is the suffix.
+const (
+	SinkFeishuApp     = "feishu_app"
+	SinkFeishuWebhook = "feishu_webhook"
+)
+
+// NotifySink is one chat destination under notify.sinks. An app bot posts
+// as the application and reaches people by the identity they bound; a
+// group's custom bot takes one webhook and plain text.
+type NotifySink struct {
+	Kind string `yaml:"kind"` // SinkFeishuApp | SinkFeishuWebhook
+	// Provider names an auth.sso provider: the app the bot is, whose bound
+	// identities are where direct messages go (an app sink).
+	Provider string `yaml:"provider"`
+	// ChatID is the group the new-request and merged cards go to; empty
+	// leaves the sink with direct messages only (an app sink).
+	ChatID string `yaml:"chat_id"`
+	// URL is the group custom bot's webhook; Secret, when set, signs the
+	// post the way the bot is configured to demand (a webhook sink).
+	URL    string `yaml:"url"`
+	Secret string `yaml:"secret"`
 }
 
 // Config is the effective banyand configuration.
@@ -180,6 +206,18 @@ type Config struct {
 		// registry-only). Must match across the gateway/refs roles.
 		Mode string `yaml:"mode"`
 	} `yaml:"storage"`
+
+	// Notify is where merge-request events are told
+	// (docs/gateway/service-api.md §3.4): chat sinks, reached through the
+	// metadata plane's outbox. Empty = nobody is told.
+	Notify struct {
+		// Sinks are the chat destinations, in the order an event reaches
+		// them.
+		Sinks []NotifySink `yaml:"sinks"`
+		// PollIntervalSec is how often the worker looks for due messages
+		// (default 2).
+		PollIntervalSec int `yaml:"poll_interval_sec"`
+	} `yaml:"notify"`
 
 	// Workflow configures the M4 directory-level collaboration semantics
 	// (docs/design/workflow.md).
@@ -452,6 +490,7 @@ func (c *Config) normalize() error {
 	for _, step := range []func() error{
 		c.normalizeCore,
 		c.normalizeAuth,
+		c.normalizeNotify,
 		c.normalizeRoleRequirements,
 		c.normalizeObservabilityAndGitaly,
 	} {
@@ -737,6 +776,72 @@ func clusterRole(role string) bool {
 	return role == "gateway" || role == "refs" || role == "storage"
 }
 
+// normalizeNotify checks the chat sinks: the role (the outbox and the
+// handlers that fill it live in one process), each kind's own requirements,
+// and a name per sink that no other sink shares — the outbox names its rows
+// by it (SinkName is the one home of the rule).
+func (c *Config) normalizeNotify() error {
+	if c.Notify.PollIntervalSec <= 0 {
+		c.Notify.PollIntervalSec = 2
+	}
+	if len(c.Notify.Sinks) == 0 {
+		return nil
+	}
+	if c.Role != "all-in-one" {
+		return fmt.Errorf("config: notify is the all-in-one role's (role: %s here): the outbox and the handlers that fill it live in one process", c.Role)
+	}
+	providers := map[string]bool{}
+	for _, p := range c.Auth.SSO {
+		providers[p.ID] = true
+	}
+	names := map[string]bool{}
+	for i := range c.Notify.Sinks {
+		s := &c.Notify.Sinks[i]
+		switch s.Kind {
+		case SinkFeishuApp:
+			// A key the kind does not read would be a typo that loads.
+			if s.URL != "" || s.Secret != "" {
+				return fmt.Errorf("config: notify.sinks[%d] (feishu_app): url and secret are a webhook's — an app bot posts as the application", i)
+			}
+			if !providers[s.Provider] {
+				return fmt.Errorf("config: notify.sinks[%d]: provider %q is not an auth.sso provider", i, s.Provider)
+			}
+		case SinkFeishuWebhook:
+			if s.Provider != "" || s.ChatID != "" {
+				return fmt.Errorf("config: notify.sinks[%d] (feishu_webhook): provider and chat_id are an app sink's — a webhook reaches its group alone", i)
+			}
+			if s.URL == "" {
+				return fmt.Errorf("config: notify.sinks[%d] (feishu_webhook): url required", i)
+			}
+			s.URL = strings.TrimRight(s.URL, "/")
+			if !isHTTPURL(s.URL) {
+				return fmt.Errorf("config: notify.sinks[%d] (feishu_webhook): url %q: want an http(s) address", i, s.URL)
+			}
+		case "":
+			return fmt.Errorf("config: notify.sinks[%d].kind required: want feishu_app|feishu_webhook", i)
+		default:
+			return fmt.Errorf("config: notify.sinks[%d].kind %q: want feishu_app|feishu_webhook", i, s.Kind)
+		}
+		name := SinkName(s.Kind, s.Provider, s.URL)
+		if names[name] {
+			return fmt.Errorf("config: notify.sinks: two sinks answer to %q (one app sink per provider, one webhook per url)", name)
+		}
+		names[name] = true
+	}
+	return nil
+}
+
+// SinkName is the name a sink answers to in the outbox and in `banyan
+// notify ls`: an app sink by its provider, a webhook by its url (a short
+// digest — the url itself carries the bot's token and stays out of logs).
+func SinkName(kind, provider, webhookURL string) string {
+	if strings.HasSuffix(kind, "_app") {
+		return strings.TrimSuffix(kind, "_app") + ":" + provider
+	}
+	sum := sha256.Sum256([]byte(webhookURL))
+	return fmt.Sprintf("webhook:%x", sum[:4])
+}
+
 func (c *Config) normalizeRoleRequirements() error {
 	switch c.Role {
 	case "gateway":
@@ -812,6 +917,6 @@ func withScheme(addr string) string {
 // Describe renders the effective configuration for startup logging. The
 // provider count is all it says of auth.sso: the app secret stays out.
 func (c *Config) Describe() string {
-	return fmt.Sprintf("role=%s listen=%s root=%s meta=%s db=%q init_repo=%q refs_addr=%q node_id=%q advertise=%q default_replicas=%d write_acks=%s cache_pack_dir=%q spool_dir=%q debug_pprof=%q gitaly_listen=%q dev=%t sso=%d",
-		c.Role, c.Listen, c.Root, c.MetaBackend, c.DBPath, c.InitRepo, c.RefsAddr, c.NodeID, c.Advertise, c.DefaultR, c.WriteAcks, c.Cache.PackDir, c.SpoolDir, c.Debug.PprofAddr, c.Gitaly.Listen, c.Dev, len(c.Auth.SSO))
+	return fmt.Sprintf("role=%s listen=%s root=%s meta=%s db=%q init_repo=%q refs_addr=%q node_id=%q advertise=%q default_replicas=%d write_acks=%s cache_pack_dir=%q spool_dir=%q debug_pprof=%q gitaly_listen=%q dev=%t sso=%d notify=%d",
+		c.Role, c.Listen, c.Root, c.MetaBackend, c.DBPath, c.InitRepo, c.RefsAddr, c.NodeID, c.Advertise, c.DefaultR, c.WriteAcks, c.Cache.PackDir, c.SpoolDir, c.Debug.PprofAddr, c.Gitaly.Listen, c.Dev, len(c.Auth.SSO), len(c.Notify.Sinks))
 }

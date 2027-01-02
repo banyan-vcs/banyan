@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"gorm.io/gorm"
 )
@@ -97,6 +98,9 @@ type OutboxStore interface {
 	// PurgeOutbox drops terminal rows finished before the given time; it
 	// answers the number removed.
 	PurgeOutbox(ctx context.Context, before int64) (int64, error)
+	// RecentOutbox answers up to limit rows of any status, newest first —
+	// the operator's view of the queue (`banyan notify ls`).
+	RecentOutbox(ctx context.Context, limit int) ([]OutboxItem, error)
 }
 
 // --- memory implementation ---
@@ -176,12 +180,36 @@ func (m *MemoryMetaStore) PurgeOutbox(_ context.Context, before int64) (int64, e
 	return n, nil
 }
 
-// clipOutboxError keeps the recorded reason inside its column.
+func (m *MemoryMetaStore) RecentOutbox(_ context.Context, limit int) ([]OutboxItem, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]OutboxItem, 0, len(m.outbox))
+	for _, it := range m.outbox {
+		out = append(out, *it)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Created != out[j].Created {
+			return out[i].Created > out[j].Created
+		}
+		return out[i].ID > out[j].ID
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// clipOutboxError keeps the recorded reason inside its column as text
+// every backend takes. A cut at the width may land mid-character and the
+// provider's message may carry a stray byte; either would be refused by
+// the update that settles the row, and the row would be tried forever. The
+// repair drops what is not a character — a trailing half among it — so it
+// never makes the string longer than the cut.
 func clipOutboxError(msg string) string {
 	if len(msg) > 512 {
-		return msg[:512]
+		msg = msg[:512]
 	}
-	return msg
+	return strings.ToValidUTF8(msg, "")
 }
 
 // --- SQL implementation (sqlite / mysql / postgres share it) ---
@@ -242,4 +270,17 @@ func (s *SQLMetaStore) PurgeOutbox(ctx context.Context, before int64) (int64, er
 		return 0, out.Error
 	}
 	return out.RowsAffected, nil
+}
+
+func (s *SQLMetaStore) RecentOutbox(ctx context.Context, limit int) ([]OutboxItem, error) {
+	var rows []outboxRow
+	err := s.orm.WithContext(ctx).Order("created_at DESC, id DESC").Limit(limit).Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]OutboxItem, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.item())
+	}
+	return out, nil
 }

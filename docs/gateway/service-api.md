@@ -116,6 +116,8 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 | 飞书登录换会话 | `POST /api/v1/auth/sso/session` | sso.Service.Login / Create | **已落地**（2027-01-02，§8g：匿名；body `{provider, code, redirectUri?, codeVerifier?}` 或 `{provider, ticket, username?}`。答 `{state: linked\|created\|pending, provider, user, token, expires, ticket, name, suggestedUsername, usernameTaken}`——已绑定签 12h 会话；未绑定时带 `auto_register` 直接建号，否则答 10 分钟票据。提供方拒 401 `SSO_DENIED`、不答 502 `SSO_UNAVAILABLE`、票据坏 400 `SSO_TICKET`、撞名 409 `CONFLICT_SSO_NAME`、票据期间已被绑 409 `CONFLICT_SSO_LINKED`；没配或元数据面缺表 501 `NO_SSO`） |
 | 绑定外部身份 | `POST /api/v1/auth/sso/identities` | sso.Service.Link | **已落地**（2027-01-02，§8g：匿名可调，证明对账号的控制——body 带 `password`，或带该用户 write 域的会话（read 凭证 403）；人已属他人 409 `CONFLICT_SSO_LINKED`，凭证不对 401 `INVALID_CREDENTIALS`；成功答该账号的会话） |
 | 解绑外部身份 | `DELETE /api/v1/auth/sso/identities/{provider}` | sso.Service.Unlink | **已落地**（2027-01-02，§8g：write 域；解掉自己全部该 provider 的绑定，没有 404 `NOT_FOUND`） |
+| 通知测试消息 | `POST /api/v1/notify/test` | notify.Emitter | **已落地**（2027-01-02，§3.4：已认证即可；把测试卡片排给调用者——其账号绑定过的每个应用机器人一条；答 202 `{queued}`，投递是 worker 的事；没配 501 `NO_NOTIFY`） |
+| 通知队列 | `GET /api/v1/notify?limit=` | notify（outbox） | **已落地**（2027-01-02，§3.4：管理员；最近行 newest first，`{notifications:[{id, event, repo, iid, sink, receiveId, status, attempts, nextAttempt, created, sentAt, lastError}]}`，不含消息体；`limit` 1–500 缺省 50；元数据面没有队列表 501 `NO_NOTIFY`；CLI `banyan notify ls`） |
 | commit | `POST /api/v1/commit` | Commit.Create | **已落地**（2026-12-05 起发布时的 CAS 比对建树前读到的存储头：与并发 push 撞上的提交答 409 `CONFLICT_BASE_MOVED`、`data.head` 是此刻的视图头——此前建树后重读一次头再 CAS，撞上的提交落在 push 之上、把它挤出了分支，T148；变更清单里的删除指向基里没有的路径答 400 `INVALID_ARG`，此前静默略过、落一笔空提交，T149） |
 | sync | `POST /api/v1/sync` | Timeline.Sync | **已落地**（2026-11-08，docs/design/data-model.md §12 真分叉显式对齐；body `{repo, sub, branch?}`，与 commit 同推送授权门；409 `CONFLICT_SYNC_CONFLICT` 具名提交+路径，400 `SYNC_UNSUPPORTED`=merge 链） |
 | log | `POST /api/v1/log` | History.Log | **已有**（已下沉 service；`rev` 收分支名、标签名或提交 id，2026-12-04，T142；2026-12-28 起 `sub` 读目录视图的历史——提交与 `/tree/<dir>` 克隆里的相同，`path` 相对目录写，此前服务端不认 `sub`，T256） |
@@ -178,6 +180,7 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 | BRANCH_PROTECTED | 403 | 2 |
 | UNAUTHORIZED / FORBIDDEN / SSO_DENIED | 401 / 403 / 401 | 2 |
 | NO_SSO | 501 | 2 |
+| NO_NOTIFY | 501 | 2 |
 | SSO_UNAVAILABLE | 502 | 2 |
 | INTERNAL / UNAVAILABLE | 500 / 503 | 2 |
 | （传输层失败） | —— | 3 |
@@ -248,6 +251,43 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 → { "owner": "bob" }
 ← { "repo": "demo", "owner": "bob", "viewer_rank": "developer" }   // 交出去的人从此是开发者
 ```
+
+### 3.4 通知派发（notify，2027-01-02 落地）
+
+合并请求的六件事——打开、批准、评审、评论、合并、关闭——在处理器写完之后排进元数据面的
+outbox（docs/design/data-model.md §20），同进程的 worker 轮询投递到 `notify.sinks`。消息在入队时
+渲染，之后改渲染不动已排队的行。
+
+```yaml
+notify:
+  sinks:
+    - kind: feishu_app          # 应用机器人：卡片，私聊 + 群
+      provider: feishu          # auth.sso 里的 provider id——机器人就是那个应用
+      chat_id: oc_xxx           # 打开/合并的卡片发到这个群；不填只私聊
+    - kind: feishu_webhook      # 群自定义机器人：纯文本
+      url: https://open.feishu.cn/open-apis/bot/v2/hook/xxx
+      secret: "..."             # 机器人开了签名校验时填
+  poll_interval_sec: 2          # worker 轮询间隔（缺省 2）
+```
+
+- 收件人：打开、合并 → 群（两类 sink 都收）；批准、评审、评论、合并、关闭 → 私聊合并请求作者，
+  回复再私聊被回复的人。操作者本人不收，没绑定的账号跳过。私聊只走应用机器人，地址是绑定里的
+  `open_id`——它只在该应用内有效，所以 sink 的 `provider` 必须就是人们绑定时用的那个应用。
+- 卡片：标题 `!<iid> <标题>`（目录里的请求是 `/<目录>!<iid>`，与控制台列表同一叫法），正文是谁做了
+  什么、仓库与分支、引用的评论或评审，按钮「查看」开
+  `web_url + /r/<repo>/-/merge_requests/<iid>`（目录里的请求开在 `/r/<repo>/-/subtrees<目录>/merge_requests/<iid>`）。
+  群自定义机器人只收纯文本。
+- 投递：每轮取到期行；一周前的终态行每小时清一次（首轮即清）。同一收件人两条消息间隔 ≥250ms。
+  飞书答瞬态（5xx、网络、限频码）按 30s 起倍增退避、封顶 10 分钟，入队满一天仍失败
+  才 `dead`（`last_error` 写明）；答永久错误立刻 `dead`；sink 名字对不上的行（配置改过）也
+  `dead`。应用机器人的 `uuid` 带行 id，重试不会被
+  发两遍。一个 sink 在一轮里没应答（网络、5xx），它余下的行不再逐个去叫——各记一次没试的
+  失败（不计尝试）、等下一轮，别的 sink 的行不被拖住：一次故障每轮只花一次调用。应用凭证被飞书判作废
+  （99991663、99991665）时丢掉缓存换新重发一次。
+- 一体化角色专属：处理器、outbox、worker 在一个进程里。没配 sink 时处理器不排队，两个端点答
+  501 `NO_NOTIFY`。webhook url 带机器人令牌，不进日志——sink 名取 url 的短摘要。
+- 排错：`banyan notify test` 给自己排一条测试卡片（没绑定答 `queued: 0`）；
+  `banyan notify ls`（管理员）看最近每行的状态、次数与错误。
 
 ## 4. Gitaly gRPC 兼容前端
 

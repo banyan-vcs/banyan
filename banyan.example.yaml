@@ -190,6 +190,24 @@ meta: "mem"   # 本示例为 dev 姿态；生产部署删掉此行或改 postgre
 #      # auto_register: false        # true = 首登直接建号，跳过「关联账号」页
 #      # username_from: user_id      # 新账号的用户名先取哪个字段：user_id | name | email
 
+# --- 合并请求通知（docs/gateway/service-api.md §3.4）---
+# 打开、批准、评审、评论、合并、关闭排进 outbox，本进程的 worker 投递到这些 sink：
+#   feishu_app      应用机器人——卡片；私聊发给人绑定过的 open_id，所以 provider 必须就是
+#                   人们登录时绑的那个应用；chat_id 是打开/合并的卡片进的群，不填只私聊
+#   feishu_webhook  群自定义机器人——纯文本；secret 在机器人开了签名校验时填
+# 卡片按钮开 web_url 下的合并请求页，所以 web_url 要填成大家能打开的控制台地址。
+# 只在一体化角色生效；sink 名——队列行与 `banyan notify ls` 里的那个——应用机器人取
+# provider、webhook 取 url 的短摘要（url 带机器人令牌，不进日志）。
+#notify:
+#  sinks:
+#    - kind: feishu_app
+#      provider: feishu
+#      chat_id: oc_xxx
+#    - kind: feishu_webhook
+#      url: https://open.feishu.cn/open-apis/bot/v2/hook/xxx
+#      secret: "change-me"
+#  poll_interval_sec: 2            # worker 轮询间隔；瞬态失败 30s 起倍增退避、封顶 10 分钟，入队满一天仍失败转 dead
+
 # --- 存储寻址模式（docs/storage/storage.md §6；缺省 named） ---
 # named:  磁盘目录=仓库名（可读）；rename/迁移需在所有持有节点上移动数据
 # hashed: 磁盘目录=@hashed/<xx>/<yy>/<sha256(storage_id)>（不可读）；rename 仅

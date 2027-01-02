@@ -839,6 +839,32 @@ unapprove it, as the current user
 
 unresolve a comment thread (its head's id)
 
+## banyan notify
+
+`banyan notify`
+
+merge-request notifications: a test message to yourself, the queue's recent rows
+
+Subcommands: ls, test.
+
+## banyan notify ls
+
+`banyan notify ls`
+
+the queue's recent rows, newest first (administrators)
+
+Flags:
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| `--limit` | int | 50 | the most rows to list, 1 to 500 |
+
+## banyan notify test
+
+`banyan notify test`
+
+queue a test message to yourself, through the apps your account has bound
+
 ## banyan pull
 
 `banyan pull`
