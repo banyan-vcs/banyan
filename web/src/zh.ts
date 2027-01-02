@@ -131,6 +131,7 @@ export const zh: Record<string, string> = {
   merge: "合并",
   "revoke my approval": "撤回我的审批",
   approve: "批准",
+  "approve !{0}?": "批准 !{0}？",
   close: "关闭",
   reopen: "重新开启",
   "none yet": "暂无",

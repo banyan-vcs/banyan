@@ -8,10 +8,12 @@
 // merge_requests/<iid> (docs/design/subtree-parity.md §6): the iid rides
 // the location there, and the record's anchor says where its branches are
 // read — the inline edit resolves and commits at that directory.
+// ?approve=1 — a chat message's approve link — arms the approval: the
+// reader confirms it once the request is in (docs/gateway/service-api.md §3.4).
 import { queryKeys } from "../api/queryKeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { apiText } from "../api/client";
 import { DIFF_VIEW_KEY } from "../api/diffview";
 import { addMergeRequestComment, approveMergeRequest, closeMergeRequest, getDiscussion, getMergeRequest, mergeMergeRequest, reopenMergeRequest, unapproveMergeRequest } from "../api/mergerequests";
@@ -53,7 +55,7 @@ export function MergeRequestPage(): ReactNode {
     });
   };
   const qc = useQueryClient();
-  const { info } = useSession();
+  const { info, loading: sessionLoading } = useSession();
   const me = info?.user || "";
   // The inline edit: one file of the change view edited straight onto the
   // source branch (Monaco, code-split); the diff and mergeability recompute
@@ -112,6 +114,42 @@ export function MergeRequestPage(): ReactNode {
     onSuccess: invalidate,
   });
   const err = act.error ? (act.error instanceof Error ? act.error.message : String(act.error)) : "";
+
+  // A link with ?approve=1 arms the approval: once the request and the
+  // reader's session are in, and the page is in front of the reader, they
+  // are asked to confirm it; the parameter is dropped once asked — yes or
+  // no — so a refresh does not ask again. A closed request, or one the
+  // reader approved already, is only opened; a request that does not load
+  // keeps the link as it is — nothing was asked.
+  const approveArmed = params.get("approve") === "1";
+  // A confirm in a tab the reader is not looking at would ask them to
+  // approve a page they cannot see: the ask waits for the page to show.
+  const [shown, setShown] = useState(() => document.visibilityState === "visible");
+  useEffect(() => {
+    const onVisibility = (): void => setShown(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+  // One ask per request: a second link followed inside the page — the
+  // router keeps this component — asks for the request it names.
+  const askedFor = useRef("");
+  useEffect(() => {
+    if (!approveArmed || !view0 || sessionLoading || !shown) return;
+    const key = `${repo}!${iid}`;
+    if (askedFor.current === key) return;
+    askedFor.current = key;
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        next.delete("approve");
+        return next;
+      },
+      { replace: true },
+    );
+    if (view0.state === "open" && !view0.approvals?.includes(me) && window.confirm(t("approve !{0}?", iid))) {
+      act.mutate("approve");
+    }
+  }, [approveArmed, view0, sessionLoading, shown, me, repo, iid, t, setParams, act]);
 
   if (mergeRequest.isPending) return <Spinner />;
   if (mergeRequest.isError) {
