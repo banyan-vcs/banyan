@@ -56,10 +56,10 @@ message LogoutRequest {}
 
 // Provider is one login provider, as the login page lists it: an OAuth
 // issuer the tier talks to itself, or an identity provider the gateway
-// fronts (docs/gateway/authorization.md §8g).
+// fronts (docs/gateway/authorization.md §8g, §8h).
 message Provider {
   string id = 1 [(google.api.field_behavior) = REQUIRED];
-  // gitlab, github or feishu.
+  // gitlab, github, feishu or wecom.
   string kind = 2 [(google.api.field_behavior) = REQUIRED];
   // The login page's name for it.
   string label = 3 [(google.api.field_behavior) = REQUIRED];
@@ -100,7 +100,7 @@ message ModeResponse {
 // ProviderRef names the provider a session was opened with.
 message ProviderRef {
   string id = 1 [(google.api.field_behavior) = REQUIRED];
-  // gitlab, github or feishu.
+  // gitlab, github, feishu or wecom.
   string kind = 2 [(google.api.field_behavior) = REQUIRED];
 }
 
@@ -115,8 +115,9 @@ message SessionResponse {
   bool must_change = 3 [json_name = "mustChange"];
   // Present for a provider session.
   ProviderRef provider = 4;
-  // The account's external identities (docs/gateway/authorization.md §8g):
-  // present for a local or a feishu session, empty when there are none.
+  // The account's external identities (docs/gateway/authorization.md §8g, §8h):
+  // present for a password session or one signed through feishu / wecom,
+  // empty when there are none.
   repeated SsoIdentity identities = 5 [(google.api.field_behavior) = REQUIRED];
 }
 
@@ -325,7 +326,7 @@ service SessionService {
   }
   // Start an OAuth login: redirects to the provider's authorization page.
   // The browser comes back to /auth/callback. For an identity provider the
-  // gateway fronts (feishu), the code goes back to the gateway and the
+  // gateway fronts (feishu, wecom), the code goes back to the gateway and the
   // session is the one it mints; a person no account is bound to yet is
   // sent to /link-account.
   rpc StartOAuth(StartOAuthRequest) returns (google.api.HttpBody) {

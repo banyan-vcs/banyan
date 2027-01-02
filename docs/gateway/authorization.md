@@ -634,3 +634,34 @@ token 两小时过期、长 1~2 KB，装不进会话的凭证位，也不该存�
   列 provider（id、kind、授权页地址、client_id、scopes），不含密钥。CLI 面
   `banyan user sso ls | link | unlink`（docs/client/cli.md §5b）：`link` 打印
   控制台的绑定页地址，在已登录的浏览器里打开才绑得上。测试 T280–T286。
+
+## 8h. 外部身份登录：企业微信（2027-01-02，docs/integration/wecom-integration.md）
+
+同一个骨架（§8g），换一类提供方：企业微信不是 OAuth 应用，是"企业 + 自建应用"。
+浏览器带回来的 code 由网关以应用的凭据换成 `userid`——它是企业内对人的稳定标识，
+也是应用消息的收件地址，所以绑定键与地址是同一个值。
+
+- **配置**：`auth.sso` 里一项——`kind: wecom`、`corp_id`、`corp_secret` 必填，
+  `agent_id` 要是正整数；`label`、`auto_register`、`username_from`
+  （`userid | alias | name`）可选。与飞书的项可以并列。
+- **换人**：`internal/sso` 的连接器接口——飞书与企业微信各一个，服务只认它交出的
+  人（绑定键、地址、名字、候选用户名的来源）。企业微信以 code 调 `auth/getuserinfo`
+  换成员，再读一次通讯录拿显示名；code 只用一次、5 分钟即废。扫的是企业外的人时
+  只回 openid、没有 userid，答 `SSO_DENIED`，不建号。
+- **应用凭据**：`access_token` 由 corp_id 与 corp_secret 换来，7200 秒，按应用缓存在
+  进程里，不落库；被企业微信判作废（42001、40014）时丢缓存换新重发一次。
+- **两个客户端一副骨架**：`internal/feishu` 与 `internal/wecom` 各留自己那家的事——
+  端点、回包字段名、错误码；请求怎么发、失败时地址怎么从错误里抹掉、应用凭据怎么
+  缓存与换新、拒绝怎么读成「可重试」或「凭据作废」，都在 `internal/imclient` 写一遍。
+- **三条出路、建号、绑定与解绑、会话**：与 §8g 同一套状态机，`provider` 是这一项
+  的 id。用户名候选依次是 userid、alias、ASCII 名字，都折成小写。
+- **卡片上没有回调**：企业微信应用的按钮要回调到服务端，得有一个对它可达的回调
+  地址——那是入站。所以「批准」是一条链接（请求页 `?approve=1`）：控制台打开
+  这张请求、问一次、再调 `POST …/approve`——门与 §8g 的卡片动作相同，只是人带着
+  自己的会话（service-api.md §3.4）。
+- **码表**：与 §8g 相同（`SSO_DENIED`、`SSO_UNAVAILABLE`、`SSO_TICKET`、
+  `CONFLICT_SSO_NAME`、`CONFLICT_SSO_LINKED`、`NO_SSO`）。`GET
+  /api/v1/auth/sso/providers` 对企业微信多带 `agent_id`（其余 kind 为空串），
+  `authorize_url` 是它的扫码登录页；客户端内免扫码的另一条地址由 web 层按 UA 选
+  （web-layer.md §2a）。CLI 面 `banyan user sso ls | link | unlink` 不分 kind。
+  测试 T294–T296。

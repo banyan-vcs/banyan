@@ -267,24 +267,36 @@ notify:
     - kind: feishu_webhook      # 群自定义机器人：纯文本
       url: https://open.feishu.cn/open-apis/bot/v2/hook/xxx
       secret: "..."             # 机器人开了签名校验时填
-  card_actions: true           # 新建卡片带「批准」按钮，并起长连接把点击带回来（§3.5）
+    - kind: wecom_app           # 企业微信应用消息：模板卡片，只私聊
+      provider: wecom           # 同上，须是 kind: wecom 的 provider
+    - kind: wecom_webhook       # 企业微信群机器人：markdown
+      url: https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxx
+  card_actions: true           # 新建卡片带「批准」按钮，并起长连接把点击带回来（§3.5）；飞书专属
   poll_interval_sec: 2          # worker 轮询间隔（缺省 2）
 ```
 
-- 收件人：打开、合并 → 群（两类 sink 都收）；批准、评审、评论、合并、关闭 → 私聊合并请求作者，
-  回复再私聊被回复的人。操作者本人不收，没绑定的账号跳过。私聊只走应用机器人，地址是绑定里的
-  `open_id`——它只在该应用内有效，所以 sink 的 `provider` 必须就是人们绑定时用的那个应用。
+- 收件人：打开、合并 → 群（群机器人 sink 都收，飞书应用 sink 配了 `chat_id` 也收）；批准、评审、评论、合并、关闭 → 私聊合并请求作者，
+  回复再私聊被回复的人。操作者本人不收，没绑定的账号跳过。私聊只走应用 sink，地址是绑定里的
+  应用内地址（飞书 `open_id`、企业微信 `userid`）——它只在该应用内有效，所以 sink 的 `provider` 必须就是人们绑定时用的那个应用。
 - 卡片：标题 `!<iid> <标题>`（目录里的请求是 `/<目录>!<iid>`，与控制台列表同一叫法），正文是谁做了
   什么、仓库与分支、引用的评论或评审，按钮「查看」开
   `web_url + /r/<repo>/-/merge_requests/<iid>`（目录里的请求开在 `/r/<repo>/-/subtrees<目录>/merge_requests/<iid>`）。
   群自定义机器人只收纯文本。
+- 企业微信的两种 sink：`wecom_app` 发模板卡片到人绑定时的 `userid`，按钮与整张卡片都开
+  请求页——没有「批准」按钮，也没有群（应用群聊会话没接）；`wecom_webhook` 发 markdown，
+  打开事件多一个「批准」链接 `<请求页>?approve=1`：控制台打开这张请求、问一次，确认即调
+  页面上同一个 `POST …/approve`，参数随即从地址里抹掉。`provider` 必须是一个 `kind: wecom`
+  的 `auth.sso` 项；`wecom_webhook` 不带 `secret`——群机器人没有签名校验，url 就是凭据。
 - 投递：每轮取到期行；一周前的终态行每小时清一次（首轮即清）。同一收件人两条消息间隔 ≥250ms。
-  飞书答瞬态（5xx、网络、限频码）按 30s 起倍增退避、封顶 10 分钟，入队满一天仍失败
+  飞书与企业微信答瞬态（5xx、网络、限频码）按 30s 起倍增退避、封顶 10 分钟，入队满一天仍失败
   才 `dead`（`last_error` 写明）；答永久错误立刻 `dead`；sink 名字对不上的行（配置改过）也
   `dead`。应用机器人的 `uuid` 带行 id，重试不会被
   发两遍。一个 sink 在一轮里没应答（网络、5xx），它余下的行不再逐个去叫——各记一次没试的
   失败（不计尝试）、等下一轮，别的 sink 的行不被拖住：一次故障每轮只花一次调用。应用凭证被飞书判作废
-  （99991663、99991665）时丢掉缓存换新重发一次。
+  （99991663、99991665）时丢掉缓存换新重发一次。企业微信同一套：卡片带行 id 当 `task_id`
+  并开 30 分钟重复检查；-1 系统繁忙与 45009 限流是瞬态；回包 `invaliduser` 或
+  `unlicenseduser` 点名收件人（不在可见范围、已离职、没有接口许可）算永久；凭证作废码
+  是 42001、40014。
 - 一体化角色专属：处理器、outbox、worker 在一个进程里。没配 sink 时处理器不排队，两个端点答
   501 `NO_NOTIFY`。webhook url 带机器人令牌，不进日志——sink 名取 url 的短摘要。
 - 排错：`banyan notify test` 给自己排一条测试卡片（没绑定答 `queued: 0`）；
@@ -295,7 +307,7 @@ notify:
 `notify.card_actions: true` 时，群里的新建卡片多一个「批准」按钮，
 `value={v:1, a:"approve", repo, iid}`。点下去的回调走长连接回到 banyand：本进程用
 应用的凭据向飞书拨出一条 websocket（SDK 的长连接客户端，自动重连），监听端口为零——
-内网部署只需出站。没开就不拨。需要至少一个应用 sink（webhook 的文本带不了按钮）。
+内网部署只需出站。没开就不拨。需要至少一个飞书应用 sink（webhook 的文本带不了按钮）。
 
 - 点击：`open_id` → 这个应用上的绑定 → 账号；过与 `POST …/approve` 相同的门（请求
   所在目录的 push 权限），再走同一个 `ApproveMergeRequest`——作者不能批准自己的票、
@@ -305,6 +317,7 @@ notify:
   closed；进程退出时等它收尾（至多 5 秒）。
 - 飞书后台把应用的「事件与回调」设成「长连接」时，保存前 banyand 得在线——先起服务
   再去保存。回调里不带任何授权：连接本身就是凭据。
+- 只认飞书的应用 sink。企业微信没有这条连接，它的「批准」是群消息里的一条链接（§3.4）。
 
 ## 4. Gitaly gRPC 兼容前端
 

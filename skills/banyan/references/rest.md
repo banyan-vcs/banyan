@@ -169,7 +169,7 @@ The web tier's login, logout and session.
 
 ### `GET /api/auth/{provider}` — StartOAuth
 
-Start an OAuth login: redirects to the provider's authorization page. The browser comes back to /auth/callback. For an identity provider the gateway fronts (feishu), the code goes back to the gateway and the session is the one it mints; a person no account is bound to yet is sent to /link-account.
+Start an OAuth login: redirects to the provider's authorization page. The browser comes back to /auth/callback. For an identity provider the gateway fronts (feishu, wecom), the code goes back to the gateway and the session is the one it mints; a person no account is bound to yet is sent to /link-account.
 
 Parameters: `provider`* (path). Answers: `302`, `404` → `WebErrorResponse`, `default` → `WebErrorResponse`.
 web tier: the console's, under its base path.

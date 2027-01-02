@@ -11,7 +11,7 @@
 | `gateway/` | git 协议兼容、服务层、认证与授权 |
 | `web/` | web 层与控制面 |
 | `client/` | 命令行 |
-| `integration/` | GitLab、gitaly、飞书 / Lark 的集成 |
+| `integration/` | GitLab、gitaly、飞书 / Lark、企业微信的集成 |
 | `operations/` | demo、性能、测试 |
 | `project/` | 路线图 |
 
@@ -61,6 +61,7 @@
 | [integration/gitlab-integration.md](integration/gitlab-integration.md) | 把现有 GitLab 的存储换成 banyan：接入、验证、排查 |
 | [integration/gitaly-compat.md](integration/gitaly-compat.md) | gitaly 协议逐个 RPC 的覆盖账本、语义差异与活体实测 |
 | [integration/lark-integration.md](integration/lark-integration.md) | 把飞书 / Lark 接进 banyan：登录、合并请求通知、卡片上的批准——飞书后台清单、配置、验证、排错 |
+| [integration/wecom-integration.md](integration/wecom-integration.md) | 把企业微信接进 banyan：登录、合并请求通知、消息链接上的批准——企业微信后台清单、配置、验证、排错 |
 
 ## 参与开发
 

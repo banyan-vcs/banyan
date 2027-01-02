@@ -14,7 +14,7 @@ banyand web（:3000，internal/webapp）
    · web_sessions / web_oauth_states / web_imports（表前缀 web_）
    · 登录：local（转发 gateway /api/v1/auth/login）
      或 OAuth（GitHub / gitlab.com / 私有 GitLab，多实例并存）
-     或飞书（code 交给 gateway，会话是 gateway 签的 banyan 令牌，§2a）
+     或飞书 / 企业微信（code 交给 gateway，会话是 gateway 签的 banyan 令牌，§2a）
    · /api/v1/* 与 /r/*/info/refs 反代（注入会话凭证，剥 BASE_PATH）
    · 导入编排（web_imports 状态机 → gateway 同步导入 API）
    │ Authorization: Basic（local 密码 / oauth2:token / x-access-token:token / user:banyan 令牌）
@@ -42,7 +42,7 @@ WAL + busy_timeout + immediate 事务（`meta.SQLiteDSN` 导出的同一套 prag
 |---|---|
 | `web_sessions` | 会话：username、credential、provider 标识、过期。TTL 12h，惰性清扫 |
 | `web_oauth_states` | OAuth state（anti-CSRF；入库使回调可落在任一实例）；0003 起带 code_verifier 与 bind_user（§2a） |
-| `web_link_tickets` | 飞书首登的待关联票据（§2a）：一次性行，10 分钟，取走即删 |
+| `web_link_tickets` | 飞书 / 企业微信首登的待关联票据（§2a）：一次性行，10 分钟，取走即删 |
 | `web_imports` | 导入任务史（running/succeeded/failed）；重启时遗留 running 标记 failed("interrupted") |
 
 **安全姿态（诚实清单）**：credential 列明文存储——与静态策略 YAML 明文密码
@@ -68,27 +68,33 @@ web 层只做"识别与代持"，授权判定永远在 gateway 的策略里。
 
 ## 2a. 外部身份登录：飞书（2027-01-02）
 
-飞书登录不走上面那套"web 层自己换 token、代持 token"——飞书的用户 token
-两小时过期、长 1~2 KB，不该由这一层拿着。它走 gateway 的外部身份登录
-（docs/gateway/authorization.md §8g）：**web 层只送浏览器去授权页，code 交给
-gateway，会话用的是 gateway 签的 banyan 令牌**。
+飞书与企业微信登录不走上面那套"web 层自己换 token、代持 token"——飞书的用户
+token 两小时过期、长 1~2 KB，不该由这一层拿着；企业微信的 code 换回的只是一个人。
+它们走 gateway 的外部身份登录（docs/gateway/authorization.md §8g、§8h）：
+**web 层只送浏览器去授权页，code 交给 gateway，会话用的是 gateway 签的 banyan
+令牌**。
 
 - **provider 来源**：`GET /api/v1/auth/sso/providers`（匿名），按需拉取、
   缓存 30 秒；刷新失败保留上一次的好结果，首次失败就当没有。刷新在
   缓存的锁外进行、同一时刻只跑一次：刷新进行中先答上一份清单，首次
   加载没有可答的，等那一次的答案。与 §2 的四源
-  合并、按 id 去重后进 `/api/mode`（配置源先到先得）。web 层没有飞书的
-  secret，登录按钮用的 authorizeUrl 与 client_id 都来自 gateway。
-  `/api/auth/<id>/link`（要会话）是绑定一趟的入口，去的是同一个授权页。
+  合并、按 id 去重后进 `/api/mode`（配置源先到先得）。web 层没有提供方的
+  secret，登录按钮用的 authorizeUrl 与 client_id 都来自 gateway；企业微信的行
+  另带 `agentId`，没有它的半截行不列（登录页与个人设置页都只认 feishu、wecom
+  两种 kind）。`/api/auth/<id>/link`（要会话）是绑定一趟的入口，去的是同一个
+  授权页。
 - **授权请求**：`client_id`、`redirect_uri`、`state`、scopes（列表给的）加
   PKCE（S256）。verifier 存在 `web_oauth_states.code_verifier`，绑定趟另存
-  `bind_user`（发起绑定的账号）。state 10 分钟、单次。
-- **回调三条出路**：gateway 答 linked/created → 种会话（`provider_kind =
-  feishu`，credential 是 banyan 令牌，`Basic()` 走默认的 `user:token`）落
-  首页；答 pending → 把 gateway 的票据存进 `web_link_tickets`（一次性行，
-  10 分钟），转到 `/link-account#id=<随机>`——票据不进 URL，id 走 fragment
-  不进访问日志；gateway 拒了 → 落登录页带一句人话（拒了/没答/没说出人），
-  不透传 gateway 的 body。
+  `bind_user`（发起绑定的账号）。state 10 分钟、单次。企业微信不带 PKCE：
+  浏览器 UA 含 `wxwork`（企业微信内置浏览器）时走网页授权地址
+  （`snsapi_base`，免扫码），否则走列表给的扫码 / 桌面端快速登录页；两条地址
+  都带 appid、agentid、redirect_uri、state。
+- **回调三条出路**：gateway 答 linked/created → 种会话（`provider_kind` 是
+  provider 的 kind——feishu 或 wecom，credential 是 banyan 令牌，`Basic()` 走
+  默认的 `user:token`）落首页；答 pending → 把 gateway 的票据存进
+  `web_link_tickets`（一次性行，10 分钟），转到 `/link-account#id=<随机>`——
+  票据不进 URL，id 走 fragment 不进访问日志；gateway 拒了 → 落登录页带一句
+  人话（拒了/没答/没说出人），不透传 gateway 的 body。
 - **绑定趟**：回调里浏览器必须仍带着发起绑定的那个会话（`bind_user` 对得
   上）——gateway 拿这个会话当"对账号的控制"的证明。那一次交给 gateway 的登录
   请求带 `link: true`：`auto_register` 开着时 gateway 也只答票据——不带这个
@@ -96,17 +102,20 @@ gateway，会话用的是 gateway 签的 banyan 令牌**。
   会话调
   `POST /api/v1/auth/sso/identities`；已绑到本人算成、绑到别人算 taken；结果
   以 `?sso=linked|taken|failed|signin` 落在个人设置页。
-- **`/api/session`**：本地与飞书会话多问一次 gateway 的 whoami，带
+- **`/api/session`**：本地与飞书 / 企业微信会话多问一次 gateway 的 whoami，带
   `identities[]`（个人设置页列绑定）与 mustChange；GitLab/GitHub 会话照旧
   不问。
-- **边界**：飞书会话的凭证是 banyan 自己的令牌——导入的 session 模式不把它
+- **边界**：这类会话的凭证是 banyan 自己的令牌——导入的 session 模式不把它
   发给第三方源站，与本地密码同一条规矩。
 - **「关联账号」页**（`/link-account`，服务端渲染、不依赖 SPA 构建）：页面只
   知道 fragment 里的行 id。`POST /api/link/describe {id}` 给它看什么——提供方
   叫这个人什么、provider 的名字、新账号会取的用户名（候选全被占时
   `usernameTaken`，"新建账号"一栏藏起来）；`POST /api/link {id, action,
   user, password}` 收尾：`existing` 以账号密码调 gateway 的绑定，`new` 以
-  票据建号（`user` 留空取建议名）。gateway 的拒绝码翻成页面上的话
+  票据建号（`user` 留空取建议名）。票据所属 provider 的 kind 取自同一份列表，
+  列表暂时拿不到时 `POST /api/link` 答 502、不种 cookie——会话的 kind 是让令牌
+  不出门的依据，查不到就不去问网关（票据留着，不绑定不建号）。gateway 的拒绝码
+  翻成页面上的话
   （`CONFLICT_SSO_NAME` 名字被占、`CONFLICT_SSO_LINKED` 已绑到别的账号、
   `SSO_TICKET` 过期……），票据不出这一层。成功即种会话 cookie 回首页、
   一次性行取走；被拒不消耗行——密码敲错不是这次登录的终点，过期才是。两个
@@ -114,7 +123,7 @@ gateway，会话用的是 gateway 签的 banyan 令牌**。
   浏览器的表单发不出 JSON，别的站点的页面就替浏览器说不了话。行过期即删，
   没人回来取的在进程启动时清一遍。
 - **个人设置页**（SPA）：`/settings/profile` 的「关联账号」区按 `/api/mode` 里
-  kind 为 feishu 的 provider 逐行列出——会话的 `identities[]` 里有它就显示
+  kind 为 feishu 或 wecom 的 provider 逐行列出——会话的 `identities[]` 里有它就显示
   "已关联：<名字>"与「解除关联」（`DELETE /api/v1/auth/sso/identities/<id>`，
   之后重取会话）；没有就是一个「关联 <provider>」链接，整页跳去
   `/api/auth/<id>/link`。回调带回的 `?sso=` 结果说一次就从 URL 擦掉。

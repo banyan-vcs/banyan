@@ -1237,11 +1237,11 @@ type ProtoResponse struct {
 	Web *string `json:"web,omitempty"`
 }
 
-// Provider Provider is one login provider, as the login page lists it: an OAuth issuer the tier talks to itself, or an identity provider the gateway fronts (docs/gateway/authorization.md §8g).
+// Provider Provider is one login provider, as the login page lists it: an OAuth issuer the tier talks to itself, or an identity provider the gateway fronts (docs/gateway/authorization.md §8g, §8h).
 type Provider struct {
 	Id string `json:"id"`
 
-	// Kind gitlab, github or feishu.
+	// Kind gitlab, github, feishu or wecom.
 	Kind string `json:"kind"`
 
 	// Label The login page's name for it.
@@ -1252,7 +1252,7 @@ type Provider struct {
 type ProviderRef struct {
 	Id string `json:"id"`
 
-	// Kind gitlab, github or feishu.
+	// Kind gitlab, github, feishu or wecom.
 	Kind string `json:"kind"`
 }
 
@@ -1445,7 +1445,7 @@ type SendTestNotificationResponse struct {
 
 // SessionResponse defines model for SessionResponse.
 type SessionResponse struct {
-	// Identities The account's external identities (docs/gateway/authorization.md §8g): present for a local or a feishu session, empty when there are none.
+	// Identities The account's external identities (docs/gateway/authorization.md §8g, §8h): present for a password session or one signed through feishu / wecom, empty when there are none.
 	Identities []SsoIdentity `json:"identities"`
 
 	// MustChange Present when an administrator reset the password and the account still owes a self-chosen one.
@@ -1556,7 +1556,7 @@ type SshKey struct {
 	User string `json:"user"`
 }
 
-// SsoIdentity SsoIdentity is one binding between an account and an external identity provider (docs/gateway/authorization.md §8g).
+// SsoIdentity SsoIdentity is one binding between an account and an external identity provider (docs/gateway/authorization.md §8g, §8h).
 type SsoIdentity struct {
 	// LinkedAt Unix seconds.
 	LinkedAt int64 `json:"linkedAt"`
@@ -1566,7 +1566,7 @@ type SsoIdentity struct {
 	Provider string `json:"provider"`
 }
 
-// SsoProvider SsoProvider is one external identity provider the login accepts (docs/gateway/authorization.md §8g): enough to send a browser to its authorize page, and nothing secret.
+// SsoProvider SsoProvider is one external identity provider the login accepts (docs/gateway/authorization.md §8g, §8h): enough to send a browser to its authorize page, and nothing secret.
 type SsoProvider struct {
 	// AgentId The WeCom app's id, which its sign-in URL carries; empty for the others.
 	AgentId string `json:"agentId"`

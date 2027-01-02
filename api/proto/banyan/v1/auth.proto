@@ -36,7 +36,7 @@ message WhoamiResponse {
 }
 
 // SsoIdentity is one binding between an account and an external identity
-// provider (docs/gateway/authorization.md §8g).
+// provider (docs/gateway/authorization.md §8g, §8h).
 message SsoIdentity {
   string provider = 1 [(google.api.field_behavior) = REQUIRED];
   // What the provider called the person at the last login.
@@ -192,7 +192,7 @@ message GetUserAvatarRequest {
 }
 
 // SsoProvider is one external identity provider the login accepts
-// (docs/gateway/authorization.md §8g): enough to send a browser to its
+// (docs/gateway/authorization.md §8g, §8h): enough to send a browser to its
 // authorize page, and nothing secret.
 message SsoProvider {
   // Stable id, unique among the configured providers.

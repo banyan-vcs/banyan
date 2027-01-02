@@ -175,9 +175,10 @@ meta: "mem"   # 本示例为 dev 姿态；生产部署删掉此行或改 postgre
 #      admins: [ops]               # 该 provider 侧的管理员名单（GitHub 无 is_admin，靠名单）
 #  admins: [platform-admin]        # 全部署管理员（各 provider 共享）
 
-# 外部身份登录（docs/gateway/authorization.md §8g）：飞书应用的授权码换人，人绑定到
-# 账号表里的账号，网关签自己的会话令牌；提供方的 token 不落库。只在一体化角色生效，
-# 与 remote/upstream/gitlab_sso/oauth 互斥，可与 auth.users 并存（配置账号也能绑定）。
+# 外部身份登录（docs/gateway/authorization.md §8g、§8h）：飞书应用或企业微信自建应用的
+# 授权码换人，人绑定到账号表里的账号，网关签自己的会话令牌；提供方的 token 不落库。只在
+# 一体化角色生效，与 remote/upstream/gitlab_sso/oauth 互斥，可与 auth.users 并存（配置账号
+# 也能绑定）。两种 provider 可以并列。
 #auth:
 #  sso:
 #    - id: feishu                   # 缺省取 kind
@@ -189,15 +190,27 @@ meta: "mem"   # 本示例为 dev 姿态；生产部署删掉此行或改 postgre
 #      # scopes: [contact:user.email:readonly]  # 授权页额外申请的权限，须已在应用后台开通
 #      # auto_register: false        # true = 首登直接建号，跳过「关联账号」页
 #      # username_from: user_id      # 新账号的用户名先取哪个字段：user_id | name | email
+#    - id: wecom                    # 企业微信：企业的 CorpID、自建应用的 AgentId 与 Secret
+#      kind: wecom
+#      corp_id: "ww_xxx"
+#      corp_secret: "change-me"
+#      agent_id: 1000002
+#      # label: "企业微信登录"
+#      # username_from: userid      # userid | alias | name
+#      # 后台另有两处要先配好：控制台的域名（可信域名）与本进程的出口公网 IP（企业可信 IP），
+#      # 见 docs/integration/wecom-integration.md §1。
 
 # --- 合并请求通知（docs/gateway/service-api.md §3.4）---
 # 打开、批准、评审、评论、合并、关闭排进 outbox，本进程的 worker 投递到这些 sink：
 #   feishu_app      应用机器人——卡片；私聊发给人绑定过的 open_id，所以 provider 必须就是
 #                   人们登录时绑的那个应用；chat_id 是打开/合并的卡片进的群，不填只私聊
 #   feishu_webhook  群自定义机器人——纯文本；secret 在机器人开了签名校验时填
+#   wecom_app       企业微信应用消息——模板卡片，只私聊，发给人绑定过的 userid；provider 须是
+#                   kind: wecom 的 provider
+#   wecom_webhook   企业微信群机器人——markdown，打开事件带「批准」链接；url 就是凭据，没有 secret
 # 卡片按钮开 web_url 下的合并请求页，所以 web_url 要填成大家能打开的控制台地址。
-# 只在一体化角色生效；sink 名——队列行与 `banyan notify ls` 里的那个——应用机器人取
-# provider、webhook 取 url 的短摘要（url 带机器人令牌，不进日志）。
+# 只在一体化角色生效；sink 名——队列行与 `banyan notify ls` 里的那个——应用 sink 取
+# `kind:provider`、webhook 取 url 的短摘要（url 带机器人令牌，不进日志）。
 #notify:
 #  sinks:
 #    - kind: feishu_app
@@ -206,9 +219,14 @@ meta: "mem"   # 本示例为 dev 姿态；生产部署删掉此行或改 postgre
 #    - kind: feishu_webhook
 #      url: https://open.feishu.cn/open-apis/bot/v2/hook/xxx
 #      secret: "change-me"
+#    - kind: wecom_app
+#      provider: wecom
+#    - kind: wecom_webhook
+#      url: https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxx
 #  card_actions: true             # 新建卡片带「批准」按钮，并起长连接把点击带回来（§3.5）：
 #                                 # 本进程向飞书拨出 websocket、不监听端口；去飞书后台把应用的
-#                                 # 「事件与回调」设成长连接之前先起服务。需要至少一个 feishu_app
+#                                 # 「事件与回调」设成长连接之前先起服务。需要至少一个 feishu_app；
+#                                 # 企业微信没有这条连接，它的「批准」是群消息里的一条链接
 #  poll_interval_sec: 2            # worker 轮询间隔；瞬态失败 30s 起倍增退避、封顶 10 分钟，入队满一天仍失败转 dead
 
 # --- 存储寻址模式（docs/storage/storage.md §6；缺省 named） ---
