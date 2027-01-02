@@ -63,6 +63,30 @@ func noRedirect(method, url, cookie string) (*http.Response, error) {
 	return client.Do(req)
 }
 
+// sessionCookie answers the session cookie a response plants, if any; the
+// round-trip cookie a callback clears is not a session.
+func sessionCookie(h http.Header) string {
+	for _, c := range h.Values("Set-Cookie") {
+		if strings.HasPrefix(c, cookieName+"=") {
+			return c
+		}
+	}
+	return ""
+}
+
+// tripOf answers the Cookie header a browser carries after a start
+// response — the round-trip cookie — and fails if none was set.
+func tripOf(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	for _, c := range resp.Cookies() {
+		if c.Name == tripCookieName {
+			return c.Name + "=" + c.Value
+		}
+	}
+	t.Fatal("the start set no round-trip cookie")
+	return ""
+}
+
 // postJSONCookie posts with a session cookie and no redirect following.
 func postJSONCookie(t *testing.T, url, cookie string, body any) *http.Response {
 	t.Helper()
@@ -308,7 +332,8 @@ func TestOAuthRoundTripAgainstFakeGitLab(t *testing.T) {
 
 	stack, _ := newTestStack(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(404) })
 
-	// Start: a redirect to the provider carrying a state we can replay.
+	// Start: a redirect to the provider carrying a state we can replay,
+	// and the round-trip cookie the callback will want (T307).
 	resp, err := noRedirect(http.MethodGet, stack.URL+"/api/auth/gitlab", "")
 	if err != nil {
 		t.Fatal(err)
@@ -325,9 +350,10 @@ func TestOAuthRoundTripAgainstFakeGitLab(t *testing.T) {
 	if !strings.Contains(target, "scope=read_api+read_repository") {
 		t.Fatalf("gitlab scope missing: %q", target)
 	}
+	trip := tripOf(t, resp)
 
 	// Callback: token exchange + user identity + session cookie.
-	resp, err = noRedirect(http.MethodGet, stack.URL+"/auth/callback?code=c1&state="+state, "")
+	resp, err = noRedirect(http.MethodGet, stack.URL+"/auth/callback?code=c1&state="+state, trip)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +361,7 @@ func TestOAuthRoundTripAgainstFakeGitLab(t *testing.T) {
 	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(resp.Header.Get("Location"), "/") {
 		t.Fatalf("callback = %d → %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
-	cookie := resp.Header.Get("Set-Cookie")
+	cookie := sessionCookie(resp.Header)
 
 	// The session now carries the GitLab token in git's oauth2 convention.
 	req, _ := http.NewRequest("GET", stack.URL+"/api/session", nil)

@@ -37,23 +37,13 @@ func TestWeComLoginRidesAGatewaySession(t *testing.T) {
 	}
 	state := q.Get("state")
 
-	// The WeCom client's own browser: the OAuth page, which signs the
-	// member in without a QR code.
-	to = start(t, stack.URL, "/api/auth/wecom", asBrowser(wecomClientUA))
-	q = to.Query()
-	if to.Host != "open.weixin.qq.com" || to.Path != "/connect/oauth2/authorize" || to.Fragment != "wechat_redirect" ||
-		q.Get("response_type") != "code" || q.Get("scope") != "snsapi_base" || q.Get("appid") != "ww1" || q.Get("agentid") != "1000002" ||
-		q.Get("redirect_uri") != stack.URL+"/auth/callback" || q.Has("code_challenge") {
-		t.Fatalf("the client's sign-in = %s", to)
-	}
-
 	// The code comes back to the gateway with no verifier; the session it
 	// mints is the browser's, and is of the provider's kind.
 	resp := callback(t, stack.URL, state, "good")
 	if loc := resp.Header.Get("Location"); resp.StatusCode != http.StatusFound || loc != "/" {
 		t.Fatalf("callback = %d → %q", resp.StatusCode, loc)
 	}
-	cookie := resp.Header.Get("Set-Cookie")
+	cookie := sessionCookie(resp.Header)
 	sess := getJSON(t, stack.URL+"/api/session", cookie)
 	if sess["user"] != "alice" || sess["sso"] != true {
 		t.Fatalf("session = %v", sess)
@@ -70,13 +60,23 @@ func TestWeComLoginRidesAGatewaySession(t *testing.T) {
 		}
 	})
 
+	// The WeCom client's own browser: the OAuth page, which signs the
+	// member in without a QR code.
+	to = start(t, stack.URL, "/api/auth/wecom", asBrowser(wecomClientUA))
+	q = to.Query()
+	if to.Host != "open.weixin.qq.com" || to.Path != "/connect/oauth2/authorize" || to.Fragment != "wechat_redirect" ||
+		q.Get("response_type") != "code" || q.Get("scope") != "snsapi_base" || q.Get("appid") != "ww1" || q.Get("agentid") != "1000002" ||
+		q.Get("redirect_uri") != stack.URL+"/auth/callback" || q.Has("code_challenge") {
+		t.Fatalf("the client's sign-in = %s", to)
+	}
+
 	// A person nobody is bound to: the link-account page, whose calls name
 	// the provider; the account it makes signs the browser in with a
 	// session of the provider's kind.
 	q = start(t, stack.URL, "/api/auth/wecom", asBrowser(wecomClientUA)).Query()
 	resp = callback(t, stack.URL, q.Get("state"), "new")
 	loc := resp.Header.Get("Location")
-	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(loc, "/link-account#id=") || resp.Header.Get("Set-Cookie") != "" {
+	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(loc, "/link-account#id=") || sessionCookie(resp.Header) != "" {
 		t.Fatalf("a pending sign-in = %d → %q", resp.StatusCode, loc)
 	}
 	id := strings.TrimPrefix(loc, "/link-account#id=")

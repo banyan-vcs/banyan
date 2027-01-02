@@ -57,7 +57,14 @@ provider 配置四源合并、按 id 去重（先到先得）：
 `BANYAN_GITLAB_*` env 三件套、legacy `/config/gitlab-oauth.json`
 （GitLab demo 的 provision.sh 原样兼容）。
 
-流程是标准 authorization-code + state。scope：GitLab `read_api
+流程是标准 authorization-code + state。state 只证明回调对应本层发起过的
+某一趟，不证明是这台浏览器发起的：发起人从重定向地址里读得到 state，
+拿它拼一条回调链接（自己的 code）让别的浏览器打开，那台浏览器就被登成
+发起人。所以发起时另种一枚 `banyan-trip`（值就是 state，HttpOnly、
+SameSite=Lax、10 分钟；回调是跨站顶层导航，带得上）；回调先认这枚
+cookie，认不上就按 state 无效落登录页——停在库里的 state 不动，发起的
+那台浏览器回来仍然成。一趟一枚：第二次发起覆盖第一次的，第一次的回调
+随之被拒。scope：GitLab `read_api
 read_repository`，GitHub `repo`（私有仓导入必需，consent 页明示）。
 token exchange 对 GitHub 带 `Accept: application/json`；用户识别走各
 provider 的 `/user`（GitLab `username` / GitHub `login`）。
@@ -85,7 +92,8 @@ token 两小时过期、长 1~2 KB，不该由这一层拿着；企业微信的 
   授权页。
 - **授权请求**：`client_id`、`redirect_uri`、`state`、scopes（列表给的）加
   PKCE（S256）。verifier 存在 `web_oauth_states.code_verifier`，绑定趟另存
-  `bind_user`（发起绑定的账号）。state 10 分钟、单次。企业微信不带 PKCE：
+  `bind_user`（发起绑定的账号）。state 10 分钟、单次，与 §2 一样绑在
+  发起它的浏览器上（`banyan-trip`）。企业微信不带 PKCE：
   浏览器 UA 含 `wxwork`（企业微信内置浏览器）时走网页授权地址
   （`snsapi_base`，免扫码），否则走列表给的扫码 / 桌面端快速登录页；两条地址
   都带 appid、agentid、redirect_uri、state。

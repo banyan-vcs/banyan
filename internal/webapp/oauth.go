@@ -13,6 +13,7 @@
 package webapp
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -256,6 +257,38 @@ func (s *Server) redirectURI(r *http.Request) string {
 	return proto + "://" + host + s.opts.BasePath + "/auth/callback"
 }
 
+// tripCookieName is the round trip's cookie: a sign-in is bound to the
+// browser that started it. The state alone does not do that — whoever
+// starts a trip reads its state off the redirect, and a callback link
+// built from it (their code, their state) played to another browser would
+// sign that browser in as them. The cookie was set in the starting
+// browser alone; the callback takes only a state this browser carried.
+const tripCookieName = "banyan-trip"
+
+// parkTrip binds a round trip to the browser that started it: the state
+// rides a cookie as well as the provider's redirect. One cookie, so a
+// second trip replaces the first's — the first's callback is then refused.
+func (s *Server) parkTrip(w http.ResponseWriter, state string) {
+	http.SetCookie(w, &http.Cookie{
+		Name: tripCookieName, Value: state, Path: s.cookiePath,
+		HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		MaxAge: int(roundTripTTL.Seconds()),
+	})
+}
+
+// tripIsThis says whether the browser carried this round trip in.
+func tripIsThis(r *http.Request, state string) bool {
+	c, err := r.Cookie(tripCookieName)
+	return err == nil && subtle.ConstantTimeCompare([]byte(c.Value), []byte(state)) == 1
+}
+
+// endTrip clears the round-trip cookie: the callback has claimed it.
+func (s *Server) endTrip(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name: tripCookieName, Value: "", Path: s.cookiePath, HttpOnly: true, MaxAge: -1,
+	})
+}
+
 // handleOAuthStart: GET /api/auth/<id> sends the browser to the provider;
 // GET /api/auth/<id>/link (an identity provider only) does the same on a
 // binding round trip — the callback then joins the person to the signed-in
@@ -297,6 +330,7 @@ func (s *Server) handleOAuthStart(w http.ResponseWriter, r *http.Request, id str
 		"scope":         {p.scope()},
 		"state":         {state},
 	}
+	s.parkTrip(w, state)
 	http.Redirect(w, r, p.authorizeURL()+"?"+q.Encode(), http.StatusFound)
 }
 
@@ -308,6 +342,13 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 		fail("login callback rejected (missing code or state) — try again")
 		return
 	}
+	// The browser that started this trip, and no other — asked before the
+	// state is taken, so a link played elsewhere does not spend it.
+	if !tripIsThis(r, state) {
+		fail("login callback rejected (bad or expired state) — try again")
+		return
+	}
+	s.endTrip(w)
 	st, ok := s.opts.DB.TakeOAuthState(state)
 	if !ok {
 		fail("login callback rejected (bad or expired state) — try again")

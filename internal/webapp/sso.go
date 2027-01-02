@@ -216,6 +216,7 @@ func (s *Server) handleSsoStart(w http.ResponseWriter, r *http.Request, p Provid
 		}
 		to = p.AuthorizeURL + "?" + q.Encode()
 	}
+	s.parkTrip(w, state)
 	http.Redirect(w, r, to, http.StatusFound)
 }
 

@@ -106,7 +106,9 @@ func (f *fakeSSO) set(fn func(*fakeSSO)) {
 }
 
 // start sends the browser off — with the request options a test adds, a
-// cookie or a user agent — and answers where it was sent.
+// cookie or a user agent — and answers where it was sent. What the
+// browser's jar keeps from the answer, the round-trip cookie, is kept
+// for callback to send back.
 func start(t *testing.T, base, path string, opts ...func(*http.Request)) *url.URL {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodGet, base+path, nil)
@@ -126,8 +128,18 @@ func start(t *testing.T, base, path string, opts ...func(*http.Request)) *url.UR
 	if err != nil || target.Scheme == "" {
 		t.Fatalf("%s redirects to %q", path, resp.Header.Get("Location"))
 	}
+	for _, c := range resp.Cookies() {
+		if c.Name == tripCookieName {
+			trips.Store(base, c.Value)
+		}
+	}
 	return target
 }
+
+// trips is what each test's browser carries: the round-trip cookie its
+// last start set, by the tier's address. One cookie per browser — a
+// second start replaces the first's, as a jar does.
+var trips sync.Map
 
 // asBrowser sends the request with a user agent.
 func asBrowser(ua string) func(*http.Request) {
@@ -176,7 +188,7 @@ func TestFeishuLoginRidesAGatewaySession(t *testing.T) {
 	if loc := resp.Header.Get("Location"); resp.StatusCode != http.StatusFound || loc != "/" {
 		t.Fatalf("callback = %d → %q", resp.StatusCode, loc)
 	}
-	cookie := resp.Header.Get("Set-Cookie")
+	cookie := sessionCookie(resp.Header)
 	gw.set(func(f *fakeSSO) {
 		f.who = `{"user":"alice","mustChange":false,"identities":[{"provider":"feishu","name":"张三","linkedAt":7}]}`
 	})
@@ -203,7 +215,7 @@ func TestFeishuLoginRidesAGatewaySession(t *testing.T) {
 	// A refusal lands on the login page with a plain word, no session.
 	gw.set(func(f *fakeSSO) { f.signInCode = http.StatusUnauthorized })
 	resp = callback(t, stack.URL, start(t, stack.URL, "/api/auth/feishu").Query().Get("state"), "good")
-	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(resp.Header.Get("Location"), "/login?error=the+provider+refused") || resp.Header.Get("Set-Cookie") != "" {
+	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(resp.Header.Get("Location"), "/login?error=the+provider+refused") || sessionCookie(resp.Header) != "" {
 		t.Fatalf("a refused sign-in = %d → %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	gw.set(func(f *fakeSSO) { f.signInCode = http.StatusBadGateway })
@@ -216,7 +228,7 @@ func TestFeishuLoginRidesAGatewaySession(t *testing.T) {
 		f.answers["nobody"] = ssoSession{State: "linked", Provider: "feishu"}
 	})
 	resp = callback(t, stack.URL, start(t, stack.URL, "/api/auth/feishu").Query().Get("state"), "nobody")
-	if !strings.Contains(resp.Header.Get("Location"), "named+nobody") || resp.Header.Get("Set-Cookie") != "" {
+	if !strings.Contains(resp.Header.Get("Location"), "named+nobody") || sessionCookie(resp.Header) != "" {
 		t.Fatalf("an answer that names nobody = %q", resp.Header.Get("Location"))
 	}
 
@@ -225,7 +237,7 @@ func TestFeishuLoginRidesAGatewaySession(t *testing.T) {
 	q = start(t, stack.URL, "/api/auth/feishu").Query()
 	resp = callback(t, stack.URL, q.Get("state"), "new")
 	loc := resp.Header.Get("Location")
-	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(loc, "/link-account#id=") || resp.Header.Get("Set-Cookie") != "" {
+	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(loc, "/link-account#id=") || sessionCookie(resp.Header) != "" {
 		t.Fatalf("a pending sign-in = %d → %q", resp.StatusCode, loc)
 	}
 	parked, ok := db.TakeLinkTicket(strings.TrimPrefix(loc, "/link-account#id="))
@@ -488,14 +500,32 @@ func getJSON(t *testing.T, url, cookie string) map[string]any {
 	return out
 }
 
-// callback replays the provider's redirect with a code, with or without
-// the browser's cookie (the callback is a top-level navigation: the
-// session cookie rides along).
+// callback replays the provider's redirect with a code, as the browser
+// that started the trip: the round-trip cookie its start set rides along,
+// and so does a session cookie a test passes (the callback is a top-level
+// navigation).
 func callback(t *testing.T, base, state, code string, opts ...func(*http.Request)) *http.Response {
+	t.Helper()
+	return callbackAs(t, base, state, code, true, opts...)
+}
+
+// callbackElsewhere replays it from a browser that never started the
+// trip — no round-trip cookie.
+func callbackElsewhere(t *testing.T, base, state, code string) *http.Response {
+	t.Helper()
+	return callbackAs(t, base, state, code, false)
+}
+
+func callbackAs(t *testing.T, base, state, code string, started bool, opts ...func(*http.Request)) *http.Response {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodGet, base+"/auth/callback?code="+code+"&state="+state, nil)
 	for _, o := range opts {
 		o(req)
+	}
+	if started {
+		if value, ok := trips.Load(base); ok {
+			req.AddCookie(&http.Cookie{Name: tripCookieName, Value: value.(string)})
+		}
 	}
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)

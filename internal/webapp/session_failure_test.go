@@ -43,7 +43,7 @@ func TestSessionFailureStaysOffTheUrl(t *testing.T) {
 	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(loc, "/login?error=could+not+open+a+session") {
 		t.Fatalf("a session that cannot be opened = %d → %q", resp.StatusCode, loc)
 	}
-	if strings.Contains(strings.ToLower(loc), "readonly") || strings.Contains(strings.ToLower(loc), "database") || resp.Header.Get("Set-Cookie") != "" {
+	if strings.Contains(strings.ToLower(loc), "readonly") || strings.Contains(strings.ToLower(loc), "database") || sessionCookie(resp.Header) != "" {
 		t.Fatalf("the store's words or a cookie travel: %q", loc)
 	}
 
@@ -91,13 +91,14 @@ func TestOAuthSessionFailureStaysOffTheUrl(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := resp.Header.Get("Location")
+	trip := tripOf(t, resp)
 	resp.Body.Close()
 	state := target[strings.Index(target, "state=")+len("state="):]
 	readOnly(t, db)
 
 	// The provider's token is good and the person is known; the session
 	// is what cannot be written.
-	resp, err = noRedirect(http.MethodGet, stack.URL+"/auth/callback?code=c1&state="+state, "")
+	resp, err = noRedirect(http.MethodGet, stack.URL+"/auth/callback?code=c1&state="+state, trip)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +107,7 @@ func TestOAuthSessionFailureStaysOffTheUrl(t *testing.T) {
 	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(loc, "/login?error=could+not+open+a+session") {
 		t.Fatalf("an OAuth session that cannot be opened = %d → %q", resp.StatusCode, loc)
 	}
-	if strings.Contains(strings.ToLower(loc), "readonly") || resp.Header.Get("Set-Cookie") != "" {
+	if strings.Contains(strings.ToLower(loc), "readonly") || sessionCookie(resp.Header) != "" {
 		t.Fatalf("the store's words or a cookie travel: %q", loc)
 	}
 }
@@ -125,10 +126,11 @@ func TestOAuthTransportFailureStaysOffTheRedirect(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := resp.Header.Get("Location")
+	trip := tripOf(t, resp)
 	resp.Body.Close()
 	state := target[strings.Index(target, "state=")+len("state="):]
 
-	resp, err = noRedirect(http.MethodGet, stack.URL+"/auth/callback?code=c1&state="+state, "")
+	resp, err = noRedirect(http.MethodGet, stack.URL+"/auth/callback?code=c1&state="+state, trip)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +179,7 @@ func TestRedirectURIFollowsPublicURL(t *testing.T) {
 	gw.set(func(f *fakeSSO) {
 		f.answers = map[string]ssoSession{"good": {State: "linked", Provider: "feishu", User: "alice", Token: "banyan_s1", Expires: 1}}
 	})
-	if resp := callback(t, stack.URL, state, "good"); resp.Header.Get("Set-Cookie") == "" {
+	if resp := callback(t, stack.URL, state, "good"); sessionCookie(resp.Header) == "" {
 		t.Fatal("the sign-in itself must go through")
 	}
 	gw.set(func(f *fakeSSO) {
