@@ -1257,9 +1257,9 @@ revoke one of your tokens (an admin: anyone's), by hash or its unique prefix
 
 `banyan user`
 
-accounts: your own password and avatar, or an admin's reset
+accounts: your own password, avatar and identities, or an admin's reset
 
-Subcommands: avatar, password, reset-password.
+Subcommands: avatar, password, reset-password, sso.
 
 ## banyan user avatar
 
@@ -1293,6 +1293,32 @@ Flags:
 `banyan user reset-password <name>`
 
 admin: reset one account (random password, shown once)
+
+## banyan user sso
+
+`banyan user sso`
+
+identity providers: what your account has bound, where to bind one, unbind
+
+Subcommands: link, ls, unlink.
+
+## banyan user sso link
+
+`banyan user sso link <provider>`
+
+bind an identity to your account: the page to open, signed in
+
+## banyan user sso ls
+
+`banyan user sso ls`
+
+the identity providers, and which of them your account has bound
+
+## banyan user sso unlink
+
+`banyan user sso unlink <provider>`
+
+drop your account's binding to an identity provider
 
 ## banyan version
 

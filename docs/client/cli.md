@@ -492,6 +492,15 @@ CI：按 Basic 发送，优先级在已存会话之上、克隆 URL 的 userinfo
   改自己的：不带 URL 即清回缺省，`-` 从 stdin 读一行（data: URL 很长，走管道比写在
   命令行上顺手）。URL 的形状与长度上限（4000）在本地先判。只有账号表里有行的账号
   有头像：配置文件里的账号两个方向都是 404。
+- `banyan user sso ls | link <provider> | unlink <provider>`（2027-01-02，
+  docs/gateway/authorization.md §8g）：外部身份登录的 CLI 面。`ls` 一行一个
+  provider——`id<TAB>kind<TAB>label<TAB>已绑定的名字`，没绑是 `-`（绑定状态读
+  whoami，读不到就是命令失败；`--json` 只打 provider 列表那一条应答）；`link` 打印要去的地方——
+  `/api/v1/proto` 广播的控制台地址（没广播就是服务器自己）加
+  `/api/auth/<id>/link`，在已登录的浏览器里打开才绑得上（提供方的担保才是
+  凭证，CLI 不代劳），`--json` 答 `{provider, url}`；未配置的 provider 在本地就拒
+  （退出码 2，列出已配置的）。`unlink` 走 `DELETE /api/v1/auth/sso/identities/
+  {provider}`，没绑过是 404（退出码 2）。
 
 带 `[repo]` 的子命令把仓库名放位置参数；不带时取 `-R` 或所在工作区。
 `--json` 在命令恰好对应一次调用时打印服务端应答原样；做了筛选或拼接的

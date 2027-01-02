@@ -1,8 +1,9 @@
 // user.go — the user family over the JSON API (docs/client/cli.md §5b):
-// the caller's own password and avatar, and the administrator's reset of
-// another account's. No repository is involved; the server comes from
-// --server, BANYAN_SERVER, the workspace or the default host, and the
-// credential is whatever the client already holds.
+// the caller's own password and avatar, the identity providers their
+// account may bind (sso.go), and the administrator's reset of another
+// account's. No repository is involved; the server comes from --server,
+// BANYAN_SERVER, the workspace or the default host, and the credential is
+// whatever the client already holds.
 package cli
 
 import (
@@ -27,14 +28,15 @@ const maxAvatarURL = 4000
 func newUserCmd(wsRoot *string, stdout, stderr io.Writer) *cobra.Command {
 	parent := &cobra.Command{
 		Use:   "user",
-		Short: "accounts: your own password and avatar, or an admin's reset",
+		Short: "accounts: your own password, avatar and identities, or an admin's reset",
 		RunE: familyRun(stderr,
-			"user: want password | avatar [name] | reset-password <name>",
-			"user: unknown subcommand %q (want password, avatar, reset-password)"),
+			"user: want password | avatar [name] | sso ls|link|unlink | reset-password <name>",
+			"user: unknown subcommand %q (want password, avatar, sso, reset-password)"),
 	}
 	parent.AddCommand(
 		newUserPasswordCmd(wsRoot, stdout, stderr),
 		newUserAvatarCmd(wsRoot, stdout, stderr),
+		newUserSSOCmd(wsRoot, stdout, stderr),
 		newUserResetCmd(wsRoot, stdout, stderr),
 	)
 	return parent

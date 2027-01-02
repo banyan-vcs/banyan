@@ -626,5 +626,6 @@ token 两小时过期、长 1~2 KB，装不进会话的凭证位，也不该存�
   `CONFLICT_SSO_NAME` 与 `CONFLICT_SSO_LINKED`（409，CLI 退出码 1）、`NO_SSO`
   （501，没配或元数据面缺表）；其余是 500 `INTERNAL` 的一句话，存储失败的
   原文只进日志（这些调用匿名可打）。`GET /api/v1/auth/sso/providers` 匿名
-  列 provider（id、kind、授权页地址、client_id、scopes），不含密钥。测试
-  T280–T282。
+  列 provider（id、kind、授权页地址、client_id、scopes），不含密钥。CLI 面
+  `banyan user sso ls | link | unlink`（docs/client/cli.md §5b）：`link` 打印
+  控制台的绑定页地址，在已登录的浏览器里打开才绑得上。测试 T280–T286。
