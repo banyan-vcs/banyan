@@ -111,6 +111,37 @@ func TestOAuthSessionFailureStaysOffTheUrl(t *testing.T) {
 	}
 }
 
+// TestOAuthTransportFailureStaysOffTheRedirect: a provider that does not
+// answer sends the browser to the login page with one sentence — the
+// transport's words (a host, a port, a dial error) stay in the log.
+func TestOAuthTransportFailureStaysOffTheRedirect(t *testing.T) {
+	dead := httptest.NewServer(http.NotFoundHandler())
+	dead.Close() // a port nobody listens on any more
+	t.Setenv("BANYAN_OAUTH_PROVIDERS", fmt.Sprintf(
+		`[{"id":"gitlab","kind":"gitlab","url":%q,"client_id":"cid","client_secret":"sec"}]`, dead.URL))
+	stack, _ := newTestStack(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotFound) })
+	resp, err := noRedirect(http.MethodGet, stack.URL+"/api/auth/gitlab", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := resp.Header.Get("Location")
+	resp.Body.Close()
+	state := target[strings.Index(target, "state=")+len("state="):]
+
+	resp, err = noRedirect(http.MethodGet, stack.URL+"/auth/callback?code=c1&state="+state, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	loc := resp.Header.Get("Location")
+	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(loc, "/login?error=the+login+provider+did+not+answer") {
+		t.Fatalf("a provider that does not answer = %d → %q", resp.StatusCode, loc)
+	}
+	if strings.Contains(loc, "127.0.0.1") || strings.Contains(strings.ToLower(loc), "dial") || strings.Contains(strings.ToLower(loc), "refused") {
+		t.Fatalf("the transport's words travel: %q", loc)
+	}
+}
+
 // publicStack boots a web tier with the given public address against the
 // sign-in fake.
 func publicStack(t *testing.T, publicURL string) (*httptest.Server, *fakeSSO) {

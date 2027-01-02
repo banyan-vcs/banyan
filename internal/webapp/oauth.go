@@ -15,6 +15,7 @@ package webapp
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -331,7 +332,9 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	req, err := http.NewRequest(http.MethodPost, p.tokenURL(), strings.NewReader(form.Encode()))
 	if err != nil {
-		fail(err.Error())
+		// A request that will not build is the deployment's to read about.
+		log.Printf("web: login: the token request could not be built: %v", err)
+		fail("login failed — try again")
 		return
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -340,7 +343,7 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		fail("login provider unreachable: " + err.Error())
+		s.providerUnreachable(w, r, err)
 		return
 	}
 	defer resp.Body.Close()
@@ -362,7 +365,7 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	whoReq.Header.Set("Accept", "application/json")
 	who, err := s.client.Do(whoReq)
 	if err != nil {
-		fail("login provider unreachable: " + err.Error())
+		s.providerUnreachable(w, r, err)
 		return
 	}
 	defer who.Body.Close()
@@ -395,6 +398,15 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, s.opts.BasePath+"/", http.StatusFound)
+}
+
+// providerUnreachable ends a login whose provider did not answer. The
+// transport's words go to the log — they name hosts, proxies and paths,
+// and a redirect's query travels (history, referrers, access logs); the
+// browser gets one sentence.
+func (s *Server) providerUnreachable(w http.ResponseWriter, r *http.Request, err error) {
+	log.Printf("web: login provider unreachable: %v", err)
+	s.loginFailed(w, r, "the login provider did not answer — try again in a moment")
 }
 
 // --- GitLab project names (display only) ---
