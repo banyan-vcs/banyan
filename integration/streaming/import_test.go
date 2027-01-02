@@ -27,8 +27,14 @@ import (
 )
 
 // importPlanLine is the import's own line on stderr, as against the detail
-// a slow push adds to it (docs/client/cli.md §5c).
-var importPlanLine = regexp.MustCompile(`^import: (planning segments 0 of 6 commits \(0%\) · 0s|planned 6 commits in 0s|pushing segment \d+ of \d+ · 0s|pushed segment \d+ of \d+ in 0s)$`)
+// a slow push adds to it (docs/client/cli.md §5c). A step may take a
+// second on a loaded machine — and then a detail line joins in between,
+// which does not match here — so the durations are any number of seconds;
+// importSeconds stands that number out before the lines are compared.
+var (
+	importPlanLine = regexp.MustCompile(`^import: (planning segments 0 of 6 commits \(0%\) · \d+s|planned 6 commits in \d+s|pushing segment \d+ of \d+ · \d+s|pushed segment \d+ of \d+ in \d+s)$`)
+	importSeconds  = regexp.MustCompile(`\d+s$`)
+)
 
 func TestImportSegmented(t *testing.T) {
 	support.NeedGit(t)
@@ -56,18 +62,18 @@ func TestImportSegmented(t *testing.T) {
 	// word adds lines in between; the plan's own lines are these.)
 	pushes := strings.Count(out.String(), ": pushing…\n")
 	want := []string{
-		"import: planning segments 0 of 6 commits (0%) · 0s",
-		"import: planned 6 commits in 0s",
+		"import: planning segments 0 of 6 commits (0%) · Ns",
+		"import: planned 6 commits in Ns",
 	}
 	for i := 1; i <= pushes; i++ {
 		want = append(want,
-			fmt.Sprintf("import: pushing segment %d of %d · 0s", i, pushes),
-			fmt.Sprintf("import: pushed segment %d of %d in 0s", i, pushes))
+			fmt.Sprintf("import: pushing segment %d of %d · Ns", i, pushes),
+			fmt.Sprintf("import: pushed segment %d of %d in Ns", i, pushes))
 	}
 	var plan []string
 	for _, l := range strings.Split(errb.String(), "\n") {
 		if importPlanLine.MatchString(l) {
-			plan = append(plan, l)
+			plan = append(plan, importSeconds.ReplaceAllString(l, "Ns"))
 		}
 	}
 	require.Equal(t, want, plan, "stderr:\n%s", errb.String())
