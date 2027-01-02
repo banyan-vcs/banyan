@@ -23,24 +23,39 @@ import (
 	"time"
 )
 
-// Provider is one configured OAuth issuer.
+// Provider is one configured login provider. GitLab and GitHub are
+// OAuth issuers this tier talks to itself; a Feishu provider (kind feishu)
+// comes from the gateway's listing and carries no secret — the browser is
+// sent to AuthorizeURL and the code goes back to the gateway (sso.go).
 type Provider struct {
 	ID           string
-	Kind         string // gitlab | github
+	Kind         string // gitlab | github | feishu
 	URL          string // what THIS process dials (gitlab: instance; github: "" = github.com, else GHE)
 	ExternalURL  string // what the BROWSER reaches for the authorize redirect
 	ClientID     string
 	ClientSecret string
+	// AuthorizeURL is the feishu provider's authorize page as the gateway
+	// lists it; Scopes the extra scopes it asks for; Title the operator's
+	// name for it on the login page ("" = a default).
+	AuthorizeURL string
+	Scopes       string
+	Title        string
 }
 
 // Label is the login-page name.
 func (p Provider) Label() string {
-	if p.Kind == "github" {
+	switch p.Kind {
+	case "github":
 		host := "github.com"
 		if p.URL != "" {
 			host = strings.TrimPrefix(strings.TrimPrefix(p.URL, "https://"), "http://")
 		}
 		return "GitHub · " + host
+	case "feishu":
+		if p.Title != "" {
+			return p.Title
+		}
+		return "Feishu · 飞书"
 	}
 	host := strings.TrimPrefix(strings.TrimPrefix(p.ExternalURL, "https://"), "http://")
 	return "GitLab · " + host
@@ -116,7 +131,10 @@ func parseProvidersJSON(raw string) []Provider {
 	}
 	out := make([]Provider, 0, len(list))
 	for _, p := range list {
-		out = append(out, Provider{p.ID, p.Kind, p.URL, p.ExternalURL, p.ClientID, p.ClientSecret})
+		out = append(out, Provider{
+			ID: p.ID, Kind: p.Kind, URL: p.URL, ExternalURL: p.ExternalURL,
+			ClientID: p.ClientID, ClientSecret: p.ClientSecret,
+		})
 	}
 	return out
 }
@@ -191,8 +209,15 @@ func envOr(key, def string) string {
 	return def
 }
 
-func (s *Server) providerByID(id string) (Provider, bool) {
+// providerByID finds a provider by id: the ones this tier configured go
+// first, then the gateway's listing (so an id both know stays here).
+func (s *Server) providerByID(r *http.Request, id string) (Provider, bool) {
 	for _, p := range s.providers {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	for _, p := range s.feishuProviders(r.Context()) {
 		if p.ID == id {
 			return p, true
 		}
@@ -214,14 +239,37 @@ func (s *Server) redirectURI(r *http.Request) string {
 	return proto + "://" + host + s.opts.BasePath + "/auth/callback"
 }
 
+// handleOAuthStart: GET /api/auth/<id> sends the browser to the provider;
+// GET /api/auth/<id>/link (an identity provider only) does the same on a
+// binding round trip — the callback then joins the person to the signed-in
+// account, so a session is required here.
 func (s *Server) handleOAuthStart(w http.ResponseWriter, r *http.Request, id string) {
-	p, ok := s.providerByID(id)
-	if !ok {
+	bind := strings.HasSuffix(id, "/link")
+	if bind {
+		id = strings.TrimSuffix(id, "/link")
+	}
+	// A binding round trip is the signed-in account's: the session is asked
+	// for before anything else is said.
+	var bindSess Session
+	if bind {
+		sess, ok := s.sessionOf(r)
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not logged in"})
+			return
+		}
+		bindSess = sess
+	}
+	p, ok := s.providerByID(r, id)
+	if !ok || (bind && p.Kind != "feishu") {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown login provider"})
 		return
 	}
+	if p.Kind == "feishu" {
+		s.handleFeishuStart(w, r, p, bindSess.Username)
+		return
+	}
 	state := randomHex(16)
-	if state == "" || s.opts.DB.PutOAuthState(state, p.ID, 10*time.Minute) != nil {
+	if state == "" || s.opts.DB.PutOAuthState(state, OAuthState{ProviderID: p.ID}, 10*time.Minute) != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not start the login flow"})
 		return
 	}
@@ -236,19 +284,25 @@ func (s *Server) handleOAuthStart(w http.ResponseWriter, r *http.Request, id str
 }
 
 func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
-	fail := func(msg string) {
-		http.Redirect(w, r, s.opts.BasePath+"/login?error="+url.QueryEscape(msg), http.StatusFound)
-	}
+	fail := func(msg string) { s.loginFailed(w, r, msg) }
 	code := r.URL.Query().Get("code")
 	state := r.URL.Query().Get("state")
 	if code == "" || state == "" {
 		fail("login callback rejected (missing code or state) — try again")
 		return
 	}
-	providerID := s.opts.DB.TakeOAuthState(state)
-	p, ok := s.providerByID(providerID)
+	st, ok := s.opts.DB.TakeOAuthState(state)
 	if !ok {
 		fail("login callback rejected (bad or expired state) — try again")
+		return
+	}
+	p, ok := s.providerByID(r, st.ProviderID)
+	if !ok {
+		fail("login callback rejected (bad or expired state) — try again")
+		return
+	}
+	if p.Kind == "feishu" {
+		s.handleFeishuCallback(w, r, p, st, code)
 		return
 	}
 
@@ -348,7 +402,7 @@ func (s *Server) handleGitLabNames(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"names": map[string]string{}})
 		return
 	}
-	p, ok := s.providerByID(sess.ProviderID)
+	p, ok := s.providerByID(r, sess.ProviderID)
 	if !ok {
 		writeJSON(w, http.StatusOK, map[string]any{"names": map[string]string{}})
 		return

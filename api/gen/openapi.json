@@ -106,7 +106,67 @@
         "security": [
           {}
         ],
-        "summary": "Start an OAuth login: redirects to the provider's authorization page. The browser comes back to /auth/callback.",
+        "summary": "Start an OAuth login: redirects to the provider's authorization page. The browser comes back to /auth/callback. For an identity provider the gateway fronts (feishu), the code goes back to the gateway and the session is the one it mints; a person no account is bound to yet is sent to /link-account.",
+        "tags": [
+          "Web: session"
+        ]
+      },
+      "x-banyan-tier": "web"
+    },
+    "/api/auth/{provider}/link": {
+      "get": {
+        "operationId": "SessionService_StartProviderLink",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "To the provider's authorization page."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebErrorResponse"
+                }
+              }
+            },
+            "description": "Not logged in."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebErrorResponse"
+                }
+              }
+            },
+            "description": "No such identity provider. Binding is for the providers the gateway fronts."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Bind an identity provider to the signed-in account: the same authorization round trip, and the callback joins the person behind the identity to this account. The browser must hold that account's session at the callback too; the outcome lands on /settings/profile as ?sso=linked|taken|failed|signin.",
         "tags": [
           "Web: session"
         ]
@@ -8320,13 +8380,13 @@
         "type": "object"
       },
       "Provider": {
-        "description": "Provider is one configured OAuth issuer, as the login page lists it.",
+        "description": "Provider is one login provider, as the login page lists it: an OAuth issuer the tier talks to itself, or an identity provider the gateway fronts (docs/gateway/authorization.md §8g).",
         "properties": {
           "id": {
             "type": "string"
           },
           "kind": {
-            "description": "gitlab or github.",
+            "description": "gitlab, github or feishu.",
             "type": "string"
           },
           "label": {
@@ -8348,7 +8408,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "gitlab or github.",
+            "description": "gitlab, github or feishu.",
             "type": "string"
           }
         },
@@ -8754,16 +8814,23 @@
       },
       "SessionResponse": {
         "properties": {
+          "identities": {
+            "description": "The account's external identities (docs/gateway/authorization.md §8g): present for a local or a feishu session, empty when there are none.",
+            "items": {
+              "$ref": "#/components/schemas/SsoIdentity"
+            },
+            "type": "array"
+          },
           "mustChange": {
             "description": "Present when an administrator reset the password and the account still owes a self-chosen one.",
             "type": "boolean"
           },
           "provider": {
             "$ref": "#/components/schemas/ProviderRef",
-            "description": "Present for an OAuth session."
+            "description": "Present for a provider session."
           },
           "sso": {
-            "description": "True for an OAuth session.",
+            "description": "True for a provider session.",
             "type": "boolean"
           },
           "user": {
@@ -8772,7 +8839,8 @@
         },
         "required": [
           "user",
-          "sso"
+          "sso",
+          "identities"
         ],
         "type": "object"
       },

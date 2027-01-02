@@ -24,8 +24,10 @@ type importCall struct {
 }
 
 // sourceAuthorization derives the Authorization header for the SOURCE
-// remote. Session mode rides the login provider's token (a local password
-// must never be sent to a third-party host — that mode requires a pasted
+// remote. Session mode rides a GitLab or GitHub login's provider token;
+// anything else this tier might hold — a local password, the banyan
+// session token of a Feishu login — is banyan's own or the user's own,
+// and never travels to a third-party host (that mode requires a pasted
 // token instead); token mode wraps the pasted PAT per the URL's host.
 func (s *Server) sourceAuthorization(sess Session, rawURL, mode, token string) (string, error) {
 	kind := ""
@@ -38,6 +40,9 @@ func (s *Server) sourceAuthorization(sess Session, rawURL, mode, token string) (
 	}
 	switch mode {
 	case "", "session":
+		if sess.ProviderKind == "feishu" {
+			return "", fmt.Errorf("this login carries a banyan session token, which is never sent to a source host — paste a token instead")
+		}
 		if sess.ProviderKind == "" {
 			return "", fmt.Errorf("this login carries a local password, which is never sent to a source host — paste a token instead")
 		}

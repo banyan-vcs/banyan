@@ -14,6 +14,7 @@ package banyan.v1;
 import "google/api/annotations.proto";
 import "google/api/field_behavior.proto";
 import "google/api/httpbody.proto";
+import "banyan/v1/auth.proto";
 import "banyan/v1/common.proto";
 import "protoc-gen-openapiv3/options/annotations.proto";
 
@@ -53,10 +54,12 @@ message WebLoginResponse {
 
 message LogoutRequest {}
 
-// Provider is one configured OAuth issuer, as the login page lists it.
+// Provider is one login provider, as the login page lists it: an OAuth
+// issuer the tier talks to itself, or an identity provider the gateway
+// fronts (docs/gateway/authorization.md §8g).
 message Provider {
   string id = 1 [(google.api.field_behavior) = REQUIRED];
-  // gitlab or github.
+  // gitlab, github or feishu.
   string kind = 2 [(google.api.field_behavior) = REQUIRED];
   // The login page's name for it.
   string label = 3 [(google.api.field_behavior) = REQUIRED];
@@ -97,7 +100,7 @@ message ModeResponse {
 // ProviderRef names the provider a session was opened with.
 message ProviderRef {
   string id = 1 [(google.api.field_behavior) = REQUIRED];
-  // gitlab or github.
+  // gitlab, github or feishu.
   string kind = 2 [(google.api.field_behavior) = REQUIRED];
 }
 
@@ -105,13 +108,16 @@ message GetSessionRequest {}
 
 message SessionResponse {
   string user = 1 [(google.api.field_behavior) = REQUIRED];
-  // True for an OAuth session.
+  // True for a provider session.
   bool sso = 2 [(google.api.field_behavior) = REQUIRED];
   // Present when an administrator reset the password and the account still
   // owes a self-chosen one.
   bool must_change = 3 [json_name = "mustChange"];
-  // Present for an OAuth session.
+  // Present for a provider session.
   ProviderRef provider = 4;
+  // The account's external identities (docs/gateway/authorization.md §8g):
+  // present for a local or a feishu session, empty when there are none.
+  repeated SsoIdentity identities = 5 [(google.api.field_behavior) = REQUIRED];
 }
 
 message GetGitLabNamesRequest {}
@@ -124,6 +130,12 @@ message GitLabNamesResponse {
 
 message StartOAuthRequest {
   // A provider id from GetMode.
+  string provider = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// StartProviderLinkRequest names an identity provider to bind to the
+// signed-in account.
+message StartProviderLinkRequest {
   string provider = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
@@ -275,7 +287,10 @@ service SessionService {
     option (google.api.http) = {get: "/api/gitlab-names"};
   }
   // Start an OAuth login: redirects to the provider's authorization page.
-  // The browser comes back to /auth/callback.
+  // The browser comes back to /auth/callback. For an identity provider the
+  // gateway fronts (feishu), the code goes back to the gateway and the
+  // session is the one it mints; a person no account is bound to yet is
+  // sent to /link-account.
   rpc StartOAuth(StartOAuthRequest) returns (google.api.HttpBody) {
     option (google.api.http) = {get: "/api/auth/{provider}"};
     option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
@@ -288,6 +303,27 @@ service SessionService {
         key: "404"
         value: {
           description: "No such login provider."
+          messages: ["banyan.v1.WebErrorResponse"]
+        }
+      }
+    };
+  }
+  // Bind an identity provider to the signed-in account: the same
+  // authorization round trip, and the callback joins the person behind the
+  // identity to this account. The browser must hold that account's session
+  // at the callback too; the outcome lands on /settings/profile as
+  // ?sso=linked|taken|failed|signin.
+  rpc StartProviderLink(StartProviderLinkRequest) returns (google.api.HttpBody) {
+    option (google.api.http) = {get: "/api/auth/{provider}/link"};
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "302"
+        value: { description: "To the provider's authorization page." }
+      }
+      responses: {
+        key: "404"
+        value: {
+          description: "No such identity provider. Binding is for the providers the gateway fronts."
           messages: ["banyan.v1.WebErrorResponse"]
         }
       }

@@ -13,6 +13,7 @@ package webapp
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -72,12 +73,13 @@ type Options struct {
 
 // Server is the web tier.
 type Server struct {
-	opts       Options
-	providers  []Provider // sorted by config order; may be empty (local only)
-	client     *http.Client
-	sessionTTL time.Duration
-	cookiePath string
-	static     *staticServer
+	opts        Options
+	providers   []Provider // sorted by config order; may be empty (local only)
+	gwProviders providerCache
+	client      *http.Client
+	sessionTTL  time.Duration
+	cookiePath  string
+	static      *staticServer
 }
 
 // New builds the web tier.
@@ -222,12 +224,20 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"user": sess.Username, "sso": sess.ProviderID != ""}
-	// The must-change fence (an administrator's reset) rides every session
-	// answer: the gateway's whoami is the authority, so a reset lands on an
-	// already-logged-in browser at its next session refresh. An unreachable
-	// gateway must not log the user out — the fence simply waits.
-	if s.gatewayMustChange(sess) {
-		out["mustChange"] = true
+	// A local or a Feishu session holds a banyan credential the gateway
+	// knows the account behind: its whoami is the authority for the
+	// must-change fence (an administrator's reset lands on an
+	// already-logged-in browser at its next session refresh) and for the
+	// account's external identities. A GitLab or GitHub session would cost
+	// a round trip to the provider per refresh and owes nothing — skipped.
+	// An unreachable gateway must not log the user out — both simply wait.
+	if sess.ProviderKind != "gitlab" && sess.ProviderKind != "github" {
+		if who, ok := s.gatewayWho(r.Context(), sess); ok {
+			if who.MustChange {
+				out["mustChange"] = true
+			}
+			out["identities"] = who.Identities
+		}
 	}
 	if sess.ProviderID != "" {
 		out["provider"] = map[string]string{"id": sess.ProviderID, "kind": sess.ProviderKind}
@@ -235,43 +245,51 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// gatewayMustChange asks the gateway whether this session's account still
-// owes a self-chosen password (the admin-reset fence). False on any
-// miss — SSO sessions and config-file accounts never owe one.
-func (s *Server) gatewayMustChange(sess Session) bool {
-	if sess.ProviderID != "" {
-		return false
-	}
-	req, err := http.NewRequest(http.MethodGet, s.opts.Gateway+"/api/v1/auth/whoami", nil)
-	if err != nil {
-		return false
-	}
-	req.Header.Set("Authorization", sess.Basic())
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return false
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return false
-	}
-	var out struct {
-		MustChange bool `json:"mustChange"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return false
-	}
-	return out.MustChange
+// whoami is what the gateway says about a session's account.
+type whoami struct {
+	MustChange bool       `json:"mustChange"`
+	Identities []identity `json:"identities"`
 }
 
-func (s *Server) handleMode(w http.ResponseWriter, _ *http.Request) {
+// identity is one external identity bound to an account.
+type identity struct {
+	Provider string `json:"provider"`
+	Name     string `json:"name"`
+	LinkedAt int64  `json:"linkedAt"`
+}
+
+// gatewayWho asks the gateway who the session's credential is. False on
+// any miss.
+func (s *Server) gatewayWho(ctx context.Context, sess Session) (whoami, bool) {
+	var out whoami
+	if err := s.gatewayJSON(ctx, http.MethodGet, s.opts.Gateway+"/api/v1/auth/whoami", sess.Basic(), nil, &out); err != nil {
+		return whoami{}, false
+	}
+	if out.Identities == nil {
+		out.Identities = []identity{}
+	}
+	return out, true
+}
+
+// handleMode lists the login providers: the ones this tier configured and
+// the identity providers the gateway fronts, by id once. An unreachable
+// gateway leaves the latter off — never the page.
+func (s *Server) handleMode(w http.ResponseWriter, r *http.Request) {
 	prov := make([]map[string]string, 0, len(s.providers)) // never null
+	seen := map[string]bool{}
 	for _, p := range s.providers {
+		seen[p.ID] = true
+		prov = append(prov, map[string]string{"id": p.ID, "kind": p.Kind, "label": p.Label()})
+	}
+	for _, p := range s.feishuProviders(r.Context()) {
+		if seen[p.ID] {
+			continue
+		}
 		prov = append(prov, map[string]string{"id": p.ID, "kind": p.Kind, "label": p.Label()})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"profile":      s.opts.Profile,
-		"sso":          len(s.providers) > 0,
+		"sso":          len(prov) > 0,
 		"providers":    prov,
 		"capabilities": capabilitiesFor(s.opts.Profile),
 	})

@@ -30,13 +30,15 @@ import (
 // Session is one logged-in browser. Credential is the gateway-facing
 // secret (a local password or a provider OAuth token) stored in the same
 // demo posture as the static policy's plaintext YAML — an at-rest-encrypted
-// column is the registered follow-up (docs/web/web-layer.md §1).
+// column is the registered follow-up (docs/web/web-layer.md §1). A Feishu
+// session holds no provider token at all: its credential is the session
+// token the gateway minted for the bound account (docs/web/web-layer.md §2a).
 type Session struct {
 	ID           string
 	Username     string
 	Credential   string
 	ProviderID   string // "" = local login
-	ProviderKind string // "" | gitlab | github
+	ProviderKind string // "" | gitlab | github | feishu
 }
 
 // DB is the web tier's database handle.
@@ -64,12 +66,52 @@ func (r webSessionRow) session() Session {
 }
 
 type webOAuthStateRow struct {
-	State      string `gorm:"column:state;primaryKey"`
-	ProviderID string `gorm:"column:provider_id"`
-	ExpiresAt  int64  `gorm:"column:expires_at"`
+	State        string `gorm:"column:state;primaryKey"`
+	ProviderID   string `gorm:"column:provider_id"`
+	ExpiresAt    int64  `gorm:"column:expires_at"`
+	CodeVerifier string `gorm:"column:code_verifier"`
+	// BindUser names the account that started the round trip to BIND a
+	// provider identity to it; empty for a login.
+	BindUser string `gorm:"column:bind_user"`
 }
 
 func (webOAuthStateRow) TableName() string { return "web_oauth_states" }
+
+// OAuthState is one authorization round trip in flight: which provider the
+// browser was sent to, the PKCE verifier its code will be exchanged with,
+// and — for a binding — the account that asked.
+type OAuthState struct {
+	ProviderID   string
+	CodeVerifier string
+	BindUser     string
+}
+
+// webLinkTicketRow parks a pending sign-in (docs/web/web-layer.md §2a): the
+// person behind a provider identity no account is bound to yet. The id in
+// the URL fragment is the row's only handle; one take deletes it.
+type webLinkTicketRow struct {
+	ID                string `gorm:"column:id;primaryKey"`
+	ProviderID        string `gorm:"column:provider_id"`
+	Ticket            string `gorm:"column:ticket"`
+	Name              string `gorm:"column:name"`
+	SuggestedUsername string `gorm:"column:suggested_username"`
+	UsernameTaken     bool   `gorm:"column:username_taken"`
+	ExpiresAt         int64  `gorm:"column:expires_at"`
+}
+
+func (webLinkTicketRow) TableName() string { return "web_link_tickets" }
+
+// LinkTicket is what the link-account page is shown and what it hands
+// back: the provider's ticket stays behind the web tier — the page only
+// ever sees this row's id.
+type LinkTicket struct {
+	ID                string
+	ProviderID        string
+	Ticket            string
+	Name              string
+	SuggestedUsername string
+	UsernameTaken     bool
+}
 
 type webImportRow struct {
 	ID            string `gorm:"column:id;primaryKey"`
@@ -178,6 +220,9 @@ func webBaseline(q ddl.Q) error {
 	if err := webTablesUp(q); err != nil {
 		return err
 	}
+	if err := webSsoStatesUp(q); err != nil {
+		return err
+	}
 	return webImportsIdxUp(q)
 }
 
@@ -188,6 +233,49 @@ func webBaseline(q ddl.Q) error {
 var webSteps = []ddl.Step{
 	{Name: "0001-web-tables", Up: webTablesUp},
 	{Name: "0002-imports-initiator-idx", Up: webImportsIdxUp},
+	{Name: "0003-sso-states", Up: webSsoStatesUp},
+}
+
+// webLinkTicketsDDL is the table that parks a pending sign-in for the
+// link-account page (docs/web/web-layer.md §2a). Fresh databases take it
+// from 0001's living DDL and deployments that predate it from step 0003 —
+// both from here.
+const webLinkTicketsDDL = `
+CREATE TABLE IF NOT EXISTS web_link_tickets (
+  id                 VARCHAR(64)   NOT NULL PRIMARY KEY,
+  provider_id        VARCHAR(64)   NOT NULL,
+  ticket             VARCHAR(2048) NOT NULL,
+  name               VARCHAR(190)  NOT NULL DEFAULT '',
+  suggested_username VARCHAR(64)   NOT NULL DEFAULT '',
+  username_taken     INTEGER       NOT NULL DEFAULT 0,
+  expires_at         BIGINT        NOT NULL
+)`
+
+// webSsoStatesUp is step 0003: what a sign-in through an identity provider
+// needs of a round trip — the PKCE verifier and the binding account on the
+// state row, and the table that parks a pending person for the
+// link-account page.
+func webSsoStatesUp(q ddl.Q) error {
+	if err := addColumn(q, "web_oauth_states", "code_verifier", "VARCHAR(128) NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumn(q, "web_oauth_states", "bind_user", "VARCHAR(190) NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	return q.Exec(webLinkTicketsDDL)
+}
+
+// addColumn is the guarded ALTER the metadata plane's steps are written
+// against: a no-op where the column is already there.
+func addColumn(q ddl.Q, table, column, colType string) error {
+	ok, err := q.HasColumn(table, column)
+	if err != nil {
+		return err
+	}
+	if ok {
+		return nil
+	}
+	return q.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + colType)
 }
 
 func webTableDDL() []string {
@@ -202,10 +290,12 @@ CREATE TABLE IF NOT EXISTS web_sessions (
   expires_at    BIGINT       NOT NULL
 )`, `
 CREATE TABLE IF NOT EXISTS web_oauth_states (
-  state       VARCHAR(64) NOT NULL PRIMARY KEY,
-  provider_id VARCHAR(64) NOT NULL,
-  expires_at  BIGINT      NOT NULL
-)`, `
+  state         VARCHAR(64)  NOT NULL PRIMARY KEY,
+  provider_id   VARCHAR(64)  NOT NULL,
+  expires_at    BIGINT       NOT NULL,
+  code_verifier VARCHAR(128) NOT NULL DEFAULT '',
+  bind_user     VARCHAR(190) NOT NULL DEFAULT ''
+)`, webLinkTicketsDDL, `
 CREATE TABLE IF NOT EXISTS web_imports (
   id             VARCHAR(32)   NOT NULL PRIMARY KEY,
   repo           VARCHAR(190)  NOT NULL,
@@ -275,27 +365,70 @@ func (w *DB) SweepExpired() error {
 // --- oauth states (anti-CSRF; DB-backed so any instance of the web tier
 // can answer the callback) ---
 
-// PutOAuthState records a state for one provider with an expiry.
-func (w *DB) PutOAuthState(state, providerID string, ttl time.Duration) error {
+// PutOAuthState records a round trip under its state for one provider,
+// with an expiry.
+func (w *DB) PutOAuthState(state string, st OAuthState, ttl time.Duration) error {
 	return w.orm.Create(&webOAuthStateRow{
-		State: state, ProviderID: providerID, ExpiresAt: unix(time.Now()) + int64(ttl.Seconds()),
+		State: state, ProviderID: st.ProviderID, ExpiresAt: unix(time.Now()) + int64(ttl.Seconds()),
+		CodeVerifier: st.CodeVerifier, BindUser: st.BindUser,
 	}).Error
 }
 
-// TakeOAuthState consumes a state (single use); "" when absent or expired.
-func (w *DB) TakeOAuthState(state string) string {
+// TakeOAuthState consumes a state (single use); ok is false when absent
+// or expired.
+func (w *DB) TakeOAuthState(state string) (OAuthState, bool) {
 	var row webOAuthStateRow
 	if err := w.orm.Where("state = ?", state).Take(&row).Error; err != nil || row.ExpiresAt < unix(time.Now()) {
 		_ = w.orm.Where("state = ?", state).Delete(&webOAuthStateRow{}).Error
-		return ""
+		return OAuthState{}, false
 	}
 	_ = w.orm.Where("state = ?", state).Delete(&webOAuthStateRow{}).Error
-	return row.ProviderID
+	return OAuthState{ProviderID: row.ProviderID, CodeVerifier: row.CodeVerifier, BindUser: row.BindUser}, true
 }
 
 // SweepOAuthStates drops expired states.
 func (w *DB) SweepOAuthStates() error {
 	return w.orm.Where("expires_at < ?", unix(time.Now())).Delete(&webOAuthStateRow{}).Error
+}
+
+// --- link tickets (a pending sign-in parked for the link-account page) ---
+
+// PutLinkTicket parks a pending sign-in under a fresh id for the ttl.
+func (w *DB) PutLinkTicket(t LinkTicket, ttl time.Duration) (string, error) {
+	t.ID = randomHex(16)
+	return t.ID, w.orm.Create(&webLinkTicketRow{
+		ID: t.ID, ProviderID: t.ProviderID, Ticket: t.Ticket, Name: t.Name,
+		SuggestedUsername: t.SuggestedUsername, UsernameTaken: t.UsernameTaken,
+		ExpiresAt: unix(time.Now()) + int64(ttl.Seconds()),
+	}).Error
+}
+
+// TakeLinkTicket hands a parked sign-in out exactly once and deletes the
+// row; ok is false when absent or expired.
+func (w *DB) TakeLinkTicket(id string) (LinkTicket, bool) {
+	var row webLinkTicketRow
+	if err := w.orm.Where("id = ?", id).Take(&row).Error; err != nil || row.ExpiresAt < unix(time.Now()) {
+		_ = w.orm.Where("id = ?", id).Delete(&webLinkTicketRow{}).Error
+		return LinkTicket{}, false
+	}
+	_ = w.orm.Where("id = ?", id).Delete(&webLinkTicketRow{}).Error
+	return LinkTicket{
+		ID: row.ID, ProviderID: row.ProviderID, Ticket: row.Ticket, Name: row.Name,
+		SuggestedUsername: row.SuggestedUsername, UsernameTaken: row.UsernameTaken,
+	}, true
+}
+
+// PeekLinkTicket reads a parked sign-in without consuming it — the page's
+// first look, before the person has chosen what to do.
+func (w *DB) PeekLinkTicket(id string) (LinkTicket, bool) {
+	var row webLinkTicketRow
+	if err := w.orm.Where("id = ?", id).Take(&row).Error; err != nil || row.ExpiresAt < unix(time.Now()) {
+		return LinkTicket{}, false
+	}
+	return LinkTicket{
+		ID: row.ID, ProviderID: row.ProviderID, Name: row.Name,
+		SuggestedUsername: row.SuggestedUsername, UsernameTaken: row.UsernameTaken,
+	}, true
 }
 
 // Basic returns the gateway-facing Authorization value for the session:

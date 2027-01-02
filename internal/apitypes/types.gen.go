@@ -1162,11 +1162,11 @@ type ProtoResponse struct {
 	Web *string `json:"web,omitempty"`
 }
 
-// Provider Provider is one configured OAuth issuer, as the login page lists it.
+// Provider Provider is one login provider, as the login page lists it: an OAuth issuer the tier talks to itself, or an identity provider the gateway fronts (docs/gateway/authorization.md §8g).
 type Provider struct {
 	Id string `json:"id"`
 
-	// Kind gitlab or github.
+	// Kind gitlab, github or feishu.
 	Kind string `json:"kind"`
 
 	// Label The login page's name for it.
@@ -1177,7 +1177,7 @@ type Provider struct {
 type ProviderRef struct {
 	Id string `json:"id"`
 
-	// Kind gitlab or github.
+	// Kind gitlab, github or feishu.
 	Kind string `json:"kind"`
 }
 
@@ -1361,13 +1361,16 @@ type RuleRank string
 
 // SessionResponse defines model for SessionResponse.
 type SessionResponse struct {
+	// Identities The account's external identities (docs/gateway/authorization.md §8g): present for a local or a feishu session, empty when there are none.
+	Identities []SsoIdentity `json:"identities"`
+
 	// MustChange Present when an administrator reset the password and the account still owes a self-chosen one.
 	MustChange *bool `json:"mustChange,omitempty"`
 
-	// Provider Present for an OAuth session.
+	// Provider Present for a provider session.
 	Provider *ProviderRef `json:"provider,omitempty"`
 
-	// Sso True for an OAuth session.
+	// Sso True for a provider session.
 	Sso  bool   `json:"sso"`
 	User string `json:"user"`
 }

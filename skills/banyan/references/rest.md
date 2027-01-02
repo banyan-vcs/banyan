@@ -147,17 +147,24 @@ Move the repository under another parent. Cycles and chains deeper than 16 level
 
 Parameters: `repo`* (path). Body: `SetRepoParentRequest`. Answers: `200` → `RepoParentResponse`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
 
-## Web: session (7)
+## Web: session (8)
 
 The web tier's login, logout and session.
 
 ### `GET /api/auth/{provider}` — StartOAuth
 
-Start an OAuth login: redirects to the provider's authorization page. The browser comes back to /auth/callback.
+Start an OAuth login: redirects to the provider's authorization page. The browser comes back to /auth/callback. For an identity provider the gateway fronts (feishu), the code goes back to the gateway and the session is the one it mints; a person no account is bound to yet is sent to /link-account.
 
 Parameters: `provider`* (path). Answers: `302`, `404` → `WebErrorResponse`, `default` → `WebErrorResponse`.
 web tier: the console's, under its base path.
 anonymous.
+
+### `GET /api/auth/{provider}/link` — StartProviderLink
+
+Bind an identity provider to the signed-in account: the same authorization round trip, and the callback joins the person behind the identity to this account. The browser must hold that account's session at the callback too; the outcome lands on /settings/profile as ?sso=linked|taken|failed|signin.
+
+Parameters: `provider`* (path). Answers: `302`, `401` → `WebErrorResponse`, `404` → `WebErrorResponse`, `default` → `WebErrorResponse`.
+web tier: the console's, under its base path.
 
 ### `GET /api/gitlab-names` — GetGitLabNames
 
@@ -684,4 +691,4 @@ Parameters: `repo`* (path), `branch`* (path), `sub` (query). Body: `BranchRuleWr
 
 ---
 
-99 operations.
+100 operations.
