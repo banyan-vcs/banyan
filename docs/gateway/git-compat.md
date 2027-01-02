@@ -1,6 +1,6 @@
 # git 兼容层（gitwire）
 
-兼容性承诺：**标准 git CLI 的 clone / fetch / push 对根仓库与虚拟子树仓库都直接可用**。传输取 Smart HTTP v1（go-git 同款；标准 git 客户端自动协商回退）与 **SSH 传输**（§7b，`ssh://` 直连 + 公钥认证）；fetch 侧 protocol v2 已落地（§9b，HTTP 头与 SSH env 双入口）。
+兼容性承诺：**标准 git CLI 的 clone / fetch / push 对根仓库与虚拟子树仓库都直接可用**。传输取 Smart HTTP v1（标准 git 客户端自动协商回退）与 **SSH 传输**（§7b，`ssh://` 直连 + 公钥认证）；fetch 侧 protocol v2 已落地（§9b，HTTP 头与 SSH env 双入口）。
 
 ## 1. 端点路由
 

@@ -1,6 +1,6 @@
 // repo.ts — the console's two-level repository addressing: a grouped repo
-// lives at /r/<group>/<project> (GitHub-shaped; the project segment IS the
-// physical id the API speaks), a repo without a group keeps its legacy
+// lives at /r/<group>/<project> (the project segment IS the physical id the
+// API speaks), a repo without a group keeps its legacy
 // one-level /r/<name>. Pages read the physical id through useRepoId and
 // build every link through useRepoBase / repoHref — never by hand. Under
 // /-/subtrees/<dir> the same pages read the directory through useSubtree

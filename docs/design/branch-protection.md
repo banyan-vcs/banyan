@@ -1,6 +1,6 @@
 # 分支保护
 
-> 2026-12-05 设计稿。参考 GitHub 的分支保护，取代 [merge-requests.md](merge-requests.md) §3
+> 2026-12-05 设计稿，取代 [merge-requests.md](merge-requests.md) §3
 > 的"分支保护三档"。设计对过三轮，取舍已定（§10）；实现按 §11 的切片逐个
 > 进行，已落地：第 1 片（T160）、第 2 片（T161）、第 3 片（T162）、第 4 片（T163、
 > T164）、第 5 片（T165）、第 6 片（T166）、第 7 片（T167）、第 8 片（T168）、
@@ -62,12 +62,12 @@ merge request 落地时带进来的分支保护只有两档：`protected` 是一
 规则键从 `(repo, branch)` 变为 `(repo, anchor, branch)`，anchor 是根 `/` 或子树路径
 `/src`。一行是一条规则，四个字段各自独立：
 
-| 字段 | 取值 | 缺省 | 对应的 GitHub 设置 |
-|---|---|---|---|
-| `direct_push` | `owner` / `developer` / `none` | `owner` | Require a pull request before merging，连同 Do not allow bypassing |
-| `delete` | `none` / `owner` / `developer` | `none` | Allow deletions（这里多一档） |
-| `force_push` | 是否允许非快进更新 | `false` | Allow force pushes |
-| `approvals` | 合入该分支所需的审批数，0–9 | `1` | Required approvals |
+| 字段 | 取值 | 缺省 |
+|---|---|---|
+| `direct_push` | `owner` / `developer` / `none` | `owner` |
+| `delete` | `none` / `owner` / `developer` | `none` |
+| `force_push` | 是否允许非快进更新 | `false` |
+| `approvals` | 合入该分支所需的审批数，0–9 | `1` |
 
 缺省值合起来就是 §0 的第二条：owner 直推、禁删、禁改写、合入要一个审批。作者不能批
 自己的 merge request（服务端已经拦），所以缺省下一个 merge request 至少要有第二个人
@@ -338,8 +338,8 @@ authorization.md、git-compat.md、merge-requests.md §3 与 skill 的 SKILL.md�
 
 - 通配模式与"所有分支"；tag 规则。
 - 状态检查、必须线性历史、签名提交：仓库里还没有 CI。
-- 组级默认规则（GitHub 的 organization ruleset），以及部署级的默认。
-- 按人授权（GitHub 的 Restrict who can push）。
+- 组级默认规则，以及部署级的默认。
+- 按人授权。
 - 规则变更的审计：现在只在服务端日志里记一行，没有审计表。
 - 仓库的其他管理面（force-push 开关、改名、删仓、钩子）仍归服务管理员，没有随
   "管理员指库 owner"一起调整。

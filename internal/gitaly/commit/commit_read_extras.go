@@ -73,7 +73,8 @@ var languageByExtension = map[string]string{
 	".tf": "HCL", ".gradle": "Gradle", ".ipynb": "Jupyter Notebook",
 }
 
-// languageColors are GitLab's language badge colors for the mapped set.
+// languageColors are the badge colors the language RPC reports for the
+// mapped set.
 var languageColors = map[string]string{
 	"Go": "#00ADD8", "Rust": "#dea584", "Python": "#3572A5", "Ruby": "#701516",
 	"JavaScript": "#f1e05a", "TypeScript": "#2b7489", "Java": "#b07219", "Kotlin": "#F18E33",

@@ -1,6 +1,6 @@
 # banyan CLI 命令设计
 
-> 参考 git 常用命令面梳理，是命令面的设计说明。实现（`internal/cli`、`cmd/banyan`）的完整命令参考是生成的
+> 命令面按 git 的常用命令梳理；这里是设计说明。实现（`internal/cli`、`cmd/banyan`）的完整命令参考是生成的
 > [skills/banyan/references/cli.md](../../skills/banyan/references/cli.md)，有测试盯着它与命令树同步；本文讲为什么这样设计。核心立场（用户决策）：**不默认 clone 全仓，最小化下载；
 > 读操作（log/blame 等）经常性走 API，由服务端完成**。
 

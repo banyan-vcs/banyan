@@ -2,7 +2,7 @@
 // strip (counts the existing list endpoints can honestly answer), a search
 // + sort filter row, and one card per repository — mono name with the
 // group prefix muted in front, one-line description, meta chips (default
-// branch, relative freshness). The flat addressing keeps its GitHub shape
+// branch, relative freshness). The flat addressing stays two-level
 // underneath: the group IS the path, cards link to the same repoHref
 // routes the old table used. In GitLab SSO mode repo ids are
 // sha256(project_id); the BFF maps them back to project paths for display

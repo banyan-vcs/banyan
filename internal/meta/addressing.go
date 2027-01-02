@@ -31,7 +31,7 @@ func NewStorageID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// HashedRepoPath lays a storage id out GitLab-@hashed style: two one-byte
+// HashedRepoPath lays a storage id out under @hashed: two one-byte
 // fanout levels then the full digest, keeping any single directory small.
 func HashedRepoPath(storageID string) string {
 	sum := sha256.Sum256([]byte(storageID))

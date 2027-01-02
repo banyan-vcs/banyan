@@ -31,8 +31,8 @@ const mergeRequestWalkCap = 50_000
 // ErrBranchMissing names a branch that has no root-anchor timeline.
 var ErrBranchMissing = errors.New("branch not found")
 
-// mergeRequestIdentity renders one acting user as a git signature (GitLab's
-// noreply shape: the local part is the username, the domain is ours).
+// mergeRequestIdentity renders one acting user as a git signature (a noreply
+// address: the local part is the username, the domain is ours).
 func mergeRequestIdentity(user string, when time.Time) model.Identity {
 	return model.Identity{Name: user, Email: user + "@banyan.users", When: when}
 }

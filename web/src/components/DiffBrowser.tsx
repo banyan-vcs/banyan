@@ -1,4 +1,4 @@
-// DiffBrowser.tsx — the console's shared GitHub-style diff surface on
+// DiffBrowser.tsx — the console's shared split/unified diff surface on
 // @git-diff-view/react (lowlight / highlight.js — the same engine the blob
 // view rides, no WASM, fully bundled). A toolbar carries the whole-change
 // stat and the split/unified toggle (when the caller manages the view);

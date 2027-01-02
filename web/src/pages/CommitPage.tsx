@@ -1,6 +1,6 @@
 // CommitPage.tsx — commit metadata plus the diff against its first parent
 // (GET /api/v1/diff, byte-pinned against git diff), browsed on the shared
-// GitHub-style DiffBrowser — split/unified with the merge request change view's
+// DiffBrowser — split/unified with the merge request change view's
 // memory, syntax highlighting, per-file diffstat and folding.
 import { queryKeys } from "../api/queryKeys";
 import { useQuery } from "@tanstack/react-query";

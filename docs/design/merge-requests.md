@@ -110,7 +110,7 @@ line, side, anchor_oid, resolved, resolved_by, created_at)`——ID 每 merge re
 
 ## 5. 展示组件
 
-- **diff review**：`@git-diff-view/react`（GitHub 风格 split/unified、lowlight/
+- **diff review**：`@git-diff-view/react`（split/unified、lowlight/
   highlight.js 语法高亮——与 Blob 渲染同引擎、无 WASM、全量打包可离线；Shiki 引擎可
   后续平替）。适配层把 /api/v1/diff 的 unified 文本逐文件转 hunk 块 + 语言 id，
   vitest 钉死；diff 引擎 chunk（~1.1MB）懒加载在 changes 页签后。

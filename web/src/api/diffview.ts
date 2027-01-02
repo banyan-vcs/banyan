@@ -93,7 +93,7 @@ export function toDiffViewFiles(text: string): DiffViewFile[] {
   }
   flushFile();
   // Each hunk string must carry its file header back: @git-diff-view's
-  // parser (GitHub Desktop lineage) only recognizes a @@ block once it has
+  // parser only recognizes a @@ block once it has
   // seen the ---/+++ pair — a bare @@ block is swallowed as header text
   // and parses to ZERO hunks (the empty-diff bug). /dev/null rides the
   // standard new/delete spellings. A trailing newline closes the last line.
