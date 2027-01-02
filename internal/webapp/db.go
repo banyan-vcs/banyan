@@ -371,14 +371,19 @@ func (w *DB) PutOAuthState(state string, st OAuthState, ttl time.Duration) error
 }
 
 // TakeOAuthState consumes a state (single use); ok is false when absent
-// or expired.
+// or expired. The delete is what takes the row — one that removed
+// nothing lost it to another callback — so two callbacks carrying the
+// same state cannot both find it. A delete the store refuses is not a
+// loss: the session's write that follows says what is wrong.
 func (w *DB) TakeOAuthState(state string) (OAuthState, bool) {
 	var row webOAuthStateRow
-	if err := w.orm.Where("state = ?", state).Take(&row).Error; err != nil || row.ExpiresAt < unix(time.Now()) {
-		_ = w.orm.Where("state = ?", state).Delete(&webOAuthStateRow{}).Error
+	if err := w.orm.Where("state = ?", state).Take(&row).Error; err != nil {
 		return OAuthState{}, false
 	}
-	_ = w.orm.Where("state = ?", state).Delete(&webOAuthStateRow{}).Error
+	gone := w.orm.Where("state = ?", state).Delete(&webOAuthStateRow{})
+	if row.ExpiresAt < unix(time.Now()) || (gone.Error == nil && gone.RowsAffected == 0) {
+		return OAuthState{}, false // expired, or taken first
+	}
 	return OAuthState{ProviderID: row.ProviderID, CodeVerifier: row.CodeVerifier, BindUser: row.BindUser}, true
 }
 
@@ -400,13 +405,18 @@ func (w *DB) PutLinkTicket(t LinkTicket, ttl time.Duration) (string, error) {
 }
 
 // TakeLinkTicket hands a parked sign-in out exactly once and deletes the
-// row; ok is false when absent or expired.
+// row; ok is false when absent or expired — or taken first: the fence is
+// TakeOAuthState's, the delete deciding.
 func (w *DB) TakeLinkTicket(id string) (LinkTicket, bool) {
 	t, ok := w.readLinkTicket(id)
-	if ok {
-		_ = w.orm.Where("id = ?", id).Delete(&webLinkTicketRow{}).Error
+	if !ok {
+		return LinkTicket{}, false
 	}
-	return t, ok
+	gone := w.orm.Where("id = ?", id).Delete(&webLinkTicketRow{})
+	if gone.Error == nil && gone.RowsAffected == 0 {
+		return LinkTicket{}, false // another page took it first
+	}
+	return t, true
 }
 
 // PeekLinkTicket reads a parked sign-in without consuming it. What the
