@@ -19,6 +19,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -69,6 +70,11 @@ type Options struct {
 	SessionTTL time.Duration
 	// Client dials the gateway and providers (tests); default 30s.
 	Client *http.Client
+	// PublicURL is the address browsers reach this tier at, base path
+	// included (https://code.example.com/-/banyan): the OAuth callback is
+	// built from it, whatever the request's Host and forwarded-proto
+	// headers say. Empty derives it from those headers.
+	PublicURL string
 }
 
 // Server is the web tier.
@@ -79,6 +85,7 @@ type Server struct {
 	client      *http.Client
 	sessionTTL  time.Duration
 	cookiePath  string
+	publicURL   string // Options.PublicURL without a trailing slash; "" = from the request
 	static      *staticServer
 }
 
@@ -99,6 +106,7 @@ func New(opts Options) *Server {
 		client:     client,
 		sessionTTL: opts.SessionTTL,
 		cookiePath: opts.BasePath,
+		publicURL:  strings.TrimRight(opts.PublicURL, "/"),
 		providers:  loadProviders(),
 	}
 	if s.cookiePath == "" {
@@ -195,6 +203,15 @@ func (s *Server) sessionOf(r *http.Request) (Session, bool) {
 	}
 	return s.opts.DB.SessionByID(c.Value)
 }
+
+// sessionFailure is what a person reads when their session could not be
+// opened. The reason itself goes to the log (sessionFailed): it is the
+// store's words — a driver's error text, with a path or a statement in it
+// — not something to send to a browser or carry on a redirect.
+const sessionFailure = "could not open a session — try again in a moment; the reason is in the server log"
+
+// sessionFailed notes in the log why a session could not be opened.
+func sessionFailed(err error) { log.Printf("web: could not open a session: %v", err) }
 
 func (s *Server) startSession(w http.ResponseWriter, sess Session) error {
 	raw := make([]byte, 24)
@@ -314,7 +331,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	payload, _ := json.Marshal(map[string]string{"user": req.User, "password": req.Password})
 	gw, err := s.client.Post(s.opts.Gateway+"/api/v1/auth/login", "application/json", bytes.NewReader(payload))
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "banyan unreachable: " + err.Error()})
+		// The transport's words name the gateway's address; they stay here.
+		log.Printf("web: login: gateway unreachable: %v", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "banyan is unreachable — try again in a moment"})
 		return
 	}
 	defer gw.Body.Close()
@@ -324,7 +343,8 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	sess := Session{Username: req.User, Credential: req.Password}
 	if err := s.startSession(w, sess); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		sessionFailed(err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": sessionFailure})
 		return
 	}
 	out := map[string]any{"user": req.User}

@@ -160,7 +160,7 @@ notify:
 | 现象 | 多半是 | 怎么办 |
 |---|---|---|
 | 登录页没有飞书按钮 | 配置没生效，或进程不是一体化角色 | 看 `/api/mode` 的 `providers`；看启动日志有没有 `auth: sso providers` |
-| 飞书说 redirect_uri 不合法 | 安全设置里没加白，或回调地址与加白的不一致（反向代理改写了 Host / 协议） | 加白 `https://<控制台地址>/auth/callback`；代理要透传原 Host 与 `X-Forwarded-Proto` |
+| 飞书说 redirect_uri 不合法 | 安全设置里没加白，或回调地址与加白的不一致（反向代理改写了 Host / 协议） | 加白 `https://<控制台地址>/auth/callback`；代理要透传原 Host 与 `X-Forwarded-Proto`，或 `banyand web -public-url https://<控制台地址>` 把回调地址钉死 |
 | 回到登录页，说提供方没应答 | 出网被挡、`base_url` 填错 | 从服务器 `curl https://open.feishu.cn`；Lark 租户填 `https://open.larksuite.com` |
 | 回到登录页，说提供方拒了 | `app_secret` 不对、code 过期或被复用 | 核对 App Secret（后台重置过就要换新值并重启） |
 | 「关联账号」页说过期了 | 停留超过 10 分钟 | 重新登录一次 |

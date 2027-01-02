@@ -178,7 +178,8 @@ func (s *Server) handleLinkComplete(w http.ResponseWriter, r *http.Request) {
 	}
 	s.opts.DB.TakeLinkTicket(req.ID)
 	if err := s.startSession(w, Session{Username: out.User, Credential: out.Token, ProviderID: t.ProviderID, ProviderKind: kind}); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		sessionFailed(err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": sessionFailure})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"user": out.User, "state": out.State})

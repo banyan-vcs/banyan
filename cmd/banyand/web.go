@@ -4,14 +4,15 @@
 // orchestration. Flags cover humans; the env fallbacks are the container
 // spellings the compose files and the GitLab demo provisioning already
 // write (PORT, BANYAN_URL, BASE_PATH, DIST_DIR, BANYAN_WEB_DB,
-// BANYAN_WEB_PROFILE) — they apply AFTER the parse, so the environment
-// wins over the flag, exactly as before the cobra port.
+// BANYAN_WEB_PROFILE, BANYAN_WEB_PUBLIC_URL) — they apply AFTER the parse,
+// so the environment wins over the flag, exactly as before the cobra port.
 package main
 
 import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 
@@ -28,12 +29,13 @@ func envDefault(flagVal, envKey string) string {
 }
 
 type webOptions struct {
-	Listen   string
-	Gateway  string
-	DBSpec   string
-	Dist     string
-	BasePath string
-	Profile  string
+	Listen    string
+	Gateway   string
+	DBSpec    string
+	Dist      string
+	BasePath  string
+	Profile   string
+	PublicURL string
 }
 
 func newWebCmd() *cobra.Command {
@@ -51,6 +53,7 @@ func newWebCmd() *cobra.Command {
 			o.BasePath = envDefault(o.BasePath, "BASE_PATH")
 			o.DBSpec = envDefault(o.DBSpec, "BANYAN_WEB_DB")
 			o.Profile = envDefault(o.Profile, "BANYAN_WEB_PROFILE")
+			o.PublicURL = envDefault(o.PublicURL, "BANYAN_WEB_PUBLIC_URL")
 			runWeb(o)
 			return nil
 		},
@@ -62,10 +65,18 @@ func newWebCmd() *cobra.Command {
 	fl.StringVar(&o.Dist, "dist", "./web/dist", "the SPA build directory")
 	fl.StringVar(&o.BasePath, "base-path", "", "URL prefix without trailing slash (e.g. /-/banyan behind GitLab nginx)")
 	fl.StringVar(&o.Profile, "profile", webapp.ProfileStandalone, webapp.ProfileStandalone+" | "+webapp.ProfileGitLab)
+	fl.StringVar(&o.PublicURL, "public-url", "", "the address browsers reach this tier at, base path included (e.g. https://code.example.com/-/banyan): the OAuth callback is built from it instead of the request's Host and X-Forwarded-Proto")
 	return cmd
 }
 
 func runWeb(o webOptions) {
+	if o.PublicURL != "" {
+		// A wrong address would send every sign-in to a callback the
+		// provider refuses; better to refuse to start.
+		if u, err := url.Parse(o.PublicURL); err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
+			log.Fatalf("banyand web: -public-url must be an http(s) address, got %q", o.PublicURL)
+		}
+	}
 	db, err := webapp.OpenDB(o.DBSpec)
 	if err != nil {
 		log.Fatalf("banyand web: %v", err)
@@ -81,15 +92,19 @@ func runWeb(o webOptions) {
 	_ = db.SweepLinkTickets()
 
 	srv := webapp.New(webapp.Options{
-		Gateway:  o.Gateway,
-		BasePath: o.BasePath,
-		DistDir:  filepath.FromSlash(o.Dist),
-		Profile:  o.Profile,
-		DB:       db,
+		Gateway:   o.Gateway,
+		BasePath:  o.BasePath,
+		DistDir:   filepath.FromSlash(o.Dist),
+		Profile:   o.Profile,
+		DB:        db,
+		PublicURL: o.PublicURL,
 	})
 	mux := http.NewServeMux()
 	srv.Register(mux)
 	fmt.Fprintf(os.Stderr, "banyand web: serving %s (gateway=%s db=%s profile=%s base=%q)\n",
 		o.Listen, o.Gateway, o.DBSpec, o.Profile, o.BasePath)
+	if o.PublicURL != "" {
+		log.Printf("banyand web: the OAuth callback is built from -public-url %s", o.PublicURL)
+	}
 	log.Fatal(http.ListenAndServe(o.Listen, mux))
 }

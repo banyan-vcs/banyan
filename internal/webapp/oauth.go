@@ -234,9 +234,16 @@ func (s *Server) providerByID(r *http.Request, id string) (Provider, bool) {
 	return Provider{}, false
 }
 
-// redirectURI derives the OAuth callback URL from the request's headers —
-// behind GitLab nginx this needs the original Host ($http_host) and proto.
+// redirectURI is the callback the provider sends the browser back to. A
+// deployment names it (Options.PublicURL) when the tier sits behind a
+// proxy that does not pass the original Host and proto, or one whose
+// headers it would rather not take an address from. Unnamed, it is
+// derived from the request's headers — behind GitLab nginx this needs the
+// original Host ($http_host) and X-Forwarded-Proto.
 func (s *Server) redirectURI(r *http.Request) string {
+	if s.publicURL != "" {
+		return s.publicURL + "/auth/callback"
+	}
 	proto := r.Header.Get("X-Forwarded-Proto")
 	if proto == "" {
 		proto = "http"
@@ -383,7 +390,8 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 		Username: name, Credential: tok.AccessToken,
 		ProviderID: p.ID, ProviderKind: p.Kind,
 	}); err != nil {
-		fail("could not open a session: " + err.Error())
+		sessionFailed(err)
+		fail(sessionFailure)
 		return
 	}
 	http.Redirect(w, r, s.opts.BasePath+"/", http.StatusFound)

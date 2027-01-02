@@ -274,7 +274,8 @@ func (s *Server) handleSsoCallback(w http.ResponseWriter, r *http.Request, p Pro
 		return
 	}
 	if err := s.startSession(w, sess); err != nil {
-		fail("could not open a session: " + err.Error())
+		sessionFailed(err)
+		fail(sessionFailure)
 		return
 	}
 	http.Redirect(w, r, s.opts.BasePath+"/", http.StatusFound)

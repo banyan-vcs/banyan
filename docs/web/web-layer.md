@@ -89,12 +89,21 @@ token 两小时过期、长 1~2 KB，不该由这一层拿着；企业微信的 
   浏览器 UA 含 `wxwork`（企业微信内置浏览器）时走网页授权地址
   （`snsapi_base`，免扫码），否则走列表给的扫码 / 桌面端快速登录页；两条地址
   都带 appid、agentid、redirect_uri、state。
+- **回调地址**：`redirect_uri` 是 `<scheme>://<Host><base-path>/auth/callback`，
+  scheme 取 `X-Forwarded-Proto`（缺省 http）、Host 取请求头——反向代理要把原来的
+  两个头透传过来。代理不透传、或不打算信请求带来的头时，
+  `banyand web -public-url https://<控制台地址><base-path>`（env
+  `BANYAN_WEB_PUBLIC_URL`）把地址钉死：回调一律按它拼，不看请求头；不是 http(s)
+  地址就不起。
 - **回调三条出路**：gateway 答 linked/created → 种会话（`provider_kind` 是
   provider 的 kind——feishu 或 wecom，credential 是 banyan 令牌，`Basic()` 走
   默认的 `user:token`）落首页；答 pending → 把 gateway 的票据存进
   `web_link_tickets`（一次性行，10 分钟），转到 `/link-account#id=<随机>`——
   票据不进 URL，id 走 fragment 不进访问日志；gateway 拒了 → 落登录页带一句
-  人话（拒了/没答/没说出人），不透传 gateway 的 body。
+  人话（拒了/没答/没说出人），不透传 gateway 的 body。会话种不上（会话库写不进）
+  也一样：四处种会话的地方——本地登录 `/api/login`、OAuth 回调、飞书 / 企业微信
+  回调、「关联账号」页的那次调用——都只答一句「稍后再试，原因在服务端日志」，
+  存储的错误文本带着路径与 SQL，写进日志，不进应答、不上 URL。
 - **绑定趟**：回调里浏览器必须仍带着发起绑定的那个会话（`bind_user` 对得
   上）——gateway 拿这个会话当"对账号的控制"的证明。那一次交给 gateway 的登录
   请求带 `link: true`：`auto_register` 开着时 gateway 也只答票据——不带这个
