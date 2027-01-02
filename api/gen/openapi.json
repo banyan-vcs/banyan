@@ -515,6 +515,136 @@
       },
       "x-banyan-tier": "web"
     },
+    "/api/link": {
+      "post": {
+        "operationId": "SessionService_CompleteLink",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompleteLinkResponse"
+                }
+              }
+            },
+            "description": "CompleteLinkResponse names the account signed in, and how — linked to an existing one, or created."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebErrorResponse"
+                }
+              }
+            },
+            "description": "Wrong user or password."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebErrorResponse"
+                }
+              }
+            },
+            "description": "The sign-in expired; start again."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebErrorResponse"
+                }
+              }
+            },
+            "description": "The user name is taken, or the identity was bound since the page opened."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Finish a first sign-in: link an account with its password, or create one. Success sets the session cookie and the answer names the account.",
+        "tags": [
+          "Web: session"
+        ]
+      },
+      "x-banyan-tier": "web"
+    },
+    "/api/link/describe": {
+      "post": {
+        "operationId": "SessionService_DescribeLink",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DescribeLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DescribeLinkResponse"
+                }
+              }
+            },
+            "description": "DescribeLinkResponse is what the link-account page shows."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebErrorResponse"
+                }
+              }
+            },
+            "description": "No parked sign-in under that id: expired, spent, or never there."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "What the link-account page shows for a parked first sign-in. The id is the row's only handle; an unknown, spent or expired one answers 404.",
+        "tags": [
+          "Web: session"
+        ]
+      },
+      "x-banyan-tier": "web"
+    },
     "/api/login": {
       "post": {
         "operationId": "SessionService_Login",
@@ -6507,6 +6637,45 @@
         ],
         "type": "object"
       },
+      "CompleteLinkRequest": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "user",
+          "password"
+        ],
+        "type": "object"
+      },
+      "CompleteLinkResponse": {
+        "description": "CompleteLinkResponse names the account signed in, and how — linked to an existing one, or created.",
+        "properties": {
+          "state": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user",
+          "state"
+        ],
+        "type": "object"
+      },
       "CreateCommitRequest": {
         "properties": {
           "author": {
@@ -6835,6 +7004,49 @@
           "base",
           "size",
           "delta"
+        ],
+        "type": "object"
+      },
+      "DescribeLinkRequest": {
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "DescribeLinkResponse": {
+        "description": "DescribeLinkResponse is what the link-account page shows.",
+        "properties": {
+          "name": {
+            "description": "What the provider called the person.",
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "providerLabel": {
+            "description": "The login page's name for the provider.",
+            "type": "string"
+          },
+          "suggestedUsername": {
+            "description": "The name a new account would take; empty when the profile offers none.",
+            "type": "string"
+          },
+          "usernameTaken": {
+            "description": "True when every name the profile offers is somebody's already: linking is the only way on.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "provider",
+          "providerLabel",
+          "name",
+          "suggestedUsername",
+          "usernameTaken"
         ],
         "type": "object"
       },

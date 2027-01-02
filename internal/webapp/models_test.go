@@ -73,8 +73,11 @@ func TestSsoStateMigration(t *testing.T) {
 	if err != nil || id == "" {
 		t.Fatalf("park: %q %v", id, err)
 	}
-	if peek, ok := w.PeekLinkTicket(id); !ok || peek.Ticket != "" || peek.Name != "张三" {
-		t.Fatalf("peek = %+v, %t (the ticket stays behind the peek)", peek, ok)
+	if peek, ok := w.PeekLinkTicket(id); !ok || peek.Ticket != "t-1" || peek.Name != "张三" {
+		t.Fatalf("peek = %+v, %t", peek, ok)
+	}
+	if _, ok := w.PeekLinkTicket(id); !ok {
+		t.Fatal("a peek consumes nothing")
 	}
 	got1, ok := w.TakeLinkTicket(id)
 	if !ok || got1.Ticket != "t-1" || got1.SuggestedUsername != "zhangsan" || got1.UsernameTaken {
@@ -83,4 +86,35 @@ func TestSsoStateMigration(t *testing.T) {
 	if _, ok := w.TakeLinkTicket(id); ok {
 		t.Fatal("a parked sign-in is handed out once")
 	}
+	// An expired parked sign-in goes the moment it is asked for; the ones
+	// nobody comes back for go with the sweep.
+	stale, err := w.PutLinkTicket(LinkTicket{ProviderID: "feishu", Ticket: "t-old"}, -time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := w.PeekLinkTicket(stale); ok {
+		t.Fatal("an expired parked sign-in answers")
+	}
+	if n := w.countLinkTickets(stale); n != 0 {
+		t.Fatalf("an expired parked sign-in is dropped on sight (%d rows)", n)
+	}
+	gone, _ := w.PutLinkTicket(LinkTicket{ProviderID: "feishu", Ticket: "t-gone"}, -time.Minute)
+	keep, _ := w.PutLinkTicket(LinkTicket{ProviderID: "feishu", Ticket: "t-keep"}, time.Minute)
+	if err := w.SweepLinkTickets(); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]int64{gone: 0, keep: 1} {
+		if n := w.countLinkTickets(id); n != want {
+			t.Errorf("rows for %s after the sweep = %d, want %d", id, n, want)
+		}
+	}
+}
+
+// countLinkTickets is the test's own look at the table.
+func (w *DB) countLinkTickets(id string) int64 {
+	var n int64
+	if err := w.orm.Model(&webLinkTicketRow{}).Where("id = ?", id).Count(&n).Error; err != nil {
+		return -1
+	}
+	return n
 }

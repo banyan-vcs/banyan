@@ -49,14 +49,16 @@ type providerCache struct {
 	refresh chan struct{}
 }
 
-// errGateway is a refusal from the gateway with its status; a transport
-// failure is any other error.
+// errGateway is a refusal from the gateway: its status and — when the body
+// is the gateway's envelope — its code. A transport failure is any other
+// error.
 type errGateway struct {
 	status int
+	code   string
 }
 
 func (e *errGateway) Error() string {
-	return fmt.Sprintf("gateway answered %d", e.status)
+	return fmt.Sprintf("gateway answered %d %s", e.status, e.code)
 }
 
 // ssoSession is the gateway's answer to one sign-in
@@ -362,7 +364,16 @@ func (s *Server) gatewayJSON(ctx context.Context, method, target, authorization 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return &errGateway{status: resp.StatusCode}
+		gw := &errGateway{status: resp.StatusCode}
+		var env struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if json.NewDecoder(resp.Body).Decode(&env) == nil {
+			gw.code = env.Error.Code
+		}
+		return gw
 	}
 	if out == nil {
 		return nil

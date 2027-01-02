@@ -101,6 +101,18 @@ gateway，会话用的是 gateway 签的 banyan 令牌**。
   不问。
 - **边界**：飞书会话的凭证是 banyan 自己的令牌——导入的 session 模式不把它
   发给第三方源站，与本地密码同一条规矩。
+- **「关联账号」页**（`/link-account`，服务端渲染、不依赖 SPA 构建）：页面只
+  知道 fragment 里的行 id。`POST /api/link/describe {id}` 给它看什么——提供方
+  叫这个人什么、provider 的名字、新账号会取的用户名（候选全被占时
+  `usernameTaken`，"新建账号"一栏藏起来）；`POST /api/link {id, action,
+  user, password}` 收尾：`existing` 以账号密码调 gateway 的绑定，`new` 以
+  票据建号（`user` 留空取建议名）。gateway 的拒绝码翻成页面上的话
+  （`CONFLICT_SSO_NAME` 名字被占、`CONFLICT_SSO_LINKED` 已绑到别的账号、
+  `SSO_TICKET` 过期……），票据不出这一层。成功即种会话 cookie 回首页、
+  一次性行取走；被拒不消耗行——密码敲错不是这次登录的终点，过期才是。两个
+  调用都不要会话，所以只收 `Content-Type: application/json` 的体（其余 415）：
+  浏览器的表单发不出 JSON，别的站点的页面就替浏览器说不了话。行过期即删，
+  没人回来取的在进程启动时清一遍。
 
 ## 3. 档位（profile）
 

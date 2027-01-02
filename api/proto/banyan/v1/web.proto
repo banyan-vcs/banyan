@@ -139,6 +139,43 @@ message StartProviderLinkRequest {
   string provider = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
+// DescribeLinkRequest names a parked first sign-in by the id in the
+// link-account page's URL fragment.
+message DescribeLinkRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// DescribeLinkResponse is what the link-account page shows.
+message DescribeLinkResponse {
+  string provider = 1 [(google.api.field_behavior) = REQUIRED];
+  // The login page's name for the provider.
+  string provider_label = 2 [json_name = "providerLabel", (google.api.field_behavior) = REQUIRED];
+  // What the provider called the person.
+  string name = 3 [(google.api.field_behavior) = REQUIRED];
+  // The name a new account would take; empty when the profile offers none.
+  string suggested_username = 4 [json_name = "suggestedUsername", (google.api.field_behavior) = REQUIRED];
+  // True when every name the profile offers is somebody's already: linking
+  // is the only way on.
+  bool username_taken = 5 [json_name = "usernameTaken", (google.api.field_behavior) = REQUIRED];
+}
+
+// CompleteLinkRequest finishes a first sign-in. action existing links the
+// account `user` with its `password`; action new creates an account named
+// `user` (empty takes the suggested name) and takes no password.
+message CompleteLinkRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string action = 2 [(google.api.field_behavior) = REQUIRED];
+  string user = 3 [(google.api.field_behavior) = REQUIRED];
+  string password = 4 [(google.api.field_behavior) = REQUIRED];
+}
+
+// CompleteLinkResponse names the account signed in, and how — linked to an
+// existing one, or created.
+message CompleteLinkResponse {
+  string user = 1 [(google.api.field_behavior) = REQUIRED];
+  string state = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
 message OAuthCallbackRequest {}
 
 // ImportStatus is where an import job stands.
@@ -324,6 +361,56 @@ service SessionService {
         key: "404"
         value: {
           description: "No such identity provider. Binding is for the providers the gateway fronts."
+          messages: ["banyan.v1.WebErrorResponse"]
+        }
+      }
+    };
+  }
+  // What the link-account page shows for a parked first sign-in. The id is
+  // the row's only handle; an unknown, spent or expired one answers 404.
+  rpc DescribeLink(DescribeLinkRequest) returns (DescribeLinkResponse) {
+    option (google.api.http) = {
+      post: "/api/link/describe"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      security: {}
+      responses: {
+        key: "404"
+        value: {
+          description: "No parked sign-in under that id: expired, spent, or never there."
+          messages: ["banyan.v1.WebErrorResponse"]
+        }
+      }
+    };
+  }
+  // Finish a first sign-in: link an account with its password, or create
+  // one. Success sets the session cookie and the answer names the account.
+  rpc CompleteLink(CompleteLinkRequest) returns (CompleteLinkResponse) {
+    option (google.api.http) = {
+      post: "/api/link"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      security: {}
+      responses: {
+        key: "401"
+        value: {
+          description: "Wrong user or password."
+          messages: ["banyan.v1.WebErrorResponse"]
+        }
+      }
+      responses: {
+        key: "404"
+        value: {
+          description: "The sign-in expired; start again."
+          messages: ["banyan.v1.WebErrorResponse"]
+        }
+      }
+      responses: {
+        key: "409"
+        value: {
+          description: "The user name is taken, or the identity was bound since the page opened."
           messages: ["banyan.v1.WebErrorResponse"]
         }
       }

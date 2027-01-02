@@ -147,7 +147,7 @@ Move the repository under another parent. Cycles and chains deeper than 16 level
 
 Parameters: `repo`* (path). Body: `SetRepoParentRequest`. Answers: `200` → `RepoParentResponse`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
 
-## Web: session (8)
+## Web: session (10)
 
 The web tier's login, logout and session.
 
@@ -193,6 +193,22 @@ web tier: the console's, under its base path.
 Where the provider sends the browser back. On success a session starts and the browser lands on the console; on failure it lands on the login page with an error in the query.
 
 Answers: `302`, `default` → `WebErrorResponse`.
+web tier: the console's, under its base path.
+anonymous.
+
+### `POST /api/link` — CompleteLink
+
+Finish a first sign-in: link an account with its password, or create one. Success sets the session cookie and the answer names the account.
+
+Body: `CompleteLinkRequest`. Answers: `200` → `CompleteLinkResponse`, `401` → `WebErrorResponse`, `404` → `WebErrorResponse`, `409` → `WebErrorResponse`, `default` → `WebErrorResponse`.
+web tier: the console's, under its base path.
+anonymous.
+
+### `POST /api/link/describe` — DescribeLink
+
+What the link-account page shows for a parked first sign-in. The id is the row's only handle; an unknown, spent or expired one answers 404.
+
+Body: `DescribeLinkRequest`. Answers: `200` → `DescribeLinkResponse`, `404` → `WebErrorResponse`, `default` → `WebErrorResponse`.
 web tier: the console's, under its base path.
 anonymous.
 
@@ -691,4 +707,4 @@ Parameters: `repo`* (path), `branch`* (path), `sub` (query). Body: `BranchRuleWr
 
 ---
 
-100 operations.
+102 operations.

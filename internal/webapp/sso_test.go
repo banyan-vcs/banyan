@@ -22,16 +22,17 @@ import (
 // fakeSSO is the gateway's three sign-in calls plus login and whoami,
 // scripted by the test and counted.
 type fakeSSO struct {
-	mu         sync.Mutex
-	listOK     bool
-	answers    map[string]ssoSession // code → the sign-in's answer
-	signInCode int                   // the sign-in's status when not 200
-	linkStatus int                   // the binding's status
-	linkCalls  int
-	lastAuth   string
-	lastSignIn map[string]any
-	lastLink   map[string]any
-	who        string // the whoami body
+	mu            sync.Mutex
+	listOK        bool
+	answers       map[string]ssoSession // code → the sign-in's answer
+	signInCode    int                   // the sign-in's status when not 200
+	signInRefusal string                // the refusal's code ("" = SSO_DENIED)
+	linkStatus    int                   // the binding's status
+	linkCalls     int
+	lastAuth      string
+	lastSignIn    map[string]any
+	lastLink      map[string]any
+	who           string // the whoami body
 }
 
 func (f *fakeSSO) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -50,10 +51,19 @@ func (f *fakeSSO) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&f.lastSignIn)
 		if f.signInCode != 0 {
 			w.WriteHeader(f.signInCode)
-			_, _ = w.Write([]byte(`{"error":{"code":"SSO_DENIED","message":"refused"}}`))
+			code := f.signInRefusal
+			if code == "" {
+				code = "SSO_DENIED"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": "refused"}})
 			return
 		}
-		_ = json.NewEncoder(w).Encode(f.answers[f.lastSignIn["code"].(string)])
+		// Keyed by the code, or by the ticket of a create-from-ticket call.
+		key, _ := f.lastSignIn["code"].(string)
+		if key == "" {
+			key, _ = f.lastSignIn["ticket"].(string)
+		}
+		_ = json.NewEncoder(w).Encode(f.answers[key])
 	case "/api/v1/auth/sso/identities":
 		f.linkCalls++
 		f.lastAuth = r.Header.Get("Authorization")
@@ -63,7 +73,7 @@ func (f *fakeSSO) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(f.linkStatus)
 			return
 		}
-		_, _ = w.Write([]byte(`{"user":"alice","provider":"feishu","name":"张三","token":"banyan_x","expires":1}`))
+		_, _ = w.Write([]byte(`{"state":"linked","user":"alice","provider":"feishu","name":"张三","token":"banyan_x","expires":1}`))
 	case "/api/v1/auth/login":
 		_, _ = w.Write([]byte(`{"user":"alice","mustChange":false}`))
 	case "/api/v1/auth/whoami":

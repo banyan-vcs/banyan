@@ -406,27 +406,39 @@ func (w *DB) PutLinkTicket(t LinkTicket, ttl time.Duration) (string, error) {
 // TakeLinkTicket hands a parked sign-in out exactly once and deletes the
 // row; ok is false when absent or expired.
 func (w *DB) TakeLinkTicket(id string) (LinkTicket, bool) {
+	t, ok := w.readLinkTicket(id)
+	if ok {
+		_ = w.orm.Where("id = ?", id).Delete(&webLinkTicketRow{}).Error
+	}
+	return t, ok
+}
+
+// PeekLinkTicket reads a parked sign-in without consuming it. What the
+// page is shown leaves the ticket out — that is the caller's choice; the
+// row is read whole.
+func (w *DB) PeekLinkTicket(id string) (LinkTicket, bool) {
+	return w.readLinkTicket(id)
+}
+
+// SweepLinkTickets drops every expired parked sign-in — on boot, the ones
+// nobody came back for.
+func (w *DB) SweepLinkTickets() error {
+	return w.orm.Where("expires_at < ?", unix(time.Now())).Delete(&webLinkTicketRow{}).Error
+}
+
+// readLinkTicket reads a parked sign-in. An expired one is dropped on
+// sight, the way an expired state is, and answers absent.
+func (w *DB) readLinkTicket(id string) (LinkTicket, bool) {
 	var row webLinkTicketRow
-	if err := w.orm.Where("id = ?", id).Take(&row).Error; err != nil || row.ExpiresAt < unix(time.Now()) {
+	if err := w.orm.Where("id = ?", id).Take(&row).Error; err != nil {
+		return LinkTicket{}, false
+	}
+	if row.ExpiresAt < unix(time.Now()) {
 		_ = w.orm.Where("id = ?", id).Delete(&webLinkTicketRow{}).Error
 		return LinkTicket{}, false
 	}
-	_ = w.orm.Where("id = ?", id).Delete(&webLinkTicketRow{}).Error
 	return LinkTicket{
 		ID: row.ID, ProviderID: row.ProviderID, Ticket: row.Ticket, Name: row.Name,
-		SuggestedUsername: row.SuggestedUsername, UsernameTaken: row.UsernameTaken,
-	}, true
-}
-
-// PeekLinkTicket reads a parked sign-in without consuming it — the page's
-// first look, before the person has chosen what to do.
-func (w *DB) PeekLinkTicket(id string) (LinkTicket, bool) {
-	var row webLinkTicketRow
-	if err := w.orm.Where("id = ?", id).Take(&row).Error; err != nil || row.ExpiresAt < unix(time.Now()) {
-		return LinkTicket{}, false
-	}
-	return LinkTicket{
-		ID: row.ID, ProviderID: row.ProviderID, Name: row.Name,
 		SuggestedUsername: row.SuggestedUsername, UsernameTaken: row.UsernameTaken,
 	}, true
 }

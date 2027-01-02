@@ -144,6 +144,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleOAuthStart(w, r, strings.TrimPrefix(pathname, "/api/auth/"))
 	case pathname == "/auth/callback":
 		s.handleOAuthCallback(w, r)
+	case pathname == "/api/link/describe" && r.Method == http.MethodPost:
+		s.handleLinkDescribe(w, r) // the link-account page's first look (docs/web/web-layer.md §2a)
+	case pathname == "/api/link" && r.Method == http.MethodPost:
+		s.handleLinkComplete(w, r) // link an account or create one; success signs the browser in
+	case pathname == "/link-account" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		s.handleLinkAccountPage(w, r)
 	case pathname == "/api/imports" && r.Method == http.MethodPost:
 		s.handleImportCreate(w, r)
 	case pathname == "/api/imports" && r.Method == http.MethodGet:

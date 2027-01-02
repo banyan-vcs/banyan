@@ -367,6 +367,20 @@ type CliSessionResponse struct {
 	User  string `json:"user"`
 }
 
+// CompleteLinkRequest defines model for CompleteLinkRequest.
+type CompleteLinkRequest struct {
+	Action   string `json:"action"`
+	Id       string `json:"id"`
+	Password string `json:"password"`
+	User     string `json:"user"`
+}
+
+// CompleteLinkResponse CompleteLinkResponse names the account signed in, and how — linked to an existing one, or created.
+type CompleteLinkResponse struct {
+	State string `json:"state"`
+	User  string `json:"user"`
+}
+
 // CreateCommitRequest defines model for CreateCommitRequest.
 type CreateCommitRequest struct {
 	// Author Default: banyan <banyan@local>.
@@ -524,6 +538,27 @@ type DeltaRecord struct {
 	Base  string `json:"base"`
 	Delta []byte `json:"delta"`
 	Size  int32  `json:"size"`
+}
+
+// DescribeLinkRequest defines model for DescribeLinkRequest.
+type DescribeLinkRequest struct {
+	Id string `json:"id"`
+}
+
+// DescribeLinkResponse DescribeLinkResponse is what the link-account page shows.
+type DescribeLinkResponse struct {
+	// Name What the provider called the person.
+	Name     string `json:"name"`
+	Provider string `json:"provider"`
+
+	// ProviderLabel The login page's name for the provider.
+	ProviderLabel string `json:"providerLabel"`
+
+	// SuggestedUsername The name a new account would take; empty when the profile offers none.
+	SuggestedUsername string `json:"suggestedUsername"`
+
+	// UsernameTaken True when every name the profile offers is somebody's already: linking is the only way on.
+	UsernameTaken bool `json:"usernameTaken"`
 }
 
 // EffectiveMember EffectiveMember is one row of a repository's resolved membership: direct rows plus the rows inherited from the repository's group.
@@ -1819,6 +1854,12 @@ type CliAuthServicePollCliJSONRequestBody = PollCliRequest
 
 // WebImportServiceCreateImportJSONRequestBody defines body for WebImportServiceCreateImport for application/json ContentType.
 type WebImportServiceCreateImportJSONRequestBody = CreateImportRequest
+
+// SessionServiceCompleteLinkJSONRequestBody defines body for SessionServiceCompleteLink for application/json ContentType.
+type SessionServiceCompleteLinkJSONRequestBody = CompleteLinkRequest
+
+// SessionServiceDescribeLinkJSONRequestBody defines body for SessionServiceDescribeLink for application/json ContentType.
+type SessionServiceDescribeLinkJSONRequestBody = DescribeLinkRequest
 
 // SessionServiceLoginJSONRequestBody defines body for SessionServiceLogin for application/json ContentType.
 type SessionServiceLoginJSONRequestBody = LoginRequest

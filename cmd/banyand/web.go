@@ -78,6 +78,7 @@ func runWeb(o webOptions) {
 		log.Printf("banyand web: session sweep: %v", err)
 	}
 	_ = db.SweepOAuthStates()
+	_ = db.SweepLinkTickets()
 
 	srv := webapp.New(webapp.Options{
 		Gateway:  o.Gateway,

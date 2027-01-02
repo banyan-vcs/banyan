@@ -5,6 +5,7 @@ package webapp
 import (
 	"encoding/json"
 	"io"
+	"mime"
 	"net/http"
 )
 
@@ -28,6 +29,19 @@ func readJSONBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	}
 	if err := json.Unmarshal(raw, v); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad json: " + err.Error()})
+		return false
+	}
+	return true
+}
+
+// requireJSON answers 415 unless the body says it is JSON. A browser form
+// posts urlencoded, multipart or plain text — never JSON — so a JSON body
+// is this origin's own script: on a call that needs no session, that is
+// what keeps another site's page from speaking for the browser.
+func requireJSON(w http.ResponseWriter, r *http.Request) bool {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "want a JSON body"})
 		return false
 	}
 	return true
