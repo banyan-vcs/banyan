@@ -629,10 +629,30 @@ func (c *Config) normalizeAuth() error {
 	if c.Auth.Remote && c.Role != "gateway" {
 		return fmt.Errorf("config: auth.remote is the gateway role's mode (role: %s here); the other roles do not wire it", c.Role)
 	}
-	if c.Auth.Upstream != "" {
-		if c.Auth.Remote {
-			return fmt.Errorf("config: auth.upstream and auth.remote are mutually exclusive")
+	// The sources under auth, each the whole of who the caller is: two
+	// would leave it unsaid which one answers a request. The legacy
+	// auth.gitlab_sso and the auth.oauth list are one source among them —
+	// the token-fronted providers, wired together (cmd/banyand) — and may
+	// stand side by side.
+	var on []string
+	for _, s := range []struct {
+		key string
+		on  bool
+	}{
+		{"auth.remote", c.Auth.Remote},
+		{"auth.upstream", c.Auth.Upstream != ""},
+		{"auth.gitlab_sso", c.Auth.GitLabSSO != ""},
+		{"auth.oauth", len(c.Auth.OAuth) > 0},
+		{"auth.sso", len(c.Auth.SSO) > 0},
+	} {
+		if s.on {
+			on = append(on, s.key)
 		}
+	}
+	if len(on) > 1 && !(len(on) == 2 && on[0] == "auth.gitlab_sso" && on[1] == "auth.oauth") {
+		return fmt.Errorf("config: %s and %s are mutually exclusive", on[0], on[1])
+	}
+	if c.Auth.Upstream != "" {
 		if len(c.Auth.Users) > 0 {
 			return fmt.Errorf("config: auth.upstream and the demo auth.users table are mutually exclusive")
 		}
@@ -642,107 +662,100 @@ func (c *Config) normalizeAuth() error {
 		c.Auth.Upstream = withScheme(c.Auth.Upstream)
 	}
 	if c.Auth.GitLabSSO != "" {
-		if c.Auth.Remote {
-			return fmt.Errorf("config: auth.gitlab_sso and auth.remote are mutually exclusive")
-		}
-		if c.Auth.Upstream != "" {
-			return fmt.Errorf("config: auth.gitlab_sso and auth.upstream are mutually exclusive")
-		}
 		if len(c.Auth.Users) > 0 {
 			return fmt.Errorf("config: auth.gitlab_sso and the demo auth.users table are mutually exclusive")
 		}
 		c.Auth.GitLabSSO = withScheme(strings.TrimRight(c.Auth.GitLabSSO, "/"))
 	}
-	if len(c.Auth.OAuth) > 0 {
-		if c.Auth.Remote {
-			return fmt.Errorf("config: auth.oauth and auth.remote are mutually exclusive")
-		}
-		if c.Auth.Upstream != "" {
-			return fmt.Errorf("config: auth.oauth and auth.upstream are mutually exclusive")
-		}
-		if len(c.Auth.Users) > 0 {
-			return fmt.Errorf("config: auth.oauth and the demo auth.users table are mutually exclusive")
-		}
-		seen := map[string]bool{}
-		for i := range c.Auth.OAuth {
-			p := &c.Auth.OAuth[i]
-			if p.Kind != "gitlab" && p.Kind != "github" {
-				return fmt.Errorf("config: auth.oauth[%d].kind %q: want gitlab|github", i, p.Kind)
-			}
-			if p.ID == "" {
-				p.ID = p.Kind
-			}
-			if seen[p.ID] {
-				return fmt.Errorf("config: auth.oauth: duplicate provider id %q", p.ID)
-			}
-			seen[p.ID] = true
-			if p.URL != "" {
-				p.URL = withScheme(strings.TrimRight(p.URL, "/"))
-			} else if p.Kind == "gitlab" {
-				return fmt.Errorf("config: auth.oauth[%d] (%s): kind gitlab requires url", i, p.ID)
-			}
-		}
+	if err := c.normalizeOAuth(); err != nil {
+		return err
 	}
 	if err := c.normalizeSSO(); err != nil {
 		return err
 	}
-	// Production posture (secure by default): the client-facing roles
-	// refuse to start unauthenticated, the gitaly frontend refuses an
-	// empty token, and the cluster roles refuse to serve their /internal/*
-	// surfaces without the shared token. Dev mode is the explicit opt-out
-	// for local/demo deployments — an open server must be a decision,
-	// never an accident.
-	// The account table counts as a user source when it is durable
-	// (sqlite/mysql/postgres): a fresh one bootstraps its administrator
-	// (docs/gateway/authorization.md §2a). mem does not — its accounts
-	// would vanish with the process. The gateway's remote policy is an
-	// authentication source of its own: it decides against the snapshot
-	// synced from the refs service (§4), and comes up closed until one
-	// arrives.
-	if !c.Dev {
-		if c.Role == "" || c.Role == "all-in-one" || c.Role == "gateway" {
-			durableMeta := c.MetaBackend == "sqlite" || c.MetaBackend == "mysql" || c.MetaBackend == "postgres"
-			if !c.Demo && !durableMeta && !c.Auth.Remote && c.Auth.Upstream == "" && c.Auth.GitLabSSO == "" && len(c.Auth.OAuth) == 0 && len(c.Auth.Users) == 0 {
-				return fmt.Errorf("config: production mode requires authentication (auth.upstream, auth.gitlab_sso, auth.oauth, auth.users, auth.remote on the gateway role — or a durable meta (sqlite/mysql/postgres)/demo: true, whose account table is the user source)")
-			}
+	return c.normalizePosture()
+}
+
+// normalizeOAuth checks the providers under auth.oauth: the kind, an id
+// that defaults to the kind and is the list's alone, and the url a GitLab
+// kind needs. The demo auth.users table is refused beside them — the
+// accounts are the providers'.
+func (c *Config) normalizeOAuth() error {
+	if len(c.Auth.OAuth) == 0 {
+		return nil
+	}
+	if len(c.Auth.Users) > 0 {
+		return fmt.Errorf("config: auth.oauth and the demo auth.users table are mutually exclusive")
+	}
+	seen := map[string]bool{}
+	for i := range c.Auth.OAuth {
+		p := &c.Auth.OAuth[i]
+		if p.Kind != "gitlab" && p.Kind != "github" {
+			return fmt.Errorf("config: auth.oauth[%d].kind %q: want gitlab|github", i, p.Kind)
 		}
-		if c.Gitaly.Listen != "" && c.Gitaly.Token == "" {
-			return fmt.Errorf("config: gitaly.listen requires gitaly.token in production mode; set dev: true for an unauthenticated frontend")
+		if p.ID == "" {
+			p.ID = p.Kind
 		}
-		// The cluster roles' /internal/* surfaces stand behind the same
-		// rule as the gitaly frontend: the shared token (docs/storage/ha.md
-		// §9) is asked of every caller, and a role that serves or dials
-		// those surfaces without one is a deployment mistake, not a mode.
-		if clusterRole(c.Role) && c.InternalToken == "" {
-			return fmt.Errorf("config: production mode requires internal_token on the %s role (the credential the roles share on their /internal/* surfaces, docs/storage/ha.md §9); set dev: true to leave them open", c.Role)
+		if seen[p.ID] {
+			return fmt.Errorf("config: auth.oauth: duplicate provider id %q", p.ID)
 		}
+		seen[p.ID] = true
+		if p.URL != "" {
+			p.URL = withScheme(strings.TrimRight(p.URL, "/"))
+		} else if p.Kind == "gitlab" {
+			return fmt.Errorf("config: auth.oauth[%d] (%s): kind gitlab requires url", i, p.ID)
+		}
+	}
+	return nil
+}
+
+// normalizePosture is the production posture (secure by default): the
+// client-facing roles refuse to start unauthenticated, the gitaly frontend
+// refuses an empty token, and the cluster roles refuse to serve their
+// /internal/* surfaces without the shared token. Dev mode is the explicit
+// opt-out for local/demo deployments — an open server must be a decision,
+// never an accident.
+//
+// The account table counts as a user source when it is durable
+// (sqlite/mysql/postgres): a fresh one bootstraps its administrator
+// (docs/gateway/authorization.md §2a). mem does not — its accounts would
+// vanish with the process. The gateway's remote policy is an
+// authentication source of its own: it decides against the snapshot
+// synced from the refs service (§4), and comes up closed until one
+// arrives.
+func (c *Config) normalizePosture() error {
+	if c.Dev {
+		return nil
+	}
+	if c.Role == "" || c.Role == "all-in-one" || c.Role == "gateway" {
+		durableMeta := c.MetaBackend == "sqlite" || c.MetaBackend == "mysql" || c.MetaBackend == "postgres"
+		if !c.Demo && !durableMeta && !c.Auth.Remote && c.Auth.Upstream == "" && c.Auth.GitLabSSO == "" && len(c.Auth.OAuth) == 0 && len(c.Auth.Users) == 0 {
+			return fmt.Errorf("config: production mode requires authentication (auth.upstream, auth.gitlab_sso, auth.oauth, auth.users, auth.remote on the gateway role — or a durable meta (sqlite/mysql/postgres)/demo: true, whose account table is the user source)")
+		}
+	}
+	if c.Gitaly.Listen != "" && c.Gitaly.Token == "" {
+		return fmt.Errorf("config: gitaly.listen requires gitaly.token in production mode; set dev: true for an unauthenticated frontend")
+	}
+	// The cluster roles' /internal/* surfaces stand behind the same
+	// rule as the gitaly frontend: the shared token (docs/storage/ha.md
+	// §9) is asked of every caller, and a role that serves or dials
+	// those surfaces without one is a deployment mistake, not a mode.
+	if clusterRole(c.Role) && c.InternalToken == "" {
+		return fmt.Errorf("config: production mode requires internal_token on the %s role (the credential the roles share on their /internal/* surfaces, docs/storage/ha.md §9); set dev: true to leave them open", c.Role)
 	}
 	return nil
 }
 
 // normalizeSSO checks the identity providers behind the gateway's sign-in
 // (docs/gateway/authorization.md §8g): they live on the all-in-one role
-// alone, each is the user source to the exclusion of the other modes, and
-// each kind brings what its own sign-in needs.
+// alone, and each kind brings what its own sign-in needs. That no other
+// source stands beside them is normalizeAuth's table's to say.
 func (c *Config) normalizeSSO() error {
 	if len(c.Auth.SSO) == 0 {
 		return nil
 	}
 	if c.Role != "all-in-one" {
 		return fmt.Errorf("config: auth.sso is the all-in-one role's (role: %s here); the other roles keep no account table to bind people to", c.Role)
-	}
-	for _, other := range []struct {
-		key string
-		on  bool
-	}{
-		{"auth.remote", c.Auth.Remote},
-		{"auth.upstream", c.Auth.Upstream != ""},
-		{"auth.gitlab_sso", c.Auth.GitLabSSO != ""},
-		{"auth.oauth", len(c.Auth.OAuth) > 0},
-	} {
-		if other.on {
-			return fmt.Errorf("config: auth.sso and %s are mutually exclusive", other.key)
-		}
 	}
 	seen := map[string]bool{}
 	for i := range c.Auth.SSO {

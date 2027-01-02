@@ -326,6 +326,36 @@ func TestOAuthValidation(t *testing.T) {
 	}
 }
 
+// TestAuthSourcesExcludeEachOther: one source under auth at a time, and
+// the error names the two it found. The legacy auth.gitlab_sso and the
+// auth.oauth list are one source, and may stand side by side.
+func TestAuthSourcesExcludeEachOther(t *testing.T) {
+	const (
+		upstream = "  upstream: http://console.example\n  upstream_secret: s\n"
+		oauth    = "  oauth:\n    - kind: github\n"
+	)
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"upstream beside oauth", "dev: true\nauth:\n" + upstream + oauth, "auth.upstream and auth.oauth are mutually exclusive"},
+		{"upstream beside gitlab_sso", "dev: true\nauth:\n" + upstream + "  gitlab_sso: http://gl\n", "auth.upstream and auth.gitlab_sso are mutually exclusive"},
+		{"remote beside upstream", "dev: true\nrole: gateway\nrefs_addr: http://127.0.0.1:9\nauth:\n  remote: true\n" + upstream, "auth.remote and auth.upstream are mutually exclusive"},
+		{"oauth beside sso", "dev: true\nauth:\n  sso:\n    - kind: wecom\n      corp_id: ww1\n      corp_secret: s\n      agent_id: 7\n" + oauth, "auth.oauth and auth.sso are mutually exclusive"},
+	}
+	for _, c := range cases {
+		_, err := Load([]string{"-config", writeYAML(t, c.body)})
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
+		}
+	}
+	// A GitLab instance beside a GitHub host is one source: it loads.
+	if _, err := Load([]string{"-config", writeYAML(t, "dev: true\nauth:\n  gitlab_sso: http://gl\n"+oauth)}); err != nil {
+		t.Errorf("gitlab_sso beside oauth: %v, want ok", err)
+	}
+}
+
 func TestSSOProviderList(t *testing.T) {
 	path := writeYAML(t, `dev: true
 auth:
