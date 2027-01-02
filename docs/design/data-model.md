@@ -406,6 +406,7 @@ demo 策略 `auth.keys` 的配置钥匙共存（docs/gateway/authorization.md §
 - **数据**：`users(username, password_hash, is_admin, must_change_password, created_at)`（0012 迁移 + 0013 加列）。is_admin 与 must_change_password 走 INTEGER+int 行字段（PG 布尔坑，tokens 表 revoked 同款）；password_hash 存 bcrypt（x/crypto，加密归 auth 包，store 只见 opaque 串）。UserStore 照 MemberStore 先例：独立接口 type-assert、无删除路径——写者只有引导、自助改密与管理员重置，不做用户管理面。upsert by name：改密是原地重写，admin 旗标随行；must_change_password 由管理员重置起立（随机密码须在下一次登录换成自选的，PAT/SSH-key 铸造面在此之前 403），自助改密付清。
 - **识别次序**：表先答、配置表兜底；表内名字配错密码即匿名（不落到同名配置条目）；已验凭证对 60s TTL 缓存（bcrypt ~100ms，web 层每代理调用重发 Basic 头），改密经 CredentialInvalidator 链立即清缓存。
 - **首启**：生产（无配置用户）建 admin + 随机密码只在终端打印一次；`demo: true` 由 internal/demoseed 种 admin/alice/bob（密码 demo）与整套演示世界（§16 组成员、§13 目录时间线两条、merge request 三态、merge-request-only 规则），README 即引导文档，幂等。
+- **名字规则**：`ValidUserName`——非空、无空白、至多 64 字节；谁来写都过这一条（引导、自助、登录建号）。登录时由人自选的名字是它的子集（小写字母、数字、点、下划线、短横线、无连续点，docs/gateway/authorization.md §8g），所以登录不会提出元数据面会拒的名字；配置文件与控制台的账号系统各有自己的规则，不在此列。
 
 ## 19. 外部身份（identities，2027-01-02）
 
@@ -414,6 +415,8 @@ demo 策略 `auth.keys` 的配置钥匙共存（docs/gateway/authorization.md §
 - **数据**：`identities(provider, external_id, username, open_id, display_name, created_at, updated_at)`（0022 迁移），主键 (provider, external_id)。external_id 取提供方对"人"的稳定标识（飞书为 union_id：同一个人在该开发者名下所有应用同一个值）；open_id 是应用内的寻址标识——消息发给它，卡片回调带回来的也是它，所以两处都存。display_name 是上次登录时提供方给的名字。索引 `idx_identities_user(username)`（个人设置页列绑定）、`idx_identities_open(provider, open_id)`（回调寻址）。
 - **读写**：`IdentityStore`，照 UserStore 先例独立接口、消费方 type-assert。Put 是 upsert：再次登录把绑定挪到本次登录的账号与地址，created_at 不动；open_id 变更后旧地址即无人认领（`IdentityByOpenID` 答 ErrIdentityUnknown），空地址对任何查询都不命中。删除幂等，按 (provider, external_id)。绑定本身是插入不是 upsert：`CreateIdentity` 要求两端都是新的——人未绑、账号未持有同 provider 的身份——否则 `ErrIdentityTaken`；`CreateBoundUser` 把建号与第一次绑定写成一次，撞名答 `ErrUserExists`、绑定被占答 `ErrIdentityTaken`，一个失败不留下另一个。唯一索引是这条规则在并发下的保证：两个请求同时过了服务层的检查（票据是无状态的，两个标签页各用一个），表只收一个。
 - **不存什么**：提供方的 access_token、refresh_token 一律不落库——换 code、取用户信息都在一次请求内完成，会话用的是网关签的 banyan 令牌。账号是否存在由 users 表说话，这张表只记绑定。
+
+建号走 §18 账号表的另一道门 `CreateUser`（2027-01-02，docs/gateway/authorization.md §8g）：insert-only，撞名答 `ErrUserExists`。`PutUser` 是 upsert——引导与改密要它原地重写；建号不能用它，两个同时挑了同一个名字的人会落到同一行，所以建号只走 insert-only 的门，撞名的后来者换下一个候选。登录建号时这一步与第一次绑定是同一次写（`CreateBoundUser`），撞名的后来者同样换下一个候选。
 
 ## 20. 通知发件箱（notify_outbox，2027-01-02）
 

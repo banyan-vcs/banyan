@@ -1,9 +1,9 @@
 // Session credentials (docs/gateway/authorization.md §6a): short-lived
 // tokens minted ONLY programmatically — an SSH public-key authentication
-// (the `banyan-auth` exec) or an authenticated web-console approval. No
-// operator-minted permanent PATs on this path: the TTL bounds exposure,
-// the registry keeps revocation, and the CLI refreshes by re-authenticating
-// (SSH silently, the web flow on demand).
+// (the `banyan-auth` exec), an authenticated web-console approval, or the
+// external-identity login (§8g). No operator-minted permanent PATs on this
+// path: the TTL bounds exposure, the registry keeps revocation, and the
+// CLI refreshes by re-authenticating (SSH silently, the web flow on demand).
 package auth
 
 import (
@@ -27,19 +27,26 @@ const SessionTTL = 12 * time.Hour
 // expired rows (sessions mint on every re-auth; without a sweep the table
 // grows forever).
 func MintSession(ctx context.Context, tokens meta.TokenRegistry, user string, ttl time.Duration, now time.Time, label string) (string, meta.TokenInfo, error) {
+	return MintSessionAs(ctx, tokens, user, meta.ScopeWrite, ttl, now, "cli-session", label)
+}
+
+// MintSessionAs is MintSession with the scope and the token name spelled
+// out: the external-identity login mints "web-session:<provider>" at the
+// scope of the account it signed in — an administrator's session
+// administers, anyone else's writes.
+func MintSessionAs(ctx context.Context, tokens meta.TokenRegistry, user, scope string, ttl time.Duration, now time.Time, name, label string) (string, meta.TokenInfo, error) {
 	plain, err := meta.NewTokenPlaintext()
 	if err != nil {
 		return "", meta.TokenInfo{}, err
 	}
-	name := "cli-session"
 	if l := sanitizeLabel(label); l != "" {
-		name = "cli-session:" + l
+		name += ":" + l
 	}
 	info := meta.TokenInfo{
 		Hash:    tokenid.Hash(plain),
 		User:    user,
 		Name:    name,
-		Scope:   meta.ScopeWrite,
+		Scope:   scope,
 		Expires: now.Add(ttl).Unix(),
 		Created: now.Unix(),
 	}

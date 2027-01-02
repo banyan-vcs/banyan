@@ -454,6 +454,43 @@ type CreateRepoResponse struct {
 	Parent string `json:"parent"`
 }
 
+// CreateSsoSessionRequest defines model for CreateSsoSessionRequest.
+type CreateSsoSessionRequest struct {
+	Code         *string `json:"code,omitempty"`
+	CodeVerifier *string `json:"codeVerifier,omitempty"`
+
+	// Link True for a binding round trip (docs/web/web-layer.md §2a): the caller is an account already, so a person no account is bound to is answered pending with a ticket — `auto_register` does not make them an account.
+	Link        bool    `json:"link"`
+	Provider    string  `json:"provider"`
+	RedirectUri *string `json:"redirectUri,omitempty"`
+	Ticket      *string `json:"ticket,omitempty"`
+
+	// Username The new account's name, when it is the caller's choice: lower-case letters, digits, dot, underscore or dash — 1 to 64 bytes, not starting or ending with a dot or dash, no dot pair.
+	Username *string `json:"username,omitempty"`
+}
+
+// CreateSsoSessionResponse CreateSsoSessionResponse answers one sign-in. `state` is linked (a session for the account the person is bound to), created (a new account and its session), or pending (nobody is bound: `ticket` names the person for the link-or-create call, `suggestedUsername` is the name a new account would take). The token's plaintext appears here only.
+type CreateSsoSessionResponse struct {
+	// Expires Unix seconds.
+	Expires int64 `json:"expires"`
+
+	// Name What the provider called the person.
+	Name              string `json:"name"`
+	Provider          string `json:"provider"`
+	State             string `json:"state"`
+	SuggestedUsername string `json:"suggestedUsername"`
+
+	// Ticket Names the person for ten minutes; not a credential.
+	Ticket string `json:"ticket"`
+	Token  string `json:"token"`
+
+	// User The account the session is for; empty when pending.
+	User string `json:"user"`
+
+	// UsernameTaken True when every name the profile offers is somebody's already: binding an account is the only way on.
+	UsernameTaken bool `json:"usernameTaken"`
+}
+
 // CreateTokenRequest defines model for CreateTokenRequest.
 type CreateTokenRequest struct {
 	// ExpiresDays Lifetime in days; 0 means the token never expires.
@@ -698,6 +735,24 @@ type ImportRepoResponse struct {
 // ImportStatus ImportStatus is where an import job stands.
 type ImportStatus string
 
+// LinkSsoIdentityRequest defines model for LinkSsoIdentityRequest.
+type LinkSsoIdentityRequest struct {
+	Password string `json:"password"`
+	Provider string `json:"provider"`
+	Ticket   string `json:"ticket"`
+	User     string `json:"user"`
+}
+
+// LinkSsoIdentityResponse defines model for LinkSsoIdentityResponse.
+type LinkSsoIdentityResponse struct {
+	// Expires Unix seconds.
+	Expires  int64  `json:"expires"`
+	Name     string `json:"name"`
+	Provider string `json:"provider"`
+	Token    string `json:"token"`
+	User     string `json:"user"`
+}
+
 // ListAllMergeRequestsResponse defines model for ListAllMergeRequestsResponse.
 type ListAllMergeRequestsResponse struct {
 	MergeRequests []MergeRequestInfo `json:"merge_requests"`
@@ -772,6 +827,11 @@ type ListReposResponse struct {
 // ListSshKeysResponse defines model for ListSshKeysResponse.
 type ListSshKeysResponse struct {
 	Keys []SshKey `json:"keys"`
+}
+
+// ListSsoProvidersResponse The configured identity providers, in order; empty when login by provider is off.
+type ListSsoProvidersResponse struct {
+	Providers []SsoProvider `json:"providers"`
 }
 
 // ListSubtreeRulesResponse defines model for ListSubtreeRulesResponse.
@@ -1409,6 +1469,40 @@ type SshKey struct {
 	User string `json:"user"`
 }
 
+// SsoIdentity SsoIdentity is one binding between an account and an external identity provider (docs/gateway/authorization.md §8g).
+type SsoIdentity struct {
+	// LinkedAt Unix seconds.
+	LinkedAt int64 `json:"linkedAt"`
+
+	// Name What the provider called the person at the last login.
+	Name     string `json:"name"`
+	Provider string `json:"provider"`
+}
+
+// SsoProvider SsoProvider is one external identity provider the login accepts (docs/gateway/authorization.md §8g): enough to send a browser to its authorize page, and nothing secret.
+type SsoProvider struct {
+	// AuthorizeUrl The provider's authorization endpoint.
+	AuthorizeUrl string `json:"authorizeUrl"`
+
+	// AutoRegister True when a first login creates an account instead of pausing for one.
+	AutoRegister bool `json:"autoRegister"`
+
+	// ClientId The client id the authorization request carries.
+	ClientId string `json:"clientId"`
+
+	// Id Stable id, unique among the configured providers.
+	Id string `json:"id"`
+
+	// Kind feishu.
+	Kind string `json:"kind"`
+
+	// Label Display name; empty means the client picks one for the kind.
+	Label string `json:"label"`
+
+	// Scopes The extra scopes the authorization request asks for, space-separated.
+	Scopes string `json:"scopes"`
+}
+
 // SubmitMergeRequestReviewRequest defines model for SubmitMergeRequestReviewRequest.
 type SubmitMergeRequestReviewRequest struct {
 	Body *string `json:"body,omitempty"`
@@ -1513,6 +1607,11 @@ type TreeEntry struct {
 	Type EntryType `json:"type"`
 }
 
+// UnlinkSsoIdentityResponse defines model for UnlinkSsoIdentityResponse.
+type UnlinkSsoIdentityResponse struct {
+	Unlinked bool `json:"unlinked"`
+}
+
 // UpdateRefRequest defines model for UpdateRefRequest.
 type UpdateRefRequest struct {
 	// Force Said for two writes: a deletion of the repository's default branch, and a rewrite or a deletion on a branch under a rule. Without it the first is refused whatever the caller's rank; the second is refused for everyone the rule lets through, administrators included.
@@ -1548,8 +1647,10 @@ type WebProfile string
 
 // WhoamiResponse WhoamiResponse is the caller's identity on the gateway tier.
 type WhoamiResponse struct {
-	MustChange bool   `json:"mustChange"`
-	User       string `json:"user"`
+	// Identities The external identities bound to the account; empty when there are none.
+	Identities []SsoIdentity `json:"identities"`
+	MustChange bool          `json:"mustChange"`
+	User       string        `json:"user"`
 }
 
 // CliAuthServicePollCliLegacyParams defines parameters for CliAuthServicePollCliLegacy.
@@ -1733,6 +1834,12 @@ type AuthServiceResetPasswordJSONRequestBody = ResetPasswordRequest
 
 // AuthServiceAddSshKeyJSONRequestBody defines body for AuthServiceAddSshKey for application/json ContentType.
 type AuthServiceAddSshKeyJSONRequestBody = AddSshKeyRequest
+
+// AuthServiceLinkSsoIdentityJSONRequestBody defines body for AuthServiceLinkSsoIdentity for application/json ContentType.
+type AuthServiceLinkSsoIdentityJSONRequestBody = LinkSsoIdentityRequest
+
+// AuthServiceCreateSsoSessionJSONRequestBody defines body for AuthServiceCreateSsoSession for application/json ContentType.
+type AuthServiceCreateSsoSessionJSONRequestBody = CreateSsoSessionRequest
 
 // AuthServiceCreateTokenJSONRequestBody defines body for AuthServiceCreateToken for application/json ContentType.
 type AuthServiceCreateTokenJSONRequestBody = CreateTokenRequest

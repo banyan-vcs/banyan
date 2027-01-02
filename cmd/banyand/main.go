@@ -257,13 +257,14 @@ func runAllInOne(ctx context.Context, cfg *config.Config) {
 		svc = decorateAuth(svc, ms)
 		gw.Auth = svc
 		api.Auth = svc
-	case staticPolicy(cfg) != nil || (!cfg.Dev && metaUserStore(ms)):
+	case staticPolicy(cfg) != nil || (!cfg.Dev && metaUserStore(ms)) || len(cfg.Auth.SSO) > 0:
 		// The static branch now also serves deployments with NO config
 		// users: the metadata-plane account table is the user source, and a
 		// fresh one bootstraps its administrator (generated password, once,
 		// on the terminal). Dev mode keeps its nil-means-open semantics —
 		// a durable meta store alone must not turn -dev into an
-		// authenticated deployment.
+		// authenticated deployment. The identity-provider sign-in lands
+		// here too: it binds people to the account table's accounts.
 		policy := staticPolicy(cfg)
 		if policy == nil {
 			policy = &auth.StaticPolicy{}
@@ -303,6 +304,9 @@ func runAllInOne(ctx context.Context, cfg *config.Config) {
 		api.Auth = svc
 		log.Printf("auth: enabled (%d users, %d admins)",
 			len(policy.Users), len(policy.Admins))
+		if len(cfg.Auth.SSO) > 0 {
+			api.SSO = wireSSO(cfg, ms)
+		}
 	}
 	gw.Register(mux)
 	api.Register(mux)

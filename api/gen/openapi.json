@@ -35,7 +35,7 @@
       "name": "Admin"
     },
     {
-      "description": "Accounts, tokens, SSH keys and avatars.",
+      "description": "Accounts, tokens, SSH keys, avatars and sign-in through an identity provider.",
       "name": "Auth"
     },
     {
@@ -1024,6 +1024,280 @@
           }
         ],
         "summary": "Add one SSH public key for the caller.",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
+    "/api/v1/auth/sso/identities": {
+      "post": {
+        "operationId": "AuthService_LinkSsoIdentity",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkSsoIdentityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkSsoIdentityResponse"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SSO_TICKET: the ticket is invalid or expired."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "INVALID_CREDENTIALS: the caller proved nothing, or not control of that account."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "CONFLICT_SSO_LINKED: the person is bound to another account, or this account already holds an identity of that provider."
+          },
+          "501": {
+            "description": "NO_SSO: this deployment signs nobody in through a provider."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Bind the person a ticket names to an account the caller proves control of, and answer that account's session. Anonymous by design: the proof is a session naming its own user, or the password in the body.",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
+    "/api/v1/auth/sso/identities/{provider}": {
+      "delete": {
+        "operationId": "AuthService_UnlinkSsoIdentity",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnlinkSsoIdentityResponse"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "401": {
+            "description": "Unauthenticated. The body is text/plain and the response carries a WWW-Authenticate: Basic challenge."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "FORBIDDEN: the credential lacks the rank this write needs, or a branch rule fences the target."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "NOT_FOUND: the caller holds no identity of that provider."
+          },
+          "501": {
+            "description": "NO_SSO: this deployment signs nobody in through a provider."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "Drop the caller's bindings to one provider. 404 when there are none.",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
+    "/api/v1/auth/sso/providers": {
+      "get": {
+        "operationId": "AuthService_ListSsoProviders",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListSsoProvidersResponse"
+                }
+              }
+            },
+            "description": "The configured identity providers, in order; empty when login by provider is off."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "The identity providers the login accepts. Anonymous: the login page asks before anyone holds a credential. A deployment with none answers an empty list.",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "x-banyan-tier": "gateway"
+    },
+    "/api/v1/auth/sso/session": {
+      "post": {
+        "operationId": "AuthService_CreateSsoSession",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSsoSessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateSsoSessionResponse"
+                }
+              }
+            },
+            "description": "CreateSsoSessionResponse answers one sign-in. `state` is linked (a session for the account the person is bound to), created (a new account and its session), or pending (nobody is bound: `ticket` names the person for the link-or-create call, `suggestedUsername` is the name a new account would take). The token's plaintext appears here only."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SSO_TICKET: the ticket is invalid or expired, or names another provider."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SSO_DENIED: the provider refused the code, or named nobody."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "CONFLICT_SSO_NAME: the user name is taken. CONFLICT_SSO_LINKED: the person was bound since the ticket was issued."
+          },
+          "501": {
+            "description": "NO_SSO: this deployment signs nobody in through a provider."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "SSO_UNAVAILABLE: the provider did not answer; try again."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unexpected error."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Sign in through an identity provider. The code the provider answered becomes the person behind it: bound already, the account gets a session; not bound, the answer is a ticket for the link-or-create call — unless the provider creates accounts at first login. A deployment without the account table or the token registry answers 501 NO_SSO.",
         "tags": [
           "Auth"
         ]
@@ -6343,6 +6617,88 @@
         ],
         "type": "object"
       },
+      "CreateSsoSessionRequest": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "codeVerifier": {
+            "type": "string"
+          },
+          "link": {
+            "description": "True for a binding round trip (docs/web/web-layer.md §2a): the caller is an account already, so a person no account is bound to is answered pending with a ticket — `auto_register` does not make them an account.",
+            "type": "boolean"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "redirectUri": {
+            "type": "string"
+          },
+          "ticket": {
+            "type": "string"
+          },
+          "username": {
+            "description": "The new account's name, when it is the caller's choice: lower-case letters, digits, dot, underscore or dash — 1 to 64 bytes, not starting or ending with a dot or dash, no dot pair.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "link"
+        ],
+        "type": "object"
+      },
+      "CreateSsoSessionResponse": {
+        "description": "CreateSsoSessionResponse answers one sign-in. `state` is linked (a session for the account the person is bound to), created (a new account and its session), or pending (nobody is bound: `ticket` names the person for the link-or-create call, `suggestedUsername` is the name a new account would take). The token's plaintext appears here only.",
+        "properties": {
+          "expires": {
+            "description": "Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "What the provider called the person.",
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "suggestedUsername": {
+            "type": "string"
+          },
+          "ticket": {
+            "description": "Names the person for ten minutes; not a credential.",
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "user": {
+            "description": "The account the session is for; empty when pending.",
+            "type": "string"
+          },
+          "usernameTaken": {
+            "description": "True when every name the profile offers is somebody's already: binding an account is the only way on.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "state",
+          "provider",
+          "user",
+          "token",
+          "expires",
+          "ticket",
+          "name",
+          "suggestedUsername",
+          "usernameTaken"
+        ],
+        "type": "object"
+      },
       "CreateTokenRequest": {
         "properties": {
           "expires_days": {
@@ -6894,6 +7250,58 @@
         ],
         "type": "string"
       },
+      "LinkSsoIdentityRequest": {
+        "properties": {
+          "password": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "ticket": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "ticket",
+          "user",
+          "password"
+        ],
+        "type": "object"
+      },
+      "LinkSsoIdentityResponse": {
+        "properties": {
+          "expires": {
+            "description": "Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user",
+          "provider",
+          "name",
+          "token",
+          "expires"
+        ],
+        "type": "object"
+      },
       "ListAllMergeRequestsResponse": {
         "properties": {
           "merge_requests": {
@@ -7106,6 +7514,21 @@
         },
         "required": [
           "keys"
+        ],
+        "type": "object"
+      },
+      "ListSsoProvidersResponse": {
+        "description": "The configured identity providers, in order; empty when login by provider is off.",
+        "properties": {
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/SsoProvider"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "providers"
         ],
         "type": "object"
       },
@@ -8556,6 +8979,72 @@
         ],
         "type": "object"
       },
+      "SsoIdentity": {
+        "description": "SsoIdentity is one binding between an account and an external identity provider (docs/gateway/authorization.md §8g).",
+        "properties": {
+          "linkedAt": {
+            "description": "Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "What the provider called the person at the last login.",
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "name",
+          "linkedAt"
+        ],
+        "type": "object"
+      },
+      "SsoProvider": {
+        "description": "SsoProvider is one external identity provider the login accepts (docs/gateway/authorization.md §8g): enough to send a browser to its authorize page, and nothing secret.",
+        "properties": {
+          "authorizeUrl": {
+            "description": "The provider's authorization endpoint.",
+            "type": "string"
+          },
+          "autoRegister": {
+            "description": "True when a first login creates an account instead of pausing for one.",
+            "type": "boolean"
+          },
+          "clientId": {
+            "description": "The client id the authorization request carries.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Stable id, unique among the configured providers.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "feishu.",
+            "type": "string"
+          },
+          "label": {
+            "description": "Display name; empty means the client picks one for the kind.",
+            "type": "string"
+          },
+          "scopes": {
+            "description": "The extra scopes the authorization request asks for, space-separated.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "label",
+          "authorizeUrl",
+          "clientId",
+          "scopes",
+          "autoRegister"
+        ],
+        "type": "object"
+      },
       "SubmitMergeRequestReviewRequest": {
         "properties": {
           "body": {
@@ -8799,6 +9288,17 @@
         ],
         "type": "object"
       },
+      "UnlinkSsoIdentityResponse": {
+        "properties": {
+          "unlinked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "unlinked"
+        ],
+        "type": "object"
+      },
       "UpdateRefRequest": {
         "properties": {
           "force": {
@@ -8871,6 +9371,13 @@
       "WhoamiResponse": {
         "description": "WhoamiResponse is the caller's identity on the gateway tier.",
         "properties": {
+          "identities": {
+            "description": "The external identities bound to the account; empty when there are none.",
+            "items": {
+              "$ref": "#/components/schemas/SsoIdentity"
+            },
+            "type": "array"
+          },
           "mustChange": {
             "type": "boolean"
           },
@@ -8880,7 +9387,8 @@
         },
         "required": [
           "user",
-          "mustChange"
+          "mustChange",
+          "identities"
         ],
         "type": "object"
       }

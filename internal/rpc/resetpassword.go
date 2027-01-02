@@ -82,7 +82,24 @@ func (s *Server) handleWhoami(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"user": id.User, "mustChange": s.mustChangeOf(r, id.User)})
+	out := map[string]any{"user": id.User, "mustChange": s.mustChangeOf(r, id.User)}
+	// The account's external identities ride along
+	// (docs/gateway/authorization.md §8g): the profile page lists them, and
+	// an account without the binding table — or without any — answers an
+	// empty list.
+	var identities []map[string]any
+	if is, ok := s.Meta.(meta.IdentityStore); ok {
+		ids, err := is.IdentitiesByUser(r.Context(), id.User)
+		if err != nil {
+			writeInternalErr(w, err)
+			return
+		}
+		for _, bid := range ids {
+			identities = append(identities, map[string]any{"provider": bid.Provider, "name": bid.Name, "linkedAt": bid.Created})
+		}
+	}
+	out["identities"] = nonNil(identities)
+	writeJSON(w, http.StatusOK, out)
 }
 
 // mustChangeOf answers whether the table account still owes a self-chosen

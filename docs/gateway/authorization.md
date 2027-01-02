@@ -576,3 +576,55 @@ owner 与服务管理员（`requireRepoOwner`），读要在这座仓里有份�
 被问；没有规则的子树分支仍由开关管。放行的回滚落地后重置织入家族，与开关同一条
 路。测试 T163（判定函数，表驱动）、T164（真 git 与 API 上的推进与删除）、T165
 （回滚）与 T166（沿链叠加，含子仓的回滚）。
+
+## 8g. 外部身份登录：飞书（2027-01-02，docs/design/data-model.md §19）
+
+GitLab/GitHub 那一套是 token 透传——网关拿凭证回提供方问"是谁"。飞书的用户
+token 两小时过期、长 1~2 KB，装不进会话的凭证位，也不该存。所以这一类登录换
+骨架：**提供方担保的人 → 账号表里的账号 → 网关签发的 banyan 会话令牌**。调用方
+只代持这个令牌，`/cli-auth`、PAT、git 通道零改动。
+
+- **配置**：`auth.sso` 列表，每项一个应用——`kind: feishu`、`app_id`、
+  `app_secret` 必填；`base_url` 缺省 open.feishu.cn，Lark 租户填
+  open.larksuite.com；`label`、`scopes`、`auto_register`、`username_from`
+  可选。id 缺省取 kind、重复拒绝。只在一体化角色生效（集群网关没有账号表可
+  绑），与 remote/upstream/gitlab_sso/oauth 互斥，可与 `auth.users` 并存。
+  配置了它，进程就落在账号表那条分支上——哪怕 `-dev` 下没有配置用户。
+  `Describe()` 只报 provider 个数。
+- **换人**：`internal/sso`。调用方把浏览器送到提供方授权页后拿回 code，调
+  `POST /api/v1/auth/sso/session`；网关以 code 换用户 token、读一次用户信息，
+  token 随即丢弃。人的稳定标识取 union_id（同一开发者名下各应用相同；没有
+  就退到 open_id），open_id 另存——消息发给它，卡片回调带回来的也是它。
+- **三条出路**：已绑定 → 签会话（绑定挪到本次的地址与名字）；未绑定且
+  `auto_register` → 用档案里的名字建号再签会话；其余 → 答一张 10 分钟的
+  **票据**（HMAC，密钥是应用的 app_secret，内容是提供方担保的人）与建议
+  用户名，调用方据此出「关联账号」页。建号时撞上已有账号不建、换下一个候选，
+  绝不合进已有账号。
+- **建号**：`users` 表的 insert-only 门 `CreateUser`——同一瞬间两个人挑了
+  同一个名字，后来者 409 `CONFLICT_SSO_NAME`，绝不共享账号。新账号的密码是
+  随机值、明文即弃：本人经提供方登录，要密码走管理员重置（§2a）。用户名
+  候选依次是 user_id、邮箱与企业邮箱 `@` 前的部分、ASCII 名字与 en_name、
+  open_id（`username_from` 可把 email 或 name 提到最前）；配置文件里的账号名
+  与已有的账号名都算被占。本人在页上挑的名字走同一条规则：小写字母、数字、
+  点、下划线、短横线，首尾不加点或短横线、没有连续的点——名字是自己起的，
+  不能把聊天客户端会当成标记的字符带进去。
+- **绑定与解绑**：`POST /api/v1/auth/sso/identities {provider, ticket, user,
+  password}` 匿名可调，要证明对账号的控制——密码对，或带着已是该用户且
+  **write 域**的会话（它要签一张会话，read 凭证不是证明，与 `/cli-session`
+  同一条规矩）。绑定趟从个人页发起时，web 层把 code 交给 `POST …/session`
+  带 `link: true`：网关只答票据，`auto_register` 不在这一趟建号——否则人会
+  得到一个自己的新账号，发起的那个账号反而永远绑不上。人已绑到别的账号、或该账号已持有同一提供方的身份，答 409
+  `CONFLICT_SSO_LINKED`。`DELETE /api/v1/auth/sso/identities/{provider}` 解
+  自己的绑定（同样 write 域），没有答 404。
+- **会话**：`auth.MintSessionAs`（`MintSession` 是它 write 域的薄封装），名字
+  `web-session:<provider>`，域跟随账号——`is_admin` 的账号与配置文件
+  `auth.admins` 点名的账号拿到 admin 域（与密码登录同一判法），其余 write；
+  12 小时，令牌表里可按名吊销。`whoami` 自此带 `identities[]`。
+- **码表**：`SSO_DENIED`（401，提供方拒了 code、没说出人，或档案里的标识长过
+  了账号面的列）、`SSO_UNAVAILABLE`（502，提供方没答或限流，可重试）、
+  `SSO_TICKET`（400，票据无效、过期或不是这个 provider 的）、
+  `CONFLICT_SSO_NAME` 与 `CONFLICT_SSO_LINKED`（409，CLI 退出码 1）、`NO_SSO`
+  （501，没配或元数据面缺表）；其余是 500 `INTERNAL` 的一句话，存储失败的
+  原文只进日志（这些调用匿名可打）。`GET /api/v1/auth/sso/providers` 匿名
+  列 provider（id、kind、授权页地址、client_id、scopes），不含密钥。测试
+  T280–T282。

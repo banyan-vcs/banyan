@@ -326,6 +326,74 @@ func TestOAuthValidation(t *testing.T) {
 	}
 }
 
+func TestSSOProviderList(t *testing.T) {
+	path := writeYAML(t, `dev: true
+auth:
+  sso:
+    - kind: feishu
+      app_id: cli_1
+      app_secret: s-1
+      base_url: "https://open.larksuite.com/"
+      scopes: [contact:user.email:readonly]
+      auto_register: true
+      username_from: email
+    - id: corp
+      kind: feishu
+      app_id: cli_2
+      app_secret: s-2
+`)
+	cfg, err := Load([]string{"-config", path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Auth.SSO) != 2 {
+		t.Fatalf("providers = %+v", cfg.Auth.SSO)
+	}
+	p := cfg.Auth.SSO[0]
+	// The id defaults to the kind; the base's trailing slash is trimmed.
+	if p.ID != "feishu" || p.Kind != "feishu" || p.AppID != "cli_1" || p.BaseURL != "https://open.larksuite.com" ||
+		!p.AutoRegister || p.UsernameFrom != "email" || len(p.Scopes) != 1 {
+		t.Fatalf("first provider = %+v", p)
+	}
+	if q := cfg.Auth.SSO[1]; q.ID != "corp" || q.BaseURL != "" || q.AutoRegister || q.UsernameFrom != "" {
+		t.Fatalf("second provider = %+v", q)
+	}
+	// The startup line counts the providers and keeps the secrets out.
+	if d := cfg.Describe(); !strings.Contains(d, "sso=2") || strings.Contains(d, "s-1") {
+		t.Fatalf("Describe() = %s", d)
+	}
+}
+
+func TestSSOValidation(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"bad kind", "dev: true\nauth:\n  sso:\n    - kind: wecom\n", "want feishu"},
+		{"missing secret", "dev: true\nauth:\n  sso:\n    - kind: feishu\n      app_id: cli_1\n", "app_id and app_secret required"},
+		{"duplicate id", "dev: true\nauth:\n  sso:\n    - id: feishu\n      kind: feishu\n      app_id: cli_1\n      app_secret: s\n    - kind: feishu\n      app_id: cli_2\n      app_secret: s\n", "duplicate provider id"},
+		{"bad base_url", "dev: true\nauth:\n  sso:\n    - kind: feishu\n      app_id: cli_1\n      app_secret: s\n      base_url: open.feishu.cn\n", "http(s) origin"},
+		{"bad username_from", "dev: true\nauth:\n  sso:\n    - kind: feishu\n      app_id: cli_1\n      app_secret: s\n      username_from: open_id\n", "want user_id|name|email"},
+		{"oauth conflict", "dev: true\nauth:\n  sso:\n    - kind: feishu\n      app_id: cli_1\n      app_secret: s\n  oauth:\n    - kind: github\n", "mutually exclusive"},
+		{"gitlab_sso conflict", "dev: true\nauth:\n  sso:\n    - kind: feishu\n      app_id: cli_1\n      app_secret: s\n  gitlab_sso: http://gl\n", "mutually exclusive"},
+		{"gateway role", "dev: true\nrole: gateway\nrefs_addr: http://127.0.0.1:9\nauth:\n  sso:\n    - kind: feishu\n      app_id: cli_1\n      app_secret: s\n", "all-in-one role's"},
+	}
+	for _, c := range cases {
+		path := writeYAML(t, c.body)
+		_, err := Load([]string{"-config", path})
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("%s: err = %v, want %q", c.name, err, c.want)
+		}
+	}
+	// Config-file accounts may sit beside the providers: binding one is
+	// what the link page offers.
+	path := writeYAML(t, "dev: true\nauth:\n  users:\n    alice: demo\n  sso:\n    - kind: feishu\n      app_id: cli_1\n      app_secret: s\n")
+	if _, err := Load([]string{"-config", path}); err != nil {
+		t.Fatalf("users beside sso: %v", err)
+	}
+}
+
 func TestSpoolDir(t *testing.T) {
 	if cfg, err := Load([]string{"-dev"}); err != nil || cfg.SpoolDir != "" {
 		t.Fatalf("default spool dir = %q (%v), want the system temporary directory", cfg.SpoolDir, err)
@@ -389,6 +457,22 @@ func TestChunkSettings(t *testing.T) {
 		path = writeYAML(t, "dev: true\nchunk_budget_bytes: "+bad+"\n")
 		if _, err = Load([]string{"-config", path}); err == nil || !strings.Contains(err.Error(), "chunk_budget_bytes") {
 			t.Fatalf("chunk_budget_bytes %s must be refused by name, got %v", bad, err)
+		}
+	}
+}
+
+// TestIsHTTPURL: an origin or an endpoint is an http(s) address with
+// something past the scheme — one character of host is something, the
+// bare scheme is nothing.
+func TestIsHTTPURL(t *testing.T) {
+	for _, s := range []string{"http://x", "https://open.feishu.cn", "https://x.y/hook?k=1"} {
+		if !isHTTPURL(s) {
+			t.Errorf("isHTTPURL(%q) = false, want true", s)
+		}
+	}
+	for _, s := range []string{"", "http://", "https://", "open.feishu.cn", "ftp://x"} {
+		if isHTTPURL(s) {
+			t.Errorf("isHTTPURL(%q) = true, want false", s)
 		}
 	}
 }

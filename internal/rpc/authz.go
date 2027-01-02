@@ -60,11 +60,19 @@ func (s *Server) requireWriteRank(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	id := s.Auth.Identify(r)
-	if id.Anonymous() || (id.Scope != "" && meta.ScopeRank(id.Scope) < meta.ScopeRank(meta.ScopeWrite)) {
+	if id.Anonymous() || !writeRank(id) {
 		writeErr(w, http.StatusForbidden, "FORBIDDEN", "write-rank credential required")
 		return false
 	}
 	return true
+}
+
+// writeRank answers whether an already identified caller holds write rank:
+// unscoped (a password login, the console's service identity) or scoped at
+// write and above. The callers that already hold the identity ask this
+// instead of identifying the request a second time.
+func writeRank(id auth.Identity) bool {
+	return id.Scope == "" || meta.ScopeRank(id.Scope) >= meta.ScopeRank(meta.ScopeWrite)
 }
 
 // requireRepoOwner gates the writes that are the repository owner's — its

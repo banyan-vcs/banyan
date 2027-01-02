@@ -111,7 +111,11 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 | 协议能力广播 | `GET /api/v1/proto` | — | **已落地**（2026-11-15；`{"proto":2,"features":[...],"ssh":...,"web":...}`——登录路径地址随能力广播，匿名可读（login 本身需要它）；客户端缓存于 `.banyan/server.json`；404=proto 1。docs/client/cli.md §4.4） |
 | CLI 短时会话铸造 | `POST /api/v1/auth/cli-session` | auth.MintSession | **已落地**（2026-11-15，docs/gateway/authorization.md §8a：登录身份 → 为自己铸 12h/write 会话，明文只出现一次；web 控制台 /cli-auth 批准流的调用方。body 可选 `{"label":"<device>"}` 命名设备（吊销可定向）；**write 域才可铸造**——read 凭证 403） |
 | 管理员密码重置 | `POST /api/v1/auth/reset-password {user}` | UserStore + auth | **已落地**（2026-11-21，authorization.md §2a：admin 重置表账号，随机密码**明文只在响应出现一次**、旧密码立即失效、must_change 起立——PAT/SSH-key 铸造面 403 直至自助改密；CLI 面 `banyan user reset-password`） |
-| 身份自查 | `GET /api/v1/auth/whoami` | Identify + UserStore | **已落地**（2026-11-21：`{user, mustChange}`——web 层 /api/session 折进此位，管理员重置落在已登录浏览器的下一次会话刷新上；没有鉴权服务的服务器答 501 `AUTH_DISABLED`——CLI 取提交作者时会问它，那里原先是 nil 解引用、被兜成 500；`tokens`、`ssh-keys`、`password` 三个自助面是同一处解引用，2026-12-05 起同答 501，四个端点共用一道门 `requireIdentity`（T144）） |
+| 身份自查 | `GET /api/v1/auth/whoami` | Identify + UserStore | **已落地**（2026-11-21：`{user, mustChange}`——web 层 /api/session 折进此位，管理员重置落在已登录浏览器的下一次会话刷新上；没有鉴权服务的服务器答 501 `AUTH_DISABLED`——CLI 取提交作者时会问它，那里原先是 nil 解引用、被兜成 500；`tokens`、`ssh-keys`、`password` 三个自助面是同一处解引用，2026-12-05 起同答 501，四个端点共用一道门 `requireIdentity`（T144）；2027-01-02 起带 `identities[]`——账号绑定的外部身份，没有即空表（§8g）） |
+| 外部身份 provider 列表 | `GET /api/v1/auth/sso/providers` | sso.Service | **已落地**（2027-01-02，authorization.md §8g：匿名；答 `{providers:[{id, kind, label, authorizeUrl, clientId, scopes, autoRegister}]}`，不含密钥；没配答空表） |
+| 飞书登录换会话 | `POST /api/v1/auth/sso/session` | sso.Service.Login / Create | **已落地**（2027-01-02，§8g：匿名；body `{provider, code, redirectUri?, codeVerifier?}` 或 `{provider, ticket, username?}`。答 `{state: linked\|created\|pending, provider, user, token, expires, ticket, name, suggestedUsername, usernameTaken}`——已绑定签 12h 会话；未绑定时带 `auto_register` 直接建号，否则答 10 分钟票据。提供方拒 401 `SSO_DENIED`、不答 502 `SSO_UNAVAILABLE`、票据坏 400 `SSO_TICKET`、撞名 409 `CONFLICT_SSO_NAME`、票据期间已被绑 409 `CONFLICT_SSO_LINKED`；没配或元数据面缺表 501 `NO_SSO`） |
+| 绑定外部身份 | `POST /api/v1/auth/sso/identities` | sso.Service.Link | **已落地**（2027-01-02，§8g：匿名可调，证明对账号的控制——body 带 `password`，或带该用户 write 域的会话（read 凭证 403）；人已属他人 409 `CONFLICT_SSO_LINKED`，凭证不对 401 `INVALID_CREDENTIALS`；成功答该账号的会话） |
+| 解绑外部身份 | `DELETE /api/v1/auth/sso/identities/{provider}` | sso.Service.Unlink | **已落地**（2027-01-02，§8g：write 域；解掉自己全部该 provider 的绑定，没有 404 `NOT_FOUND`） |
 | commit | `POST /api/v1/commit` | Commit.Create | **已落地**（2026-12-05 起发布时的 CAS 比对建树前读到的存储头：与并发 push 撞上的提交答 409 `CONFLICT_BASE_MOVED`、`data.head` 是此刻的视图头——此前建树后重读一次头再 CAS，撞上的提交落在 push 之上、把它挤出了分支，T148；变更清单里的删除指向基里没有的路径答 400 `INVALID_ARG`，此前静默略过、落一笔空提交，T149） |
 | sync | `POST /api/v1/sync` | Timeline.Sync | **已落地**（2026-11-08，docs/design/data-model.md §12 真分叉显式对齐；body `{repo, sub, branch?}`，与 commit 同推送授权门；409 `CONFLICT_SYNC_CONFLICT` 具名提交+路径，400 `SYNC_UNSUPPORTED`=merge 链） |
 | log | `POST /api/v1/log` | History.Log | **已有**（已下沉 service；`rev` 收分支名、标签名或提交 id，2026-12-04，T142；2026-12-28 起 `sub` 读目录视图的历史——提交与 `/tree/<dir>` 克隆里的相同，`path` 相对目录写，此前服务端不认 `sub`，T256） |
@@ -147,7 +151,8 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 
 - 鉴权：`Authorization: Basic <user>:<token>`——口令位置放 PAT（`banyan_…`）或 12 小时
   CLI 会话；用户名可为空，只送 token 亦可（docs/gateway/authorization.md §8、§8a）。
-  `/api/v1/proto`、`/api/v1/auth/login` 与契约端点匿名；其余未认证答 401
+  `/api/v1/proto`、`/api/v1/auth/login`、契约端点与外部身份登录面
+  （`/api/v1/auth/sso/*`，authorization.md §8g）匿名；其余未认证答 401
   text/plain 并带 `WWW-Authenticate: Basic`（契约里 `security: [{}]` 即匿名）。
   `/api/v1/` 下没有任何操作认领的路径答 404 信封 `NOT_FOUND`，任何方法、不要凭证，
   与嵌入它的进程在 `/` 上挂了什么无关；
@@ -165,11 +170,15 @@ CLI 的稳定契约是这层 JSON API（版本化 `/api/v1`），与前端启停
 | CONFLICT_REPO_NAME | 409 | 1 |
 | CONFLICT_REPO_RENAMING | 409 | 1 |
 | CONFLICT_BACKUP_PATH | 409 | 1 |
+| CONFLICT_SSO_NAME / CONFLICT_SSO_LINKED | 409 | 1 |
 | SHARED_BRANCH | 409 | 2 |
 | FORCE_REQUIRED | 400 | 2 |
+| SSO_TICKET | 400 | 2 |
 | INVALID_ARG / NOT_FOUND | 400 / 404 | 2 |
 | BRANCH_PROTECTED | 403 | 2 |
-| UNAUTHORIZED / FORBIDDEN | 401 / 403 | 2 |
+| UNAUTHORIZED / FORBIDDEN / SSO_DENIED | 401 / 403 / 401 | 2 |
+| NO_SSO | 501 | 2 |
+| SSO_UNAVAILABLE | 502 | 2 |
 | INTERNAL / UNAVAILABLE | 500 / 503 | 2 |
 | （传输层失败） | —— | 3 |
 

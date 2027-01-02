@@ -98,7 +98,7 @@ func TestCLIApiLane(t *testing.T) {
 	t.Setenv("BANYAN_USER", "alice")
 	out, _, code = runCLI(t, "--json", "whoami")
 	require.Zero(t, code)
-	assert.JSONEq(t, `{"user":"alice","mustChange":false}`, out)
+	assert.JSONEq(t, `{"user":"alice","mustChange":false,"identities":[]}`, out)
 	t.Setenv("BANYAN_USER", "bob")
 	_, errb, code = runCLI(t, "whoami")
 	assert.Equal(t, 2, code)

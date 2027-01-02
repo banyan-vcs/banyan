@@ -96,6 +96,12 @@ func accountsBase(base string) string {
 	return strings.TrimRight(base, "/")
 }
 
+// AuthorizeURL is where a browser is sent to approve a sign-in: the host
+// of the token endpoint, with the authorize path.
+func (c *Client) AuthorizeURL() string {
+	return c.Accounts + "/open-apis/authen/v1/authorize"
+}
+
 // envelope is the shape every answer shares; the token endpoint spells its
 // message error_description instead of msg.
 type envelope struct {

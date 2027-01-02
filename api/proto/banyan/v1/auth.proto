@@ -31,6 +31,18 @@ message LoginResponse {
 message WhoamiResponse {
   string user = 1 [(google.api.field_behavior) = REQUIRED];
   bool must_change = 2 [json_name = "mustChange", (google.api.field_behavior) = REQUIRED];
+  // The external identities bound to the account; empty when there are none.
+  repeated SsoIdentity identities = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+// SsoIdentity is one binding between an account and an external identity
+// provider (docs/gateway/authorization.md §8g).
+message SsoIdentity {
+  string provider = 1 [(google.api.field_behavior) = REQUIRED];
+  // What the provider called the person at the last login.
+  string name = 2 [(google.api.field_behavior) = REQUIRED];
+  // Unix seconds.
+  int64 linked_at = 3 [json_name = "linkedAt", (google.api.field_behavior) = REQUIRED];
 }
 
 message WhoamiRequest {}
@@ -179,9 +191,107 @@ message GetUserAvatarRequest {
   string name = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
+// SsoProvider is one external identity provider the login accepts
+// (docs/gateway/authorization.md §8g): enough to send a browser to its
+// authorize page, and nothing secret.
+message SsoProvider {
+  // Stable id, unique among the configured providers.
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // feishu.
+  string kind = 2 [(google.api.field_behavior) = REQUIRED];
+  // Display name; empty means the client picks one for the kind.
+  string label = 3 [(google.api.field_behavior) = REQUIRED];
+  // The provider's authorization endpoint.
+  string authorize_url = 4 [json_name = "authorizeUrl", (google.api.field_behavior) = REQUIRED];
+  // The client id the authorization request carries.
+  string client_id = 5 [json_name = "clientId", (google.api.field_behavior) = REQUIRED];
+  // The extra scopes the authorization request asks for, space-separated.
+  string scopes = 6 [(google.api.field_behavior) = REQUIRED];
+  // True when a first login creates an account instead of pausing for one.
+  bool auto_register = 7 [json_name = "autoRegister", (google.api.field_behavior) = REQUIRED];
+}
+
+message ListSsoProvidersRequest {}
+
+// The configured identity providers, in order; empty when login by
+// provider is off.
+message ListSsoProvidersResponse {
+  repeated SsoProvider providers = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// CreateSsoSessionRequest: a `code` the provider just answered, with the redirect
+// and the PKCE verifier the authorization request carried; or a `ticket` an
+// earlier call answered for a person no account is bound to yet — then
+// `username` is the new account's name, and empty takes the suggested one.
+message CreateSsoSessionRequest {
+  string provider = 1 [(google.api.field_behavior) = REQUIRED];
+  string code = 2;
+  string redirect_uri = 3 [json_name = "redirectUri"];
+  string code_verifier = 4 [json_name = "codeVerifier"];
+  string ticket = 5;
+  // The new account's name, when it is the caller's choice: lower-case
+  // letters, digits, dot, underscore or dash — 1 to 64 bytes, not starting
+  // or ending with a dot or dash, no dot pair.
+  string username = 6;
+  // True for a binding round trip (docs/web/web-layer.md §2a): the caller is
+  // an account already, so a person no account is bound to is answered
+  // pending with a ticket — `auto_register` does not make them an account.
+  bool link = 7 [(google.api.field_behavior) = REQUIRED];
+}
+
+// CreateSsoSessionResponse answers one sign-in. `state` is linked (a session for
+// the account the person is bound to), created (a new account and its
+// session), or pending (nobody is bound: `ticket` names the person for the
+// link-or-create call, `suggestedUsername` is the name a new account would
+// take). The token's plaintext appears here only.
+message CreateSsoSessionResponse {
+  string state = 1 [(google.api.field_behavior) = REQUIRED];
+  string provider = 2 [(google.api.field_behavior) = REQUIRED];
+  // The account the session is for; empty when pending.
+  string user = 3 [(google.api.field_behavior) = REQUIRED];
+  string token = 4 [(google.api.field_behavior) = REQUIRED];
+  // Unix seconds.
+  int64 expires = 5 [(google.api.field_behavior) = REQUIRED];
+  // Names the person for ten minutes; not a credential.
+  string ticket = 6 [(google.api.field_behavior) = REQUIRED];
+  // What the provider called the person.
+  string name = 7 [(google.api.field_behavior) = REQUIRED];
+  string suggested_username = 8 [json_name = "suggestedUsername", (google.api.field_behavior) = REQUIRED];
+  // True when every name the profile offers is somebody's already:
+  // binding an account is the only way on.
+  bool username_taken = 9 [json_name = "usernameTaken", (google.api.field_behavior) = REQUIRED];
+}
+
+// LinkSsoIdentityRequest binds the person a ticket names to an account the caller
+// proves control of: a session naming its own user, or the account's
+// password. Answers the account's session.
+message LinkSsoIdentityRequest {
+  string provider = 1 [(google.api.field_behavior) = REQUIRED];
+  string ticket = 2 [(google.api.field_behavior) = REQUIRED];
+  string user = 3 [(google.api.field_behavior) = REQUIRED];
+  string password = 4 [(google.api.field_behavior) = REQUIRED];
+}
+
+message LinkSsoIdentityResponse {
+  string user = 1 [(google.api.field_behavior) = REQUIRED];
+  string provider = 2 [(google.api.field_behavior) = REQUIRED];
+  string name = 3 [(google.api.field_behavior) = REQUIRED];
+  string token = 4 [(google.api.field_behavior) = REQUIRED];
+  // Unix seconds.
+  int64 expires = 5 [(google.api.field_behavior) = REQUIRED];
+}
+
+message UnlinkSsoIdentityRequest {
+  string provider = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message UnlinkSsoIdentityResponse {
+  bool unlinked = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
 // AuthService: credentials and profile.
 service AuthService {
-  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {name: "Auth", description: "Accounts, tokens, SSH keys and avatars."};
+  option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_tag) = {name: "Auth", description: "Accounts, tokens, SSH keys, avatars and sign-in through an identity provider."};
   // Verify a user name and password. Anonymous: the check is the point. A
   // server with authorization disabled answers 501 AUTH_DISABLED.
   rpc Login(LoginRequest) returns (LoginResponse) {
@@ -292,6 +402,110 @@ service AuthService {
           messages: ["banyan.v1.ErrorResponse"]
         }
       }
+    };
+  }
+  // The identity providers the login accepts. Anonymous: the login page
+  // asks before anyone holds a credential. A deployment with none answers
+  // an empty list.
+  rpc ListSsoProviders(ListSsoProvidersRequest) returns (ListSsoProvidersResponse) {
+    option (google.api.http) = {get: "/api/v1/auth/sso/providers"};
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      security: {}
+    };
+  }
+  // Sign in through an identity provider. The code the provider answered
+  // becomes the person behind it: bound already, the account gets a
+  // session; not bound, the answer is a ticket for the link-or-create
+  // call — unless the provider creates accounts at first login. A
+  // deployment without the account table or the token registry answers
+  // 501 NO_SSO.
+  rpc CreateSsoSession(CreateSsoSessionRequest) returns (CreateSsoSessionResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/auth/sso/session"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      security: {}
+      responses: {
+        key: "400"
+        value: {
+          description: "SSO_TICKET: the ticket is invalid or expired, or names another provider."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+      responses: {
+        key: "401"
+        value: {
+          description: "SSO_DENIED: the provider refused the code, or named nobody."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+      responses: {
+        key: "409"
+        value: {
+          description: "CONFLICT_SSO_NAME: the user name is taken. CONFLICT_SSO_LINKED: the person was bound since the ticket was issued."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+      responses: {
+        key: "501"
+        value: { description: "NO_SSO: this deployment signs nobody in through a provider." }
+      }
+      responses: {
+        key: "502"
+        value: {
+          description: "SSO_UNAVAILABLE: the provider did not answer; try again."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+    };
+  }
+  // Bind the person a ticket names to an account the caller proves control
+  // of, and answer that account's session. Anonymous by design: the proof
+  // is a session naming its own user, or the password in the body.
+  rpc LinkSsoIdentity(LinkSsoIdentityRequest) returns (LinkSsoIdentityResponse) {
+    option (google.api.http) = {
+      post: "/api/v1/auth/sso/identities"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      security: {}
+      responses: {
+        key: "400"
+        value: {
+          description: "SSO_TICKET: the ticket is invalid or expired."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+      responses: {
+        key: "401"
+        value: {
+          description: "INVALID_CREDENTIALS: the caller proved nothing, or not control of that account."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+      responses: {
+        key: "409"
+        value: {
+          description: "CONFLICT_SSO_LINKED: the person is bound to another account, or this account already holds an identity of that provider."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+      responses: { key: "501", value: { description: "NO_SSO: this deployment signs nobody in through a provider." } }
+    };
+  }
+  // Drop the caller's bindings to one provider. 404 when there are none.
+  rpc UnlinkSsoIdentity(UnlinkSsoIdentityRequest) returns (UnlinkSsoIdentityResponse) {
+    option (google.api.http) = {delete: "/api/v1/auth/sso/identities/{provider}"};
+    option (grpc.gateway.protoc_gen_openapiv3.options.openapiv3_operation) = {
+      responses: {
+        key: "404"
+        value: {
+          description: "NOT_FOUND: the caller holds no identity of that provider."
+          messages: ["banyan.v1.ErrorResponse"]
+        }
+      }
+      responses: { key: "501", value: { description: "NO_SSO: this deployment signs nobody in through a provider." } }
     };
   }
 }

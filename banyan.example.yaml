@@ -175,6 +175,21 @@ meta: "mem"   # 本示例为 dev 姿态；生产部署删掉此行或改 postgre
 #      admins: [ops]               # 该 provider 侧的管理员名单（GitHub 无 is_admin，靠名单）
 #  admins: [platform-admin]        # 全部署管理员（各 provider 共享）
 
+# 外部身份登录（docs/gateway/authorization.md §8g）：飞书应用的授权码换人，人绑定到
+# 账号表里的账号，网关签自己的会话令牌；提供方的 token 不落库。只在一体化角色生效，
+# 与 remote/upstream/gitlab_sso/oauth 互斥，可与 auth.users 并存（配置账号也能绑定）。
+#auth:
+#  sso:
+#    - id: feishu                   # 缺省取 kind
+#      kind: feishu
+#      app_id: "cli_xxx"
+#      app_secret: "change-me"      # 只放不入库的本地配置
+#      # base_url: https://open.larksuite.com   # Lark 租户填自己的；缺省 open.feishu.cn
+#      # label: "飞书登录"          # 登录按钮上的名字
+#      # scopes: [contact:user.email:readonly]  # 授权页额外申请的权限，须已在应用后台开通
+#      # auto_register: false        # true = 首登直接建号，跳过「关联账号」页
+#      # username_from: user_id      # 新账号的用户名先取哪个字段：user_id | name | email
+
 # --- 存储寻址模式（docs/storage/storage.md §6；缺省 named） ---
 # named:  磁盘目录=仓库名（可读）；rename/迁移需在所有持有节点上移动数据
 # hashed: 磁盘目录=@hashed/<xx>/<yy>/<sha256(storage_id)>（不可读）；rename 仅

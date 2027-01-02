@@ -332,15 +332,21 @@ Set one subtree access rule.
 
 Parameters: `repo`* (path). Body: `SetSubtreeRuleRequest`. Answers: `200` → `OkResponse`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
 
-## Auth (13)
+## Auth (17)
 
-Accounts, tokens, SSH keys and avatars.
+Accounts, tokens, SSH keys, avatars and sign-in through an identity provider.
 
 ### `DELETE /api/v1/auth/ssh-keys` — DeleteSshKey
 
 Remove one of the caller's SSH keys by fingerprint.
 
 Parameters: `fingerprint`* (query). Answers: `200` → `DeleteSshKeyResponse`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
+
+### `DELETE /api/v1/auth/sso/identities/{provider}` — UnlinkSsoIdentity
+
+Drop the caller's bindings to one provider. 404 when there are none.
+
+Parameters: `provider`* (path). Answers: `200` → `UnlinkSsoIdentityResponse`, `401`, `403` → `ErrorResponse`, `404` → `ErrorResponse`, `501`, `default` → `ErrorResponse`.
 
 ### `DELETE /api/v1/auth/tokens/{hash}` — RevokeToken
 
@@ -353,6 +359,13 @@ Parameters: `hash`* (path). Answers: `200` → `RevokeTokenResponse`, `401`, `40
 List the caller's SSH public keys, newest first.
 
 Answers: `200` → `ListSshKeysResponse`, `401`, `default` → `ErrorResponse`.
+
+### `GET /api/v1/auth/sso/providers` — ListSsoProviders
+
+The identity providers the login accepts. Anonymous: the login page asks before anyone holds a credential. A deployment with none answers an empty list.
+
+Answers: `200` → `ListSsoProvidersResponse`, `default` → `ErrorResponse`.
+anonymous.
 
 ### `GET /api/v1/auth/tokens` — ListTokens
 
@@ -402,6 +415,20 @@ Body: `ResetPasswordRequest`. Answers: `200` → `ResetPasswordResponse`, `401`,
 Add one SSH public key for the caller.
 
 Body: `AddSshKeyRequest`. Answers: `200` → `AddSshKeyResponse`, `401`, `403` → `ErrorResponse`, `default` → `ErrorResponse`.
+
+### `POST /api/v1/auth/sso/identities` — LinkSsoIdentity
+
+Bind the person a ticket names to an account the caller proves control of, and answer that account's session. Anonymous by design: the proof is a session naming its own user, or the password in the body.
+
+Body: `LinkSsoIdentityRequest`. Answers: `200` → `LinkSsoIdentityResponse`, `400` → `ErrorResponse`, `401` → `ErrorResponse`, `409` → `ErrorResponse`, `501`, `default` → `ErrorResponse`.
+anonymous.
+
+### `POST /api/v1/auth/sso/session` — CreateSsoSession
+
+Sign in through an identity provider. The code the provider answered becomes the person behind it: bound already, the account gets a session; not bound, the answer is a ticket for the link-or-create call — unless the provider creates accounts at first login. A deployment without the account table or the token registry answers 501 NO_SSO.
+
+Body: `CreateSsoSessionRequest`. Answers: `200` → `CreateSsoSessionResponse`, `400` → `ErrorResponse`, `401` → `ErrorResponse`, `409` → `ErrorResponse`, `501`, `502` → `ErrorResponse`, `default` → `ErrorResponse`.
+anonymous.
 
 ### `POST /api/v1/auth/tokens` — CreateToken
 
@@ -657,4 +684,4 @@ Parameters: `repo`* (path), `branch`* (path), `sub` (query). Body: `BranchRuleWr
 
 ---
 
-95 operations.
+99 operations.

@@ -29,6 +29,30 @@ type OAuthProvider struct {
 	Admins []string `yaml:"admins"`
 }
 
+// SSOProvider is one identity provider under auth.sso
+// (docs/gateway/authorization.md §8g): a Feishu app whose sign-in binds
+// people to banyan accounts.
+type SSOProvider struct {
+	ID        string `yaml:"id"`   // defaults to the kind
+	Kind      string `yaml:"kind"` // feishu
+	AppID     string `yaml:"app_id"`
+	AppSecret string `yaml:"app_secret"`
+	// BaseURL is the provider's API origin; empty is the public Feishu
+	// deployment, and Lark tenants name their own.
+	BaseURL string `yaml:"base_url"`
+	Label   string `yaml:"label"`
+	// Scopes is what the authorization request asks for beyond the
+	// provider's minimum, such as the right to read a user id or an
+	// address — each must be approved for the app on the provider's side.
+	Scopes []string `yaml:"scopes"`
+	// AutoRegister makes a first login an account at once; without it the
+	// person links an account or names a new one on a page first.
+	AutoRegister bool `yaml:"auto_register"`
+	// UsernameFrom is the profile field a new account takes its name from
+	// first: user_id (default), name or email.
+	UsernameFrom string `yaml:"username_from"`
+}
+
 // Config is the effective banyand configuration.
 type Config struct {
 	Listen      string `yaml:"listen"`    // HTTP listen address (external for gateway/all-in-one, internal for refs/storage)
@@ -107,6 +131,13 @@ type Config struct {
 		// into this list as {id: gitlab}. Mutually exclusive with the user
 		// table, the console and remote mode.
 		OAuth []OAuthProvider `yaml:"oauth"`
+		// SSO lists the identity providers people sign in through
+		// (docs/gateway/authorization.md §8g): the provider's word binds a
+		// person to a banyan account and the gateway mints the session.
+		// All-in-one alone — it is the role that keeps the account table —
+		// and mutually exclusive with the token-fronted and console-fronted
+		// modes, which own the credential end to end.
+		SSO []SSOProvider `yaml:"sso"`
 		// Users enables the demo authorization policy (docs/gateway/authorization.md): HTTP Basic
 		// against this static table; absent = authorization off.
 		Users  map[string]string `yaml:"users"`
@@ -598,6 +629,9 @@ func (c *Config) normalizeAuth() error {
 			}
 		}
 	}
+	if err := c.normalizeSSO(); err != nil {
+		return err
+	}
 	// Production posture (secure by default): the client-facing roles
 	// refuse to start unauthenticated, the gitaly frontend refuses an
 	// empty token, and the cluster roles refuse to serve their /internal/*
@@ -630,6 +664,71 @@ func (c *Config) normalizeAuth() error {
 		}
 	}
 	return nil
+}
+
+// normalizeSSO checks the identity providers behind the gateway's sign-in
+// (docs/gateway/authorization.md §8g): they live on the all-in-one role
+// alone, each is the user source to the exclusion of the other modes, and
+// each kind brings what its own sign-in needs.
+func (c *Config) normalizeSSO() error {
+	if len(c.Auth.SSO) == 0 {
+		return nil
+	}
+	if c.Role != "all-in-one" {
+		return fmt.Errorf("config: auth.sso is the all-in-one role's (role: %s here); the other roles keep no account table to bind people to", c.Role)
+	}
+	for _, other := range []struct {
+		key string
+		on  bool
+	}{
+		{"auth.remote", c.Auth.Remote},
+		{"auth.upstream", c.Auth.Upstream != ""},
+		{"auth.gitlab_sso", c.Auth.GitLabSSO != ""},
+		{"auth.oauth", len(c.Auth.OAuth) > 0},
+	} {
+		if other.on {
+			return fmt.Errorf("config: auth.sso and %s are mutually exclusive", other.key)
+		}
+	}
+	seen := map[string]bool{}
+	for i := range c.Auth.SSO {
+		p := &c.Auth.SSO[i]
+		if p.Kind != "feishu" {
+			return fmt.Errorf("config: auth.sso[%d].kind %q: want feishu", i, p.Kind)
+		}
+		if p.ID == "" {
+			p.ID = p.Kind
+		}
+		if seen[p.ID] {
+			return fmt.Errorf("config: auth.sso: duplicate provider id %q", p.ID)
+		}
+		seen[p.ID] = true
+		if p.AppID == "" || p.AppSecret == "" {
+			return fmt.Errorf("config: auth.sso[%d] (%s): app_id and app_secret required", i, p.ID)
+		}
+		if p.BaseURL != "" {
+			p.BaseURL = strings.TrimRight(p.BaseURL, "/")
+			if !isHTTPURL(p.BaseURL) {
+				return fmt.Errorf("config: auth.sso[%d] (%s): base_url %q: want an http(s) origin", i, p.ID, p.BaseURL)
+			}
+		}
+		switch p.UsernameFrom {
+		case "", "user_id", "name", "email":
+		default:
+			return fmt.Errorf("config: auth.sso[%d].username_from %q: want user_id|name|email", i, p.UsernameFrom)
+		}
+	}
+	return nil
+}
+
+// isHTTPURL says whether s names an http or https address with something
+// past the scheme — the least an origin or an endpoint can be.
+func isHTTPURL(s string) bool {
+	rest, ok := strings.CutPrefix(s, "http://")
+	if !ok {
+		rest, ok = strings.CutPrefix(s, "https://")
+	}
+	return ok && rest != ""
 }
 
 // clusterRole reports whether the role serves or dials the cluster's
@@ -710,8 +809,9 @@ func withScheme(addr string) string {
 	return "http://" + addr
 }
 
-// Describe renders the effective configuration for startup logging.
+// Describe renders the effective configuration for startup logging. The
+// provider count is all it says of auth.sso: the app secret stays out.
 func (c *Config) Describe() string {
-	return fmt.Sprintf("role=%s listen=%s root=%s meta=%s db=%q init_repo=%q refs_addr=%q node_id=%q advertise=%q default_replicas=%d write_acks=%s cache_pack_dir=%q spool_dir=%q debug_pprof=%q gitaly_listen=%q dev=%t",
-		c.Role, c.Listen, c.Root, c.MetaBackend, c.DBPath, c.InitRepo, c.RefsAddr, c.NodeID, c.Advertise, c.DefaultR, c.WriteAcks, c.Cache.PackDir, c.SpoolDir, c.Debug.PprofAddr, c.Gitaly.Listen, c.Dev)
+	return fmt.Sprintf("role=%s listen=%s root=%s meta=%s db=%q init_repo=%q refs_addr=%q node_id=%q advertise=%q default_replicas=%d write_acks=%s cache_pack_dir=%q spool_dir=%q debug_pprof=%q gitaly_listen=%q dev=%t sso=%d",
+		c.Role, c.Listen, c.Root, c.MetaBackend, c.DBPath, c.InitRepo, c.RefsAddr, c.NodeID, c.Advertise, c.DefaultR, c.WriteAcks, c.Cache.PackDir, c.SpoolDir, c.Debug.PprofAddr, c.Gitaly.Listen, c.Dev, len(c.Auth.SSO))
 }
