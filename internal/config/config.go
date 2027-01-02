@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -993,8 +994,27 @@ func withScheme(addr string) string {
 }
 
 // Describe renders the effective configuration for startup logging. The
-// provider count is all it says of auth.sso: the app secret stays out.
+// provider count is all it says of auth.sso: the app secret stays out, and
+// so does the database's.
 func (c *Config) Describe() string {
 	return fmt.Sprintf("role=%s listen=%s root=%s meta=%s db=%q init_repo=%q refs_addr=%q node_id=%q advertise=%q default_replicas=%d write_acks=%s cache_pack_dir=%q spool_dir=%q debug_pprof=%q gitaly_listen=%q dev=%t sso=%d notify=%d",
-		c.Role, c.Listen, c.Root, c.MetaBackend, c.DBPath, c.InitRepo, c.RefsAddr, c.NodeID, c.Advertise, c.DefaultR, c.WriteAcks, c.Cache.PackDir, c.SpoolDir, c.Debug.PprofAddr, c.Gitaly.Listen, c.Dev, len(c.Auth.SSO), len(c.Notify.Sinks))
+		c.Role, c.Listen, c.Root, c.MetaBackend, redactDSN(c.DBPath), c.InitRepo, c.RefsAddr, c.NodeID, c.Advertise, c.DefaultR, c.WriteAcks, c.Cache.PackDir, c.SpoolDir, c.Debug.PprofAddr, c.Gitaly.Listen, c.Dev, len(c.Auth.SSO), len(c.Notify.Sinks))
+}
+
+// redactDSN keeps a DSN's shape and drops its secret: the password in a
+// URL's userinfo, or in a MySQL DSN's credentials. A path — sqlite's — has
+// neither and is itself.
+func redactDSN(dsn string) string {
+	if u, err := url.Parse(dsn); err == nil && u.User != nil {
+		if _, set := u.User.Password(); set {
+			u.User = url.UserPassword(u.User.Username(), "xxxx")
+		}
+		return u.String()
+	}
+	if creds, rest, ok := strings.Cut(dsn, "@"); ok {
+		if user, _, withPassword := strings.Cut(creds, ":"); withPassword {
+			return user + ":xxxx@" + rest
+		}
+	}
+	return dsn
 }

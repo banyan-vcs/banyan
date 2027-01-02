@@ -437,6 +437,29 @@ func TestSSOValidation(t *testing.T) {
 	}
 }
 
+// TestDescribeRedactsTheDSN: the startup log names the database by its
+// address, never by its password — whichever dialect spells it.
+func TestDescribeRedactsTheDSN(t *testing.T) {
+	cases := map[string]string{
+		"postgres://banyan:s3cret@db:5432/banyan?sslmode=disable": "postgres://banyan:xxxx@db:5432/banyan?sslmode=disable",
+		"banyan:s3cret@tcp(db:3306)/banyan?charset=utf8mb4":       "banyan:xxxx@tcp(db:3306)/banyan?charset=utf8mb4",
+		"banyan@tcp(db:3306)/banyan":                              "banyan@tcp(db:3306)/banyan", // no password to begin with
+		"postgres://banyan@db:5432/banyan":                        "postgres://banyan@db:5432/banyan",
+		"./data/banyan.db":                                        "./data/banyan.db", // a path is itself
+	}
+	for dsn, want := range cases {
+		if got := redactDSN(dsn); got != want {
+			t.Errorf("redactDSN(%q) = %q, want %q", dsn, got, want)
+		}
+	}
+	// And through the whole line: the address is there, the secret is not.
+	var cfg Config
+	cfg.MetaBackend, cfg.DBPath = "postgres", "postgres://banyan:s3cret@db:5432/banyan?sslmode=disable"
+	if d := cfg.Describe(); !strings.Contains(d, `db="postgres://banyan:xxxx@db:5432/banyan?sslmode=disable"`) || strings.Contains(d, "s3cret") {
+		t.Fatalf("Describe() = %s", d)
+	}
+}
+
 func TestNotifyConfig(t *testing.T) {
 	sso := "  sso:\n    - id: feishu\n      kind: feishu\n      app_id: cli_1\n      app_secret: s\n"
 	wecomSSO := "  sso:\n    - kind: wecom\n      corp_id: ww1\n      corp_secret: s\n      agent_id: 7\n"
