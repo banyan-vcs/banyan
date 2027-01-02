@@ -24,22 +24,26 @@ import (
 )
 
 // Provider is one configured login provider. GitLab and GitHub are
-// OAuth issuers this tier talks to itself; a Feishu provider (kind feishu)
-// comes from the gateway's listing and carries no secret — the browser is
-// sent to AuthorizeURL and the code goes back to the gateway (sso.go).
+// OAuth issuers this tier talks to itself; an identity provider (kind
+// feishu or wecom) comes from the gateway's listing and carries no secret
+// — the browser is sent to the provider and the code goes back to the
+// gateway (sso.go).
 type Provider struct {
-	ID           string
-	Kind         string // gitlab | github | feishu
-	URL          string // what THIS process dials (gitlab: instance; github: "" = github.com, else GHE)
-	ExternalURL  string // what the BROWSER reaches for the authorize redirect
+	ID   string
+	Kind string // gitlab | github | feishu | wecom
+	URL  string // what THIS process dials (gitlab: instance; github: "" = github.com, else GHE)
+	// ExternalURL is what the BROWSER reaches for the authorize redirect.
+	ExternalURL  string
 	ClientID     string
 	ClientSecret string
-	// AuthorizeURL is the feishu provider's authorize page as the gateway
-	// lists it; Scopes the extra scopes it asks for; Title the operator's
-	// name for it on the login page ("" = a default).
+	// AuthorizeURL is the provider's authorize page as the gateway lists
+	// it; Scopes the extra scopes it asks for; Title the operator's name
+	// for it on the login page ("" = a default); AgentID the WeCom app the
+	// sign-in URL names ("" for the others).
 	AuthorizeURL string
 	Scopes       string
 	Title        string
+	AgentID      string
 }
 
 // Label is the login-page name.
@@ -56,6 +60,11 @@ func (p Provider) Label() string {
 			return p.Title
 		}
 		return "Feishu · 飞书"
+	case "wecom":
+		if p.Title != "" {
+			return p.Title
+		}
+		return "WeCom · 企业微信"
 	}
 	host := strings.TrimPrefix(strings.TrimPrefix(p.ExternalURL, "https://"), "http://")
 	return "GitLab · " + host
@@ -217,7 +226,7 @@ func (s *Server) providerByID(r *http.Request, id string) (Provider, bool) {
 			return p, true
 		}
 	}
-	for _, p := range s.feishuProviders(r.Context()) {
+	for _, p := range s.ssoProviders(r.Context()) {
 		if p.ID == id {
 			return p, true
 		}
@@ -260,12 +269,12 @@ func (s *Server) handleOAuthStart(w http.ResponseWriter, r *http.Request, id str
 		bindSess = sess
 	}
 	p, ok := s.providerByID(r, id)
-	if !ok || (bind && p.Kind != "feishu") {
+	if !ok || (bind && !isSsoKind(p.Kind)) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown login provider"})
 		return
 	}
-	if p.Kind == "feishu" {
-		s.handleFeishuStart(w, r, p, bindSess.Username)
+	if isSsoKind(p.Kind) {
+		s.handleSsoStart(w, r, p, bindSess.Username)
 		return
 	}
 	state := randomHex(16)
@@ -301,8 +310,8 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 		fail("login callback rejected (bad or expired state) — try again")
 		return
 	}
-	if p.Kind == "feishu" {
-		s.handleFeishuCallback(w, r, p, st, code)
+	if isSsoKind(p.Kind) {
+		s.handleSsoCallback(w, r, p, st, code)
 		return
 	}
 

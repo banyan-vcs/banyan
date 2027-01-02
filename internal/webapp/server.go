@@ -287,7 +287,7 @@ func (s *Server) handleMode(w http.ResponseWriter, r *http.Request) {
 		seen[p.ID] = true
 		prov = append(prov, map[string]string{"id": p.ID, "kind": p.Kind, "label": p.Label()})
 	}
-	for _, p := range s.feishuProviders(r.Context()) {
+	for _, p := range s.ssoProviders(r.Context()) {
 		if seen[p.ID] {
 			continue
 		}

@@ -136,6 +136,16 @@ func (s *Server) handleLinkComplete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "this sign-in has expired — start again"})
 		return
 	}
+	// The session's kind comes from the listing, and a session without a
+	// kind is not started (the kind keeps the token from riding to a
+	// source host). So the listing is consulted before the gateway is
+	// asked to bind or create: either spends the ticket at the gateway,
+	// and a half-finished sign-in would be left for the person to redo.
+	kind := s.providerKind(r, t.ProviderID)
+	if kind == "" {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "the provider's listing is unavailable — try again in a moment"})
+		return
+	}
 	var out ssoSession
 	var err error
 	switch req.Action {
@@ -167,11 +177,21 @@ func (s *Server) handleLinkComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.opts.DB.TakeLinkTicket(req.ID)
-	if err := s.startSession(w, Session{Username: out.User, Credential: out.Token, ProviderID: t.ProviderID, ProviderKind: "feishu"}); err != nil {
+	if err := s.startSession(w, Session{Username: out.User, Credential: out.Token, ProviderID: t.ProviderID, ProviderKind: kind}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"user": out.User, "state": out.State})
+}
+
+// providerKind is the kind of the identity provider a ticket names — from
+// the listing, which was up when the ticket was parked. Empty when the
+// listing is not to be had.
+func (s *Server) providerKind(r *http.Request, id string) string {
+	if p, ok := s.providerByID(r, id); ok {
+		return p.Kind
+	}
+	return ""
 }
 
 // linkRefusal words the gateway's refusal for the page, with the status

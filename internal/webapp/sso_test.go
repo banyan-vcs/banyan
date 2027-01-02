@@ -20,10 +20,12 @@ import (
 )
 
 // fakeSSO is the gateway's three sign-in calls plus login and whoami,
-// scripted by the test and counted.
+// scripted by the test and counted. listing replaces the provider listing
+// when a test wants another.
 type fakeSSO struct {
 	mu            sync.Mutex
 	listOK        bool
+	listing       string
 	answers       map[string]ssoSession // code → the sign-in's answer
 	signInCode    int                   // the sign-in's status when not 200
 	signInRefusal string                // the refusal's code ("" = SSO_DENIED)
@@ -35,6 +37,12 @@ type fakeSSO struct {
 	who           string // the whoami body
 }
 
+// feishuListing and wecomListing are what the gateway's listing says.
+const (
+	feishuListing = `{"id":"feishu","kind":"feishu","label":"飞书登录","authorizeUrl":"https://accounts.example/open-apis/authen/v1/authorize","clientId":"cli_1","agentId":"","scopes":"contact:user.email:readonly","autoRegister":false}`
+	wecomListing  = `{"id":"wecom","kind":"wecom","label":"企业微信登录","authorizeUrl":"https://login.work.weixin.qq.com/wwlogin/sso/login","clientId":"ww1","agentId":"1000002","scopes":"","autoRegister":false}`
+)
+
 func (f *fakeSSO) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -45,7 +53,11 @@ func (f *fakeSSO) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_, _ = w.Write([]byte(`{"providers":[{"id":"feishu","kind":"feishu","label":"飞书登录","authorizeUrl":"https://accounts.example/open-apis/authen/v1/authorize","clientId":"cli_1","scopes":"contact:user.email:readonly","autoRegister":false}]}`))
+		listing := f.listing
+		if listing == "" {
+			listing = feishuListing
+		}
+		_, _ = w.Write([]byte(`{"providers":[` + listing + `]}`))
 	case "/api/v1/auth/sso/session":
 		f.lastSignIn = map[string]any{}
 		_ = json.NewDecoder(r.Body).Decode(&f.lastSignIn)
@@ -93,10 +105,16 @@ func (f *fakeSSO) set(fn func(*fakeSSO)) {
 	fn(f)
 }
 
-// startFeishu sends the browser off and answers the redirect's query.
-func startFeishu(t *testing.T, base, path, cookie string) url.Values {
+// start sends the browser off — with the request options a test adds, a
+// cookie or a user agent — and answers where it was sent.
+func start(t *testing.T, base, path string, opts ...func(*http.Request)) *url.URL {
 	t.Helper()
-	resp, err := noRedirect(http.MethodGet, base+path, cookie)
+	req, _ := http.NewRequest(http.MethodGet, base+path, nil)
+	for _, o := range opts {
+		o(req)
+	}
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,8 +126,15 @@ func startFeishu(t *testing.T, base, path, cookie string) url.Values {
 	if err != nil || target.Scheme == "" {
 		t.Fatalf("%s redirects to %q", path, resp.Header.Get("Location"))
 	}
-	return target.Query()
+	return target
 }
+
+// asBrowser sends the request with a user agent.
+func asBrowser(ua string) func(*http.Request) {
+	return func(r *http.Request) { r.Header.Set("User-Agent", ua) }
+}
+
+const wecomClientUA = "Mozilla/5.0 (iPhone) AppleWebkit wxwork/4.1.5 MicroMessenger/7.0.1"
 
 func TestFeishuLoginRidesAGatewaySession(t *testing.T) {
 	gw := &fakeSSO{listOK: true, answers: map[string]ssoSession{
@@ -137,7 +162,7 @@ func TestFeishuLoginRidesAGatewaySession(t *testing.T) {
 
 	// Start: the provider's authorize page with the client id, PKCE and a
 	// state this tier keeps.
-	q := startFeishu(t, stack.URL, "/api/auth/feishu", "")
+	q := start(t, stack.URL, "/api/auth/feishu").Query()
 	if q.Get("client_id") != "cli_1" || q.Get("code_challenge_type") != "S256" || len(q.Get("code_challenge")) != 43 ||
 		q.Get("scope") != "contact:user.email:readonly" || q.Get("state") == "" {
 		t.Fatalf("authorize query = %v", q)
@@ -177,12 +202,12 @@ func TestFeishuLoginRidesAGatewaySession(t *testing.T) {
 
 	// A refusal lands on the login page with a plain word, no session.
 	gw.set(func(f *fakeSSO) { f.signInCode = http.StatusUnauthorized })
-	resp = callback(t, stack.URL, startFeishu(t, stack.URL, "/api/auth/feishu", "").Get("state"), "good")
+	resp = callback(t, stack.URL, start(t, stack.URL, "/api/auth/feishu").Query().Get("state"), "good")
 	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(resp.Header.Get("Location"), "/login?error=the+provider+refused") || resp.Header.Get("Set-Cookie") != "" {
 		t.Fatalf("a refused sign-in = %d → %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	gw.set(func(f *fakeSSO) { f.signInCode = http.StatusBadGateway })
-	resp = callback(t, stack.URL, startFeishu(t, stack.URL, "/api/auth/feishu", "").Get("state"), "good")
+	resp = callback(t, stack.URL, start(t, stack.URL, "/api/auth/feishu").Query().Get("state"), "good")
 	if !strings.Contains(resp.Header.Get("Location"), "did+not+answer") {
 		t.Fatalf("an unreachable provider = %q", resp.Header.Get("Location"))
 	}
@@ -190,14 +215,14 @@ func TestFeishuLoginRidesAGatewaySession(t *testing.T) {
 		f.signInCode = 0
 		f.answers["nobody"] = ssoSession{State: "linked", Provider: "feishu"}
 	})
-	resp = callback(t, stack.URL, startFeishu(t, stack.URL, "/api/auth/feishu", "").Get("state"), "nobody")
+	resp = callback(t, stack.URL, start(t, stack.URL, "/api/auth/feishu").Query().Get("state"), "nobody")
 	if !strings.Contains(resp.Header.Get("Location"), "named+nobody") || resp.Header.Get("Set-Cookie") != "" {
 		t.Fatalf("an answer that names nobody = %q", resp.Header.Get("Location"))
 	}
 
 	// A person nobody is bound to: the gateway's ticket is parked and the
 	// browser is sent to the link-account page with the row's id.
-	q = startFeishu(t, stack.URL, "/api/auth/feishu", "")
+	q = start(t, stack.URL, "/api/auth/feishu").Query()
 	resp = callback(t, stack.URL, q.Get("state"), "new")
 	loc := resp.Header.Get("Location")
 	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(loc, "/link-account#id=") || resp.Header.Get("Set-Cookie") != "" {
@@ -234,8 +259,8 @@ func TestFeishuBindingFromTheProfile(t *testing.T) {
 		t.Fatalf("binding without a session = %d", r.StatusCode)
 	}
 	bind := func(code string) *http.Response {
-		q := startFeishu(t, stack.URL, "/api/auth/feishu/link", cookie)
-		return callback(t, stack.URL, q.Get("state"), code, withCookie(cookie))
+		state := start(t, stack.URL, "/api/auth/feishu/link", withCookie(cookie)).Query().Get("state")
+		return callback(t, stack.URL, state, code, withCookie(cookie))
 	}
 
 	// Unbound: the session binds the person — its own credential is the
@@ -277,28 +302,30 @@ func TestFeishuBindingFromTheProfile(t *testing.T) {
 
 	// The session that asked must still be the one in the browser: a
 	// callback that arrives signed out — or as someone else — binds nothing.
-	q := startFeishu(t, stack.URL, "/api/auth/feishu/link", cookie)
+	q := start(t, stack.URL, "/api/auth/feishu/link", withCookie(cookie)).Query()
 	resp = callback(t, stack.URL, q.Get("state"), "unbound")
 	if loc := resp.Header.Get("Location"); loc != "/settings/profile?sso=signin" || gw.linkCalls != 3 {
 		t.Fatalf("signed out = %q after %d binding calls", loc, gw.linkCalls)
 	}
-	q = startFeishu(t, stack.URL, "/api/auth/feishu/link", cookie)
+	q = start(t, stack.URL, "/api/auth/feishu/link", withCookie(cookie)).Query()
 	resp = callback(t, stack.URL, q.Get("state"), "unbound", withCookie(loginCookie(t, stack.URL, "bob")))
 	if loc := resp.Header.Get("Location"); loc != "/settings/profile?sso=signin" || gw.linkCalls != 3 {
 		t.Fatalf("as someone else = %q after %d binding calls", loc, gw.linkCalls)
 	}
 }
 
-// TestFeishuSessionTokenStaysHome: a Feishu session's credential is a
-// banyan token; it is never offered to an import source as a "session"
-// credential the way a provider's token is.
+// TestFeishuSessionTokenStaysHome: a session minted by the gateway for an
+// identity provider carries a banyan token; it is never offered to an
+// import source as a "session" credential the way a provider's token is.
 func TestFeishuSessionTokenStaysHome(t *testing.T) {
 	stack, _ := newTestStack(t, (&fakeSSO{listOK: true}).ServeHTTP)
 	s := New(Options{Gateway: stack.URL})
-	_, err := s.sourceAuthorization(Session{Username: "alice", Credential: "banyan_s1", ProviderID: "feishu", ProviderKind: "feishu"},
-		"https://gitlab.example/x/y.git", "session", "")
-	if err == nil || !strings.Contains(err.Error(), "banyan session token") {
-		t.Fatalf("a Feishu session must not ride to a source host: %v", err)
+	for _, kind := range []string{"feishu", "wecom"} {
+		_, err := s.sourceAuthorization(Session{Username: "alice", Credential: "banyan_s1", ProviderID: kind, ProviderKind: kind},
+			"https://gitlab.example/x/y.git", "session", "")
+		if err == nil || !strings.Contains(err.Error(), "banyan session token") {
+			t.Fatalf("a %s session must not ride to a source host: %v", kind, err)
+		}
 	}
 }
 
@@ -310,15 +337,15 @@ func TestProvidersListing(t *testing.T) {
 	gws := httptest.NewServer(http.HandlerFunc(gw.ServeHTTP))
 	t.Cleanup(gws.Close)
 	srv := New(Options{Gateway: gws.URL, DB: mustDB(t), Client: gws.Client()})
-	if list := srv.feishuProviders(t.Context()); len(list) != 0 {
+	if list := srv.ssoProviders(t.Context()); len(list) != 0 {
 		t.Fatalf("the first failure answers nothing: %+v", list)
 	}
 	gw.set(func(f *fakeSSO) { f.listOK = true })
-	if list := srv.feishuProviders(t.Context()); len(list) != 0 {
+	if list := srv.ssoProviders(t.Context()); len(list) != 0 {
 		t.Fatalf("inside the TTL the listing is not asked for again: %+v", list)
 	}
 	srv.gwProviders.fetched = time.Now().Add(-2 * providerCacheTTL)
-	list := srv.feishuProviders(t.Context())
+	list := srv.ssoProviders(t.Context())
 	if len(list) != 1 || list[0].ID != "feishu" || list[0].Kind != "feishu" || list[0].ClientID != "cli_1" ||
 		list[0].AuthorizeURL != "https://accounts.example/open-apis/authen/v1/authorize" || list[0].Title != "飞书登录" ||
 		list[0].Scopes != "contact:user.email:readonly" || list[0].ClientSecret != "" {
@@ -330,9 +357,27 @@ func TestProvidersListing(t *testing.T) {
 	if def := (Provider{Kind: "feishu"}).Label(); def != "Feishu · 飞书" {
 		t.Fatalf("a provider without a name: %q", def)
 	}
+	if def := (Provider{Kind: "wecom"}).Label(); def != "WeCom · 企业微信" {
+		t.Fatalf("a WeCom provider without a name: %q", def)
+	}
+	// Both kinds in one listing, each with what its sign-in URL needs.
+	gw.set(func(f *fakeSSO) { f.listing = feishuListing + "," + wecomListing })
+	srv.gwProviders.fetched = time.Now().Add(-2 * providerCacheTTL)
+	list = srv.ssoProviders(t.Context())
+	if len(list) != 2 || list[1].ID != "wecom" || list[1].Kind != "wecom" || list[1].ClientID != "ww1" || list[1].AgentID != "1000002" ||
+		list[1].AuthorizeURL != "https://login.work.weixin.qq.com/wwlogin/sso/login" || list[1].Title != "企业微信登录" || list[1].Scopes != "" {
+		t.Fatalf("a WeCom provider rides the listing with its app: %+v", list)
+	}
+	// A WeCom provider without its app is half-listed: nowhere to send a
+	// browser.
+	gw.set(func(f *fakeSSO) { f.listing = strings.Replace(wecomListing, `"agentId":"1000002"`, `"agentId":""`, 1) })
+	srv.gwProviders.fetched = time.Now().Add(-2 * providerCacheTTL)
+	if list := srv.ssoProviders(t.Context()); len(list) != 0 {
+		t.Fatalf("a WeCom provider without its app must be skipped: %+v", list)
+	}
 	gw.set(func(f *fakeSSO) { f.listOK = false })
 	srv.gwProviders.fetched = time.Now().Add(-2 * providerCacheTTL)
-	if list := srv.feishuProviders(t.Context()); len(list) != 1 {
+	if list := srv.ssoProviders(t.Context()); len(list) != 0 {
 		t.Fatalf("a failed refresh keeps the last good listing: %+v", list)
 	}
 }
@@ -382,7 +427,7 @@ func TestProvidersListingRefreshesOffTheLock(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i] = srv.feishuProviders(t.Context())
+			results[i] = srv.ssoProviders(t.Context())
 		}()
 	}
 	awaitCall(1)
@@ -406,10 +451,10 @@ func TestProvidersListingRefreshesOffTheLock(t *testing.T) {
 	gates <- gate
 	srv.gwProviders.fetched = time.Now().Add(-2 * providerCacheTTL)
 	refreshed := make(chan []Provider, 1)
-	go func() { refreshed <- srv.feishuProviders(t.Context()) }()
+	go func() { refreshed <- srv.ssoProviders(t.Context()) }()
 	awaitCall(2)
 	began := time.Now()
-	list := srv.feishuProviders(t.Context())
+	list := srv.ssoProviders(t.Context())
 	if d := time.Since(began); d > time.Second {
 		t.Fatalf("a caller behind a refresh in flight waited %s for the lock", d)
 	}
@@ -420,7 +465,7 @@ func TestProvidersListingRefreshesOffTheLock(t *testing.T) {
 	if list := <-refreshed; len(list) != 1 || list[0].ID != "lark" {
 		t.Fatalf("the refresh brought the new listing: %+v", list)
 	}
-	if list := srv.feishuProviders(t.Context()); len(list) != 1 || list[0].ID != "lark" {
+	if list := srv.ssoProviders(t.Context()); len(list) != 1 || list[0].ID != "lark" {
 		t.Fatalf("after the refresh the new listing is served: %+v", list)
 	}
 }

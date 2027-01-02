@@ -1,9 +1,10 @@
 // sso.go — sign-in through an identity provider the gateway fronts
-// (docs/web/web-layer.md §2a). The browser is sent to the provider with
-// PKCE; the code it brings back is handed to the gateway, which resolves
-// the person, finds or makes the account, and mints a session of its own.
-// This tier holds no provider secret and never sees a provider token. What
-// it keeps is the round trip in flight, and — for a person no account is
+// (docs/web/web-layer.md §2a). The browser is sent to the provider; the
+// code it brings back is handed to the gateway, which resolves the person,
+// finds or makes the account, and mints a session of its own. A Feishu
+// sign-in carries PKCE, a WeCom one carries the app's id instead. This
+// tier holds no provider secret and never sees a provider token. What it
+// keeps is the round trip in flight, and — for a person no account is
 // bound to yet — the gateway's ticket parked behind an id the
 // link-account page can name.
 package webapp
@@ -20,9 +21,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/banyan-vcs/banyan/internal/wecom"
 )
 
 // providerCacheTTL is how long the gateway's provider listing is trusted:
@@ -75,13 +79,20 @@ type ssoSession struct {
 	UsernameTaken     bool   `json:"usernameTaken"`
 }
 
-// feishuProviders answers the identity providers the gateway's listing
+// ssoKinds are the provider kinds the gateway's listing brings: each
+// signs a browser in through a code the gateway resolves into a session.
+var ssoKinds = map[string]bool{"feishu": true, "wecom": true}
+
+// isSsoKind says whether a provider kind signs in through the gateway.
+func isSsoKind(kind string) bool { return ssoKinds[kind] }
+
+// ssoProviders answers the identity providers the gateway's listing
 // names. A failed refresh keeps the last good answer; the first failure
 // answers nothing — the login page then shows what this tier has itself.
 // One refresh runs at a time, off the lock: a caller that finds one in
 // flight is answered from the last listing at once, unless there is none
 // yet — then it waits for that refresh's answer.
-func (s *Server) feishuProviders(ctx context.Context) []Provider {
+func (s *Server) ssoProviders(ctx context.Context) []Provider {
 	c := &s.gwProviders
 	for {
 		c.mu.Lock()
@@ -133,6 +144,7 @@ func (s *Server) fetchGatewayProviders(ctx context.Context) ([]Provider, error) 
 			Label        string `json:"label"`
 			AuthorizeURL string `json:"authorizeUrl"`
 			ClientID     string `json:"clientId"`
+			AgentID      string `json:"agentId"`
 			Scopes       string `json:"scopes"`
 			AutoRegister bool   `json:"autoRegister"`
 		} `json:"providers"`
@@ -142,42 +154,73 @@ func (s *Server) fetchGatewayProviders(ctx context.Context) ([]Provider, error) 
 	}
 	list := make([]Provider, 0, len(out.Providers))
 	for _, p := range out.Providers {
-		if p.Kind != "feishu" || p.ID == "" || p.AuthorizeURL == "" || p.ClientID == "" {
+		if !isSsoKind(p.Kind) || p.ID == "" || p.AuthorizeURL == "" || p.ClientID == "" {
+			continue
+		}
+		if p.Kind == "wecom" && p.AgentID == "" {
+			// The sign-in URL names the app; a WeCom provider without one
+			// is half-listed.
 			continue
 		}
 		list = append(list, Provider{
-			ID: p.ID, Kind: p.Kind, ClientID: p.ClientID,
+			ID: p.ID, Kind: p.Kind, ClientID: p.ClientID, AgentID: p.AgentID,
 			AuthorizeURL: strings.TrimRight(p.AuthorizeURL, "/"), Scopes: p.Scopes, Title: p.Label,
 		})
 	}
 	return list, nil
 }
 
-// handleFeishuStart sends the browser to the provider's authorize page:
-// the client id, the callback, the listed scopes, the state and a PKCE
-// challenge whose verifier stays here. A bindUser marks a binding round
-// trip — the callback then joins the person to that account instead of
-// signing them in.
-func (s *Server) handleFeishuStart(w http.ResponseWriter, r *http.Request, p Provider, bindUser string) {
+// handleSsoStart sends the browser to the provider's authorize page with
+// a state this tier keeps. A bindUser marks a binding round trip — the
+// callback then joins the person to that account instead of signing them
+// in.
+func (s *Server) handleSsoStart(w http.ResponseWriter, r *http.Request, p Provider, bindUser string) {
 	state := randomHex(16)
 	verifier, challenge := pkce()
+	withPKCE := p.Kind != "wecom" // WeCom's sign-in takes no PKCE
+	if !withPKCE {
+		verifier, challenge = "", ""
+	}
 	st := OAuthState{ProviderID: p.ID, CodeVerifier: verifier, BindUser: bindUser}
-	if state == "" || verifier == "" || s.opts.DB.PutOAuthState(state, st, roundTripTTL) != nil {
+	if state == "" || (withPKCE && verifier == "") || s.opts.DB.PutOAuthState(state, st, roundTripTTL) != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not start the login flow"})
 		return
 	}
-	q := url.Values{
-		"client_id":           {p.ClientID},
-		"redirect_uri":        {s.redirectURI(r)},
-		"response_type":       {"code"},
-		"state":               {state},
-		"code_challenge":      {challenge},
-		"code_challenge_type": {"S256"},
+	var to string
+	switch p.Kind {
+	case "wecom":
+		agent, _ := strconv.ParseInt(p.AgentID, 10, 64)
+		// Inside the WeCom client the member is present already: the
+		// OAuth page signs them in without a QR code. A browser gets the
+		// QR page, which the desktop client can also answer with a
+		// quick login.
+		if inWeComClient(r) {
+			to = wecom.ClientLoginURL(p.ClientID, agent, s.redirectURI(r), state)
+		} else {
+			to = wecom.LoginURL(p.ClientID, agent, s.redirectURI(r), state)
+		}
+	default:
+		// The Feishu way: the client id, the callback, the listed scopes,
+		// the state and a PKCE challenge whose verifier stays here.
+		q := url.Values{
+			"client_id":           {p.ClientID},
+			"redirect_uri":        {s.redirectURI(r)},
+			"response_type":       {"code"},
+			"state":               {state},
+			"code_challenge":      {challenge},
+			"code_challenge_type": {"S256"},
+		}
+		if p.Scopes != "" {
+			q.Set("scope", p.Scopes)
+		}
+		to = p.AuthorizeURL + "?" + q.Encode()
 	}
-	if p.Scopes != "" {
-		q.Set("scope", p.Scopes)
-	}
-	http.Redirect(w, r, p.AuthorizeURL+"?"+q.Encode(), http.StatusFound)
+	http.Redirect(w, r, to, http.StatusFound)
+}
+
+// inWeComClient says whether the browser is the WeCom client's own.
+func inWeComClient(r *http.Request) bool {
+	return strings.Contains(strings.ToLower(r.Header.Get("User-Agent")), "wxwork")
 }
 
 // pkce is a code verifier for one round trip and its S256 challenge.
@@ -191,10 +234,10 @@ func pkce() (verifier, challenge string) {
 	return verifier, base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-// handleFeishuCallback hands the code to the gateway and follows its
-// answer: a session for the account, the link-account page for a person
-// nobody is bound to, or — on a binding round trip — the join itself.
-func (s *Server) handleFeishuCallback(w http.ResponseWriter, r *http.Request, p Provider, st OAuthState, code string) {
+// handleSsoCallback hands the code to the gateway and follows its answer:
+// a session for the account, the link-account page for a person nobody is
+// bound to, or — on a binding round trip — the join itself.
+func (s *Server) handleSsoCallback(w http.ResponseWriter, r *http.Request, p Provider, st OAuthState, code string) {
 	// A binding round trip asks the gateway for the person as a ticket, come
 	// what may: with auto_register on, a plain login would make the person
 	// an account of their own — not the signed-in account's to bind.

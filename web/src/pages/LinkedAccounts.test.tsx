@@ -82,6 +82,21 @@ describe("the linked-identities section", () => {
     await waitFor(() => expect(container.querySelector("section")).toBeNull());
   });
 
+  it("a WeCom provider is a row too, beside the others; a gitlab one is not", async () => {
+    providers = [
+      { id: "gitlab", kind: "gitlab", label: "GitLab" },
+      { id: "wecom", kind: "wecom", label: "企业微信登录" },
+    ];
+    const { container } = render(page("/settings/profile"));
+    const a = (await waitFor(() => {
+      const el = container.querySelector("a[href='/api/auth/wecom/link']") as HTMLAnchorElement;
+      expect(el).toBeTruthy();
+      return el;
+    })) as HTMLAnchorElement;
+    expect(a.textContent).toBe("link 企业微信登录");
+    expect(container.querySelectorAll("li")).toHaveLength(1);
+  });
+
   it("an unbound provider is a plain link into the authorization round trip", async () => {
     const { container } = render(page("/settings/profile"));
     const a = (await waitFor(() => {

@@ -38,7 +38,7 @@ type Session struct {
 	Username     string
 	Credential   string
 	ProviderID   string // "" = local login
-	ProviderKind string // "" | gitlab | github | feishu
+	ProviderKind string // "" | gitlab | github | feishu | wecom
 }
 
 // DB is the web tier's database handle.

@@ -221,7 +221,7 @@ export function AvatarSection(): ReactNode {
 }
 
 /** LinkedAccountsSection: the identity providers the gateway fronts (the
- * feishu entries of /api/mode). A bound one shows the provider's name for
+ * feishu and wecom entries of /api/mode). A bound one shows the provider's name for
  * the person and an unbind button — the gateway's DELETE, with the
  * session's own credential; an unbound one links to /api/auth/<id>/link,
  * the authorization round trip whose callback joins the person to this
@@ -234,7 +234,7 @@ export function LinkedAccountsSection(): ReactNode {
   const mode = useMode();
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const providers = mode.providers.filter((p) => p.kind === "feishu");
+  const providers = mode.providers.filter((p) => p.kind === "feishu" || p.kind === "wecom");
   const [error, onError, clearError, setError] = useMutationError();
   const [notice, setNotice] = useState<string | null>(null);
   const outcome = params.get("sso");

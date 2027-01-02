@@ -10,7 +10,7 @@ import { BASE_URL } from "./api/client";
 
 export interface ModeProvider {
   id: string;
-  kind: string; // gitlab | github | feishu
+  kind: string; // gitlab | github | feishu | wecom
   label: string;
 }
 

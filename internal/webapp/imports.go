@@ -40,7 +40,7 @@ func (s *Server) sourceAuthorization(sess Session, rawURL, mode, token string) (
 	}
 	switch mode {
 	case "", "session":
-		if sess.ProviderKind == "feishu" {
+		if isSsoKind(sess.ProviderKind) {
 			return "", fmt.Errorf("this login carries a banyan session token, which is never sent to a source host — paste a token instead")
 		}
 		if sess.ProviderKind == "" {
